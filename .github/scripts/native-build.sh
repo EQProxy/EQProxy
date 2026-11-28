@@ -151,7 +151,11 @@ build_image() {
     log "native build linux/$arch (image) on $(uname -m)"
     if [ -n "$owner" ]; then
         local token cfg
-        IFS= read -r token
+        # `read` returns 1 at EOF even when it read a token without a trailing
+        # newline, and `set -e` would abort before the login. The empty check
+        # is the actual contract: no token, no push.
+        IFS= read -r token || true
+        [ -n "$token" ] || fail "no registry token on stdin"
         cfg="$(mktemp -d)"
         trap 'rm -rf "${cfg:-}"' EXIT
         printf '%s' "$token" | DOCKER_CONFIG="$cfg" docker login ghcr.io -u "$owner" --password-stdin >/dev/null

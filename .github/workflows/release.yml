@@ -597,7 +597,7 @@ jobs:
             else
               host="$ORACLE_HOST"; key="$HOME/.ssh/oracle"; user=ubuntu
             fi
-            printf '%s' "${{ secrets.GITHUB_TOKEN }}" | ssh -i "$key" \
+            printf '%s\n' "${{ secrets.GITHUB_TOKEN }}" | ssh -i "$key" \
               -o StrictHostKeyChecking=accept-new -o BatchMode=yes "$user@$host" \
               "echo $b64 | base64 -d > /tmp/nb.sh; bash /tmp/nb.sh build-image $VERSION $SHA $arch ${{ github.repository_owner }}" \
               | tee "/tmp/native-image-$arch.log"

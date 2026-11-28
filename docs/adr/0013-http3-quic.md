@@ -1,6 +1,8 @@
 # ADR-0013 — HTTP/3 termination over QUIC (B-H2)
 
-- **Status:** accepted (2026-10-23)
+- **Status:** accepted (2026-10-23); amended 2026-11-28 by
+  [ADR-0055](0055-http3-and-wasm-stay.md) — HTTP/3 is maintained and the
+  0.10.8 retirement is withdrawn.
 - **Context:** SPEC requirement A4 (user decision, 2026-10-12: HTTP/3 to
   clients is mandatory), roadmap v0.7 item B-H2/B-E2/B-E13; the h2 and gRPC
   slices had already turned the listener into a protocol-negotiating front

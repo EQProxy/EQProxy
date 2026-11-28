@@ -5,6 +5,16 @@ Fixed); versions are `vMAJOR.MINOR.PATCH` git tags.
 
 ## [Unreleased]
 
+### Changed
+
+- **HTTP/3 and the WASM host are maintained; the 0.10.8 retirement is
+  withdrawn.** HTTP/3 keeps its experimental label until the QUIC
+  interoperability evidence exists (browser and `curl` h3 journeys,
+  `THREAT_MODEL` T19), but it is no longer deprecated; the WASM plugin host
+  (ABI v1) stays after ADR-0054 moved it off the async worker. No runtime or
+  configuration change. The `eqproxy_migrate.py` retirement is unaffected.
+  [ADR-0055](docs/adr/0055-http3-and-wasm-stay.md).
+
 ## [v0.10.1] — 2026-11-28
 
 ### Security
@@ -17,8 +27,10 @@ Fixed); versions are `vMAJOR.MINOR.PATCH` git tags.
   Request`** before rules, cache and backend selection; port, case and one
   trailing dot are ignored, and a client without SNI keeps the previous
   behaviour. Covered on HTTP/1.1 and HTTP/2; HTTP/3 is experimental and
-  retires in 0.10.8, so its QUIC path is declared a known limit. Decision and
-  migration: [ADR-0053](docs/adr/0053-sni-and-host-must-match.md).
+  maintained (the 0.10.8 retirement was withdrawn,
+  [ADR-0055](docs/adr/0055-http3-and-wasm-stay.md)), so its QUIC path is
+  declared a known limit. Decision and migration:
+  [ADR-0053](docs/adr/0053-sni-and-host-must-match.md).
 - **EXT-M-06: a WASM filter no longer blocks the async worker.** The guest is
   CPU-bound and fuel/epoch bound, but running it inline stalled unrelated
   requests on the same worker for up to its deadline (measured: a local `400`
@@ -251,7 +263,8 @@ interface, not with in-process doubles alone.
 
 - **HTTP/3 stays experimental and leaves the release contract.** Browsers and
   `curl` over h3 are unverified and `THREAT_MODEL` T19 is not executed
-  ([ADR-0013](docs/adr/0013-http3-quic.md)). Retirement: **0.10.8**.
+  ([ADR-0013](docs/adr/0013-http3-quic.md)). Retirement: **0.10.8**,
+  withdrawn on 2026-11-28 ([ADR-0055](docs/adr/0055-http3-and-wasm-stay.md)).
 - **The standalone `eqproxy_migrate.py` converter is deprecated.** It is
   superseded by `eqproxy config import`; retirement: **0.10.8**. It is
   maintainer-local and never shipped in a release.

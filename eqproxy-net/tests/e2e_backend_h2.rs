@@ -469,7 +469,7 @@ async fn h2_client_reaches_an_h2_backend_end_to_end() {
     });
     let request = Request::builder()
         .method("PUT")
-        .uri("https://api.test/echo")
+        .uri("https://localhost/echo")
         .body(())
         .expect("request");
     let (response, mut body) = send.send_request(request, false).expect("send");
@@ -565,7 +565,7 @@ async fn trailers_and_chunked_bodies_cross_in_both_directions() {
     });
     let request = Request::builder()
         .method("POST")
-        .uri("https://api.test/trailers")
+        .uri("https://localhost/trailers")
         .body(())
         .expect("request");
     let (response, mut stream) = send.send_request(request, false).expect("send");

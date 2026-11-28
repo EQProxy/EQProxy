@@ -1808,59 +1808,90 @@ fn upstream(conv: &mut Conv, up: &Node) -> Result<(), ImportError> {
                 let mut weight = 1;
                 let mut backup = false;
                 let mut maxconn = 0;
+                // One verdict per `server` parameter: the ones the schema
+                // holds per server (`weight`, `max_conns`, `backup`, `down`),
+                // the passive-check knobs that only exist per backend, and the
+                // nginx Plus metadata. None is dropped in silence.
                 for arg in child.args.iter().skip(1) {
-                    if let Some(value) = arg.strip_prefix("weight=") {
-                        match value.parse::<u32>() {
-                            Ok(parsed) if parsed > 256 => {
+                    let label = format!("server {raw} {arg}");
+                    let (key, value) = match arg.split_once('=') {
+                        Some((key, value)) => (key, Some(value)),
+                        None => (arg.as_str(), None),
+                    };
+                    match key {
+                        "weight" => match value.and_then(|value| value.parse::<u32>().ok()) {
+                            Some(parsed) if parsed > 256 => {
                                 weight = 256;
                                 conv.review(
                                     1,
-                                    arg.clone(),
+                                    label.clone(),
                                     &context,
                                     "weight > 256 (máximo de EQProxy): recortado a 256",
                                 );
                             }
-                            Ok(parsed) => weight = parsed,
-                            Err(_) => conv.review(
+                            Some(parsed) => weight = parsed,
+                            None => conv.review(
                                 1,
-                                arg.clone(),
+                                label.clone(),
                                 &context,
-                                "weight no numérico: se usa 1",
+                                "weight sin número: se usa 1",
                             ),
+                        },
+                        "down" => {
+                            weight = 0;
+                            conv.review(
+                                1,
+                                label.clone(),
+                                &context,
+                                "«down» ≈ weight = 0: fuera de servicio, EQProxy lo sigue chequeando",
+                            );
                         }
-                    } else if arg == "down" {
-                        weight = 0;
-                        conv.review(
+                        "backup" => {
+                            backup = true;
+                            conv.done(
+                                1,
+                                label.clone(),
+                                &context,
+                                "backup = true (B8: solo se usa cuando ningún primario es elegible)",
+                            );
+                        }
+                        "max_fails" => match value.and_then(|value| value.parse::<u32>().ok()) {
+                            Some(0) => conv.info(
+                                1,
+                                label.clone(),
+                                &context,
+                                "max_fails=0 desactiva el recuento de fallos; EQProxy no cuenta fallos pasivos, así que no hay nada que desactivar",
+                            ),
+                            Some(failures) => conv.review(
+                                1,
+                                label.clone(),
+                                &context,
+                                format!(
+                                    "detección pasiva por servidor: EQProxy solo tiene [backend.*.health_check] passive = true + fall = {failures} por backend; si todos los servidores comparten el valor, actívela a mano"
+                                ),
+                            ),
+                            None => conv.review(
+                                1,
+                                label.clone(),
+                                &context,
+                                "max_fails sin número: se ignora",
+                            ),
+                        },
+                        "fail_timeout" => conv.review(
                             1,
-                            arg.clone(),
+                            label.clone(),
                             &context,
-                            "«down» ≈ weight = 0 (drenado: nunca seleccionado, sí chequeado)",
-                        );
-                    } else if arg == "backup" {
-                        backup = true;
-                        conv.done(
-                            1,
-                            arg.clone(),
-                            &context,
-                            "backup = true (B8: solo se usa cuando ningún primario es elegible)",
-                        );
-                    } else if arg.starts_with("max_fails=") || arg.starts_with("fail_timeout=") {
-                        conv.review(
-                            1,
-                            arg.clone(),
-                            &context,
-                            "chequeo pasivo de nginx: EQProxy tiene check TCP activo y detección pasiva (health_check.passive)",
-                        );
-                    } else if let Some(value) = arg.strip_prefix("max_conns=") {
-                        // nginx `max_conns=N` (B-H16): the same per-server cap
-                        // as HAProxy `server … maxconn`. `0` means unlimited in
-                        // nginx, which is also the schema default.
-                        match value.parse::<u32>() {
-                            Ok(parsed) if parsed > crate::schema::MAX_SERVER_MAXCONN => {
+                            "ventana de indisponibilidad tras los fallos: EQProxy no tiene ese campo (health_check.timeout es el plazo del sondeo activo)",
+                        ),
+                        "max_conns" => match value.and_then(|value| value.parse::<u32>().ok()) {
+                            // nginx `max_conns=N` (B-H16): the same per-server
+                            // cap as HAProxy `server … maxconn`. `0` means
+                            // unlimited in nginx, which is the schema default.
+                            Some(parsed) if parsed > crate::schema::MAX_SERVER_MAXCONN => {
                                 maxconn = crate::schema::MAX_SERVER_MAXCONN;
                                 conv.review(
                                     1,
-                                    arg.clone(),
+                                    label.clone(),
                                     &context,
                                     format!(
                                         "max_conns > {} (máximo de EQProxy): recortado a {}",
@@ -1869,48 +1900,62 @@ fn upstream(conv: &mut Conv, up: &Node) -> Result<(), ImportError> {
                                     ),
                                 );
                             }
-                            Ok(parsed) => {
+                            Some(parsed) => {
                                 maxconn = parsed;
                                 conv.done(
                                     1,
-                                    arg.clone(),
+                                    label.clone(),
                                     &context,
                                     format!(
                                         "maxconn = {parsed} (tope de conexiones de este servidor)"
                                     ),
                                 );
                             }
-                            Err(_) => conv.review(
+                            None => conv.review(
                                 1,
-                                arg.clone(),
+                                label.clone(),
                                 &context,
-                                "max_conns no numérico: se omite el tope por servidor",
+                                "max_conns sin número: se omite el tope por servidor",
                             ),
-                        }
-                    } else if arg.starts_with("slow_start=") {
-                        conv.review(
+                        },
+                        "slow_start" => conv.review(
                             1,
-                            arg.clone(),
+                            label.clone(),
                             &context,
                             "[backend.*].slow_start (ventana entera, no por servidor)",
-                        );
-                    } else if arg == "resolve"
-                        || arg.starts_with("route=")
-                        || arg.starts_with("id=")
-                    {
-                        conv.info(
+                        ),
+                        "resolve" => conv.info(
                             1,
-                            arg.clone(),
+                            label.clone(),
                             &context,
-                            "metadato del servidor sin equivalente: se ignora",
-                        );
-                    } else {
-                        conv.gap(
+                            "resolución en caliente: EQProxy re-resuelve los servidores HOSTNAME:PORT con [backend.*].resolve_interval",
+                        ),
+                        "route" | "id" => conv.info(
                             1,
-                            arg.clone(),
+                            label.clone(),
                             &context,
-                            "parámetro de servidor sin equivalente conocido: revíselo a mano",
-                        );
+                            "metadato de nginx Plus sin efecto en eqproxy.toml",
+                        ),
+                        "service" => conv.gap(
+                            1,
+                            label.clone(),
+                            &context,
+                            "nombre de servicio de nginx Plus: sin equivalente; use la dirección del servidor",
+                        ),
+                        "drain" => conv.review(
+                            1,
+                            label.clone(),
+                            &context,
+                            "«drain» ≈ weight = 0: deja de recibir tráfico nuevo, EQProxy lo drena igual",
+                        ),
+                        other => conv.gap(
+                            1,
+                            label.clone(),
+                            &context,
+                            format!(
+                                "parámetro «{other}» del servidor sin equivalente en EQProxy: ajústelo a mano o declare una dirección por servidor"
+                            ),
+                        ),
                     }
                 }
                 if let Some(addr) = normalize_addr(conv, raw, Some(80), &text, &context, true) {
@@ -1920,6 +1965,7 @@ fn upstream(conv: &mut Conv, up: &Node) -> Result<(), ImportError> {
                         weight,
                         backup,
                         maxconn,
+                        source: None,
                     });
                     conv.done(
                         1,
@@ -3894,6 +3940,7 @@ fn resolve_backend(
         weight: 1,
         backup: false,
         maxconn: 0,
+        source: None,
     });
     conv.add_backend(name.clone(), backend);
     conv.done(
@@ -4443,6 +4490,7 @@ fn stream(conv: &mut Conv, stream: &Node) -> Result<(), ImportError> {
                             weight: 1,
                             backup: false,
                             maxconn: 0,
+                            source: None,
                         });
                         conv.done(1, &text, &context, "servidor TCP del upstream");
                     }
@@ -5756,6 +5804,45 @@ mod tests {
                 .report
                 .contains("include no se expande: revise «conf.d/*.conf»"),
             "without the flag the old manual warning must remain:\n{}",
+            outcome.report
+        );
+    }
+
+    #[test]
+    fn unknown_upstream_server_parameter_gets_its_own_reason() {
+        let source = "http {\n  upstream app { server 10.0.0.1:8080 keepalive=3; }\n  server { listen 80; location / { proxy_pass http://app; } }\n}\n";
+        let outcome = super::super::convert(super::super::Source::Nginx, source).expect("convert");
+        assert!(
+            outcome.report.contains("server 10.0.0.1:8080 keepalive=3"),
+            "the parameter must be named under its server:\n{}",
+            outcome.report
+        );
+        assert!(
+            outcome.report.contains("parámetro «keepalive»"),
+            "the reason must name the parameter:\n{}",
+            outcome.report
+        );
+        assert!(
+            !outcome.report.contains("revíselo a mano"),
+            "a generic review must not replace the specific reason:\n{}",
+            outcome.report
+        );
+    }
+
+    #[test]
+    fn zero_max_fails_says_what_it_does_not_count() {
+        // nginx `max_fails=0` disables failure counting; EQProxy has no
+        // passive counter, so the row is informative, not a refusal.
+        let source = "http {\n  upstream app { server 10.0.0.1:8080 max_fails=0; }\n  server { listen 80; location / { proxy_pass http://app; } }\n}\n";
+        let outcome = super::super::convert(super::super::Source::Nginx, source).expect("convert");
+        assert!(
+            outcome.report.contains("max_fails=0 desactiva el recuento"),
+            "the zero case must be explained:\n{}",
+            outcome.report
+        );
+        assert_eq!(
+            outcome.counts.rejected, 0,
+            "`max_fails=0` is not a refusal:\n{}",
             outcome.report
         );
     }

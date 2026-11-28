@@ -26,6 +26,12 @@ use eqproxy_net::{
 
 const WAIT: Duration = Duration::from_secs(10);
 
+/// Chunked origin body for the assembly-budget journeys: 512 frames of
+/// 16 KiB, 8 MiB in total — eight times the smallest cache memory budget.
+const CHUNKED_CHUNK_BYTES: usize = 16 * 1024;
+const CHUNKED_CHUNKS: usize = 512;
+static CHUNKED_PAYLOAD: [u8; CHUNKED_CHUNK_BYTES] = [b'c'; CHUNKED_CHUNK_BYTES];
+
 /// Programmable origin route.
 #[derive(Clone)]
 struct Behavior {
@@ -261,6 +267,39 @@ async fn start_origin() -> Origin {
             },
         ),
         (
+            // Exactly the smallest cache memory budget (1 MiB) declared with
+            // `Content-Length`: the assembled entry weighs more than its body
+            // (headers + accounting overhead), so it can never fit and must
+            // not be stored (EXT-M-13).
+            "/big".to_owned(),
+            Behavior {
+                status: 200,
+                headers: vec![
+                    ("content-type".to_owned(), "text/plain".to_owned()),
+                    ("cache-control".to_owned(), "max-age=60".to_owned()),
+                ],
+                body: vec![b'a'; 1024 * 1024],
+                etag: None,
+                delay: Duration::ZERO,
+                revalidate_headers: Vec::new(),
+            },
+        ),
+        (
+            "/cors-origin".to_owned(),
+            Behavior {
+                status: 200,
+                headers: vec![
+                    ("content-type".to_owned(), "text/plain".to_owned()),
+                    ("access-control-allow-origin".to_owned(), "*".to_owned()),
+                    ("cache-control".to_owned(), "max-age=60".to_owned()),
+                ],
+                body: b"cors-body".to_vec(),
+                etag: None,
+                delay: Duration::ZERO,
+                revalidate_headers: Vec::new(),
+            },
+        ),
+        (
             "/vary-change".to_owned(),
             Behavior {
                 status: 200,
@@ -380,6 +419,29 @@ async fn start_origin() -> Origin {
                     }
                     reply.push_str("content-length: 0\r\n\r\n");
                     let _ = socket.write_all(reply.as_bytes()).await;
+                    let _ = socket.shutdown().await;
+                    return;
+                }
+                // An 8 MiB chunked body, written frame by frame so the
+                // origin itself never holds it: the cache must stream it
+                // (no `Content-Length` to assemble) even though it is eight
+                // times the configured budget, and the client must receive
+                // every byte (EXT-M-13).
+                if path == "/chunked-large" {
+                    let reply = b"HTTP/1.1 200 test\r\ncontent-type: text/plain\r\ntransfer-encoding: chunked\r\ncache-control: max-age=60\r\n\r\n";
+                    if socket.write_all(reply).await.is_err() {
+                        return;
+                    }
+                    let frame = format!("{CHUNKED_CHUNK_BYTES:x}\r\n");
+                    for _ in 0..CHUNKED_CHUNKS {
+                        if socket.write_all(frame.as_bytes()).await.is_err()
+                            || socket.write_all(&CHUNKED_PAYLOAD).await.is_err()
+                            || socket.write_all(b"\r\n").await.is_err()
+                        {
+                            return;
+                        }
+                    }
+                    let _ = socket.write_all(b"0\r\n\r\n").await;
                     let _ = socket.shutdown().await;
                     return;
                 }
@@ -582,6 +644,73 @@ async fn start_cached_proxy(
     (addr, metrics, cache, handle, serve)
 }
 
+/// Cache proxy whose listener matches one catch-all rule carrying both a
+/// response header and a CORS policy: the pair whose re-application a HIT must
+/// not duplicate (EXT-M-01).
+async fn start_ruled_cached_proxy(
+    origin: SocketAddr,
+    cache: CacheSettings,
+) -> (
+    SocketAddr,
+    Arc<Metrics>,
+    Arc<Cache>,
+    shutdown::ShutdownHandle,
+    tokio::task::JoinHandle<()>,
+) {
+    use eqproxy_core::rules::{Rule, RuleSpec};
+    use eqproxy_net::{ResolvedCors, ResolvedHeaders, ResolvedRoute, RouteAction};
+
+    let metrics = Arc::new(Metrics::default());
+    let cache = Cache::load(cache, Arc::clone(&metrics)).expect("cache builds");
+    let routes = vec![ResolvedRoute {
+        rule: Rule::compile(&RuleSpec {
+            name: "cors".to_owned(),
+            path_prefix: Some("/".to_owned()),
+            ..RuleSpec::default()
+        })
+        .expect("rule compiles"),
+        action: RouteAction::Backend {
+            backend: Arc::new(ResolvedBackend::single("api", origin)),
+            rewrite: None,
+        },
+        headers: Some(ResolvedHeaders {
+            response: vec![("x-rule-tag".to_owned(), "once".to_owned())],
+            cors: Some(ResolvedCors {
+                allow_origin: "*".to_owned(),
+                allow_methods: "GET".to_owned(),
+                allow_headers: None,
+                expose_headers: None,
+                max_age: Duration::ZERO,
+                allow_credentials: false,
+            }),
+            ..ResolvedHeaders::default()
+        }),
+    }];
+    let cfg = ResolvedListener::new(
+        "web",
+        "127.0.0.1:0".parse().expect("listen"),
+        "api",
+        origin,
+        ProxyMode::Http,
+        64,
+        Duration::from_secs(2),
+        Duration::from_secs(5),
+        Duration::from_secs(5),
+        Duration::from_secs(5),
+    )
+    .with_routes(routes)
+    .with_cache(Arc::clone(&cache));
+    let bound: BoundProxy = bind(vec![cfg], Arc::clone(&metrics))
+        .await
+        .expect("bind proxy");
+    let addr = bound.local_addrs()[0].1;
+    let (handle, signal) = shutdown::channel();
+    let serve = tokio::spawn(async move {
+        bound.serve(signal, WAIT).await.expect("serve");
+    });
+    (addr, metrics, cache, handle, serve)
+}
+
 fn cookie_backend(origin: SocketAddr) -> Arc<ResolvedBackend> {
     use eqproxy_net::{AffinityMode, ResolvedAffinity};
     Arc::new(
@@ -646,6 +775,111 @@ fn header(head: &str, name: &str) -> Option<String> {
         let (key, value) = line.split_once(':')?;
         (key.trim().eq_ignore_ascii_case(name)).then(|| value.trim().to_owned())
     })
+}
+
+/// How many header lines the response carries under `name` (case-insensitive):
+/// the duplicate count EXT-M-01 has to be able to observe.
+fn header_count(head: &str, name: &str) -> usize {
+    head.lines()
+        .skip(1)
+        .filter(|line| {
+            line.split_once(':')
+                .is_some_and(|(key, _)| key.trim().eq_ignore_ascii_case(name))
+        })
+        .count()
+}
+
+/// Every repeated header name in a head, if any: "cada cabecera UNA sola vez".
+fn repeated_header_names(head: &str) -> Vec<String> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut repeated: Vec<String> = Vec::new();
+    for line in head.lines().skip(1) {
+        let Some((key, _)) = line.split_once(':') else {
+            continue;
+        };
+        let key = key.trim().to_ascii_lowercase();
+        if seen.contains(&key) {
+            if !repeated.contains(&key) {
+                repeated.push(key);
+            }
+        } else {
+            seen.push(key);
+        }
+    }
+    repeated
+}
+
+/// Current process RSS in KiB, read from `ps` exactly like the AUD-03
+/// journey: the measurement is real, not a claim about the allocator.
+fn rss_kib(pid: u32) -> u64 {
+    let output = std::process::Command::new("ps")
+        .args(["-o", "rss=", "-p", &pid.to_string()])
+        .output()
+        .expect("run ps for RSS");
+    assert!(
+        output.status.success(),
+        "ps failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse::<u64>()
+        .expect("parse RSS in KiB")
+}
+
+/// Sends one request and drains the body without keeping it, counting the
+/// payload bytes (`c`, the chunked origin's) and the framing bytes (`\r\n`,
+/// hex sizes): an HTTP/1.1 client receives the origin's chunked framing
+/// verbatim, and the RSS journey must not pay for the client's own copy of an
+/// 8 MiB body.
+async fn fetch_counting(addr: SocketAddr, path: &str) -> (u16, String, usize, usize) {
+    let mut socket = TcpStream::connect(addr).await.expect("connect proxy");
+    let request = format!("GET {path} HTTP/1.1\r\nhost: api\r\nconnection: close\r\n\r\n");
+    socket
+        .write_all(request.as_bytes())
+        .await
+        .expect("write request");
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while head.len() < 64 * 1024 {
+        let read = tokio::time::timeout(WAIT, socket.read(&mut byte))
+            .await
+            .expect("head in time")
+            .expect("read head");
+        if read == 0 {
+            break;
+        }
+        head.push(byte[0]);
+        if head.ends_with(b"\r\n\r\n") {
+            break;
+        }
+    }
+    let head_text = String::from_utf8_lossy(&head).into_owned();
+    let status = head_text
+        .split_whitespace()
+        .nth(1)
+        .and_then(|value| value.parse().ok())
+        .expect("status line");
+    let mut buffer = vec![0u8; 16 * 1024];
+    let mut payload = 0usize;
+    let mut other = 0usize;
+    loop {
+        let read = tokio::time::timeout(WAIT, socket.read(&mut buffer))
+            .await
+            .expect("body in time")
+            .expect("read body");
+        if read == 0 {
+            break;
+        }
+        for &byte in &buffer[..read] {
+            if byte == b'c' {
+                payload += 1;
+            } else {
+                other += 1;
+            }
+        }
+    }
+    (status, head_text, payload, other)
 }
 
 #[tokio::test]
@@ -1650,4 +1884,217 @@ async fn a_compressed_miss_stores_identity_and_every_coding_serves_it_intact() {
         3,
         "gzip, brotli and identity all hit the one entry"
     );
+}
+
+/// EXT-M-01: a cache HIT re-applies the rule's response header and its CORS
+/// policy on top of the headers the entry stored from the origin. The CORS
+/// header the origin emitted is already in the entry, so appending the policy
+/// again advertises two `Access-Control-Allow-Origin` values — a CORS error in
+/// every browser. The policy must be applied exactly once, on the MISS and on
+/// the HIT alike, and a rule without a CORS conflict must keep working.
+#[cfg_attr(
+    miri,
+    ignore = "needs TCP sockets: miri does not support networking (rust-lang/miri#3449)"
+)]
+#[tokio::test]
+async fn a_hit_applies_rule_and_cors_headers_exactly_once() {
+    let origin = start_origin().await;
+    let (proxy, metrics, _cache, handle, serve) =
+        start_ruled_cached_proxy(origin.addr, cache_settings("web")).await;
+
+    // (1) The origin's own CORS header and the rule's policy name the same
+    // field: the MISS already has to serialize one value, not two.
+    let (status, miss_head, miss_body) = fetch(proxy, "GET", "/cors-origin", &[]).await;
+    assert_eq!(status, 200);
+    assert_eq!(header(&miss_head, "x-cache").as_deref(), Some("MISS"));
+    assert_eq!(miss_body, b"cors-body");
+    assert_eq!(
+        header_count(&miss_head, "access-control-allow-origin"),
+        1,
+        "the MISS advertises one CORS policy: {miss_head}"
+    );
+    assert_eq!(
+        header_count(&miss_head, "x-rule-tag"),
+        1,
+        "the rule header is stamped once: {miss_head}"
+    );
+
+    // (2) The HIT serves the entry, which holds the origin's CORS header, and
+    // re-applies the rule: no header may appear twice.
+    let (status, hit_head, hit_body) = fetch(proxy, "GET", "/cors-origin", &[]).await;
+    assert_eq!(status, 200);
+    assert_eq!(header(&hit_head, "x-cache").as_deref(), Some("HIT"));
+    assert_eq!(hit_body, b"cors-body");
+    assert_eq!(
+        header_count(&hit_head, "access-control-allow-origin"),
+        1,
+        "the HIT applies the CORS policy once: {hit_head}"
+    );
+    assert_eq!(
+        header(&hit_head, "access-control-allow-origin").as_deref(),
+        Some("*")
+    );
+    assert_eq!(
+        header_count(&hit_head, "x-rule-tag"),
+        1,
+        "the HIT applies the rule header once: {hit_head}"
+    );
+    assert_eq!(
+        repeated_header_names(&hit_head),
+        Vec::<String>::new(),
+        "every header appears exactly once on a HIT: {hit_head}"
+    );
+    assert_eq!(
+        origin.hits("/cors-origin"),
+        1,
+        "the HIT must not dial the origin"
+    );
+
+    // (3) Legitimate CORS is not broken: a representation that carries no CORS
+    // header of its own still gets the rule's policy from the cache entry.
+    let (_, plain_miss, _) = fetch(proxy, "GET", "/static", &[]).await;
+    assert_eq!(
+        header(&plain_miss, "access-control-allow-origin").as_deref(),
+        Some("*"),
+        "the rule's CORS policy reaches an origin without one: {plain_miss}"
+    );
+    let (_, plain_hit, _) = fetch(proxy, "GET", "/static", &[]).await;
+    assert_eq!(header(&plain_hit, "x-cache").as_deref(), Some("HIT"));
+    assert_eq!(
+        header_count(&plain_hit, "access-control-allow-origin"),
+        1,
+        "the HIT serves the rule's CORS policy once: {plain_hit}"
+    );
+
+    assert_eq!(metrics.snapshot().cache_stores, 2);
+    assert_eq!(metrics.snapshot().cache_hits, 2);
+    handle.trigger();
+    serve.await.expect("serve ends");
+}
+
+/// EXT-M-13: the entry's weight is its body plus its stored headers plus the
+/// accounting overhead, and the cache may only keep what fits
+/// `max_memory_bytes`. A body of exactly `max_entry_bytes` (and therefore
+/// exactly the smallest memory budget) assembles into an entry that is
+/// already over budget, so planning has to cut it before the assembly
+/// allocates anything: the client still receives the whole body, uncached.
+#[cfg_attr(
+    miri,
+    ignore = "needs TCP sockets: miri does not support networking (rust-lang/miri#3449)"
+)]
+#[tokio::test]
+async fn an_entry_heavier_than_the_memory_budget_is_never_stored() {
+    let origin = start_origin().await;
+    // The smallest legal budget: 1 MiB total and 1 MiB per entry. The body
+    // alone reaches the entry bound; headers and overhead push the entry over.
+    let budget = 1024 * 1024;
+    let (proxy, metrics, cache, handle, serve) = start_proxy_with_cache(
+        origin.addr,
+        CacheSettings {
+            max_memory_bytes: budget,
+            max_entry_bytes: budget,
+            ..cache_settings("web")
+        },
+        None,
+    )
+    .await;
+
+    let (status, head, body) = fetch(proxy, "GET", "/big", &[]).await;
+    assert_eq!(status, 200);
+    assert_eq!(header(&head, "x-cache").as_deref(), Some("MISS"));
+    assert_eq!(body.len(), budget, "the client receives the whole body");
+    assert!(body.iter().all(|byte| *byte == b'a'));
+
+    let snapshot = cache.snapshot();
+    assert_eq!(
+        snapshot.entries, 0,
+        "an entry that can never fit the memory budget is not stored"
+    );
+    assert_eq!(
+        snapshot.bytes, 0,
+        "the cache memory stays inside its budget, stored bytes: {}",
+        snapshot.bytes
+    );
+    assert!(
+        snapshot.bytes <= budget,
+        "stored bytes {} exceed max_memory_bytes {budget}",
+        snapshot.bytes
+    );
+    assert_eq!(metrics.snapshot().cache_stores, 0);
+
+    // Nothing was stored: the next request is a MISS again, not a HIT.
+    let (_, again, _) = fetch(proxy, "GET", "/big", &[]).await;
+    assert_eq!(header(&again, "x-cache").as_deref(), Some("MISS"));
+    assert_eq!(cache.snapshot().bytes, 0);
+
+    handle.trigger();
+    serve.await.expect("serve ends");
+}
+
+/// EXT-M-13: a chunked body has no declared length to gate on, so the cache
+/// must never assemble it: it streams through uncached whatever its size. With
+/// an 8 MiB body and a 1 MiB budget, the client receives every byte, nothing
+/// is stored, and the process RSS stays bounded — measured, not claimed.
+#[cfg_attr(
+    miri,
+    ignore = "needs TCP sockets: miri does not support networking (rust-lang/miri#3449)"
+)]
+#[tokio::test]
+async fn a_chunked_body_over_the_budget_streams_whole_and_uncached() {
+    let origin = start_origin().await;
+    let budget = 1024 * 1024;
+    let (proxy, _metrics, cache, handle, serve) = start_proxy_with_cache(
+        origin.addr,
+        CacheSettings {
+            max_memory_bytes: budget,
+            max_entry_bytes: 64 * 1024,
+            ..cache_settings("web")
+        },
+        None,
+    )
+    .await;
+
+    let expected = CHUNKED_CHUNK_BYTES * CHUNKED_CHUNKS;
+    // An HTTP/1.1 client receives the chunked framing verbatim: each 16 KiB
+    // frame costs its hex size line plus the data CRLF, and the last frame is
+    // the `0\r\n\r\n` terminator.
+    let hex_len = format!("{CHUNKED_CHUNK_BYTES:x}").len();
+    let framing = CHUNKED_CHUNKS * (hex_len + 2 + 2) + 5;
+    let baseline = rss_kib(std::process::id());
+    let (status, head, payload, other) = fetch_counting(proxy, "/chunked-large").await;
+    let peak = rss_kib(std::process::id());
+    eprintln!(
+        "CACHE_ASSEMBLY_RSS budget_bytes={budget} body_bytes={expected} framing_bytes={framing} \
+         baseline_kib={baseline} peak_kib={peak} growth_kib={}",
+        peak.saturating_sub(baseline)
+    );
+
+    assert_eq!(status, 200, "head: {head}");
+    assert_eq!(header(&head, "x-cache").as_deref(), Some("MISS"));
+    assert_eq!(
+        payload, expected,
+        "the client receives every payload byte of the chunked body"
+    );
+    assert_eq!(
+        other, framing,
+        "the chunked framing arrives verbatim and nothing else does"
+    );
+    assert_eq!(
+        cache.snapshot().entries,
+        0,
+        "a chunked body is never assembled into an entry"
+    );
+    assert_eq!(cache.snapshot().bytes, 0);
+    // Eight times the budget streamed without being accumulated: had the
+    // engine assembled the body, the live process would have grown by at
+    // least the body size.
+    let growth = peak.saturating_sub(baseline);
+    assert!(
+        growth < (expected as u64) / 2,
+        "RSS grew {growth} KiB, half the {expected}-byte body; the cache \
+         assembled a body it must stream"
+    );
+
+    handle.trigger();
+    serve.await.expect("serve ends");
 }

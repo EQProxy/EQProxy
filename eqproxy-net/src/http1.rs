@@ -2403,6 +2403,86 @@ fn cors_response_lines(cors: &ResolvedCors, preflight: bool) -> Vec<String> {
     lines
 }
 
+/// Header names a rule's CORS policy owns on a proxied response. The policy is
+/// authoritative: when the representation already carries one of these (the
+/// origin's own CORS reply, or a cache entry stored from it) the rule's value
+/// replaces it instead of stacking a second line. Two
+/// `Access-Control-Allow-Origin` values are a CORS failure in every browser,
+/// and a cache HIT re-applies the policy on top of the headers the entry
+/// stored, which is exactly the duplicate EXT-M-01 reports.
+const CORS_POLICY_HEADERS: [&str; 3] = [
+    "access-control-allow-origin",
+    "access-control-allow-credentials",
+    "access-control-expose-headers",
+];
+
+/// Applies a rule's CORS policy to an assembled response head exactly once:
+/// [`CORS_POLICY_HEADERS`] already present are replaced by the policy's
+/// values, and `Vary` is folded into one line — the origin's tokens survive
+/// and `origin` joins the list once. Every other line is preserved byte for
+/// byte, so a listener without a CORS policy never rewrites the origin's
+/// headers.
+fn apply_cors_policy(head: &[u8], cors: &ResolvedCors) -> Vec<u8> {
+    let mut lines: Vec<Vec<u8>> = Vec::new();
+    let mut rest = head;
+    while let Some(pos) = rest.windows(2).position(|window| window == CRLF) {
+        lines.push(rest[..pos].to_vec());
+        rest = &rest[pos + 2..];
+    }
+    lines.push(rest.to_vec());
+    // `Vary` is one comma list, split across as many lines as the origin
+    // chose: the policy adds `origin` to the union, never in place of it.
+    let mut vary_tokens: Vec<String> = Vec::new();
+    let mut kept: Vec<Vec<u8>> = Vec::with_capacity(lines.len() + 1);
+    for (index, line) in lines.into_iter().enumerate() {
+        if index == 0 {
+            kept.push(line);
+            continue;
+        }
+        let Ok((name, value)) = parse_header_line(&line) else {
+            kept.push(line);
+            continue;
+        };
+        if name == "vary" {
+            for token in value.split(',') {
+                let token = token.trim();
+                if !token.is_empty()
+                    && !vary_tokens
+                        .iter()
+                        .any(|seen| seen.eq_ignore_ascii_case(token))
+                {
+                    vary_tokens.push(token.to_owned());
+                }
+            }
+            continue;
+        }
+        if CORS_POLICY_HEADERS.contains(&name.as_str()) {
+            continue;
+        }
+        kept.push(line);
+    }
+    if !vary_tokens
+        .iter()
+        .any(|token| token.eq_ignore_ascii_case("origin"))
+    {
+        vary_tokens.push("origin".to_owned());
+    }
+    let rendered = cors_response_lines(cors, false);
+    let owned = rendered
+        .iter()
+        .filter(|line| {
+            !line
+                .split_once(':')
+                .is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case("vary"))
+        })
+        .map(|line| line.as_bytes().to_vec());
+    let vary = format!("vary: {}", vary_tokens.join(", ")).into_bytes();
+    kept.extend(owned);
+    kept.push(vary);
+    let capacity = head.len() + kept.iter().map(Vec::len).sum::<usize>() + 64;
+    join_head_lines(&kept, capacity)
+}
+
 /// A CORS preflight (B-I10): `OPTIONS` carrying both `Origin` and
 /// `Access-Control-Request-Method`.
 fn is_cors_preflight(request: &RequestHead) -> bool {
@@ -2905,14 +2985,17 @@ async fn serve_cached<CW: AsyncWrite + Unpin>(
     } else {
         cache::render_head(entry)
     };
-    let mut extra = rule_headers.map_or_else(Default::default, |actions| {
+    let extra = rule_headers.map_or_else(Default::default, |actions| {
         render_header_lines(&actions.response, peer, host, scheme)
     });
-    if let Some(cors) = rule_headers.and_then(|actions| actions.cors.as_ref()) {
-        extra.extend(cors_response_lines(cors, false));
-    }
     if !extra.is_empty() {
         head = append_response_headers(&head, &extra);
+    }
+    // The CORS policy is applied to the assembled head (entry + rule headers)
+    // exactly once, replacing the representation's own CORS fields when the
+    // entry stored any: appending would advertise the policy twice on a HIT.
+    if let Some(cors) = rule_headers.and_then(|actions| actions.cors.as_ref()) {
+        head = apply_cors_policy(&head, cors);
     }
     head.extend_from_slice(if revalidated {
         b"\r\nx-cache: REVALIDATED"
@@ -5151,9 +5234,6 @@ pub async fn serve_http<CR, CW>(
                     affinity.cookie
                 ));
             }
-            if let Some(cors) = rule_headers.and_then(|actions| actions.cors.as_ref()) {
-                response_lines.extend(cors_response_lines(cors, false));
-            }
             // The origin's own head, kept only when this exchange may store:
             // everything below rewrites the *client's* view (rule headers, the
             // banner, HTTP/1.0 dechunking, the negotiated coding, the cache
@@ -5169,6 +5249,13 @@ pub async fn serve_http<CR, CW>(
             } else {
                 append_response_headers(&response_head_bytes, &response_lines)
             };
+            // Same rule/CORS application the HIT uses: the policy replaces
+            // the origin's own CORS fields instead of stacking a second
+            // `Access-Control-Allow-Origin`, so MISS and HIT advertise one
+            // identical policy (EXT-M-01).
+            if let Some(cors) = rule_headers.and_then(|actions| actions.cors.as_ref()) {
+                response_head_bytes = apply_cors_policy(&response_head_bytes, cors);
+            }
             // Product banner, after every header source (origin, rule actions,
             // sticky cookie, CORS): exactly one `Server: EQProxy`, never the
             // origin's value and never a version.

@@ -33,15 +33,24 @@ inferno = { version = "0.12.8", default-features = false, features = [
 ], optional = true }
 rlimit = { workspace = true }
 tokio = { workspace = true }
-eqproxy-core = { path = "../eqproxy-core", version = "0.9.4" }
-eqproxy-config = { path = "../eqproxy-config", version = "0.9.4" }
-eqproxy-net = { path = "../eqproxy-net", version = "0.9.4" }
+eqproxy-core = { path = "../eqproxy-core", version = "0.10.1" }
+eqproxy-config = { path = "../eqproxy-config", version = "0.10.1" }
+eqproxy-net = { path = "../eqproxy-net", version = "0.10.1" }
 
 [lints]
 workspace = true
 
 [dev-dependencies]
 serde_json = { workspace = true }
+# The HTTP/3 reload E2E is a real QUIC client (same pinned quinn/rustls as
+# the dataplane), so the handshake and the served leaf are observed on the
+# wire instead of inferred from the API response.
+quinn = { version = "0.11", default-features = false, features = [
+    "runtime-tokio",
+    "rustls-aws-lc-rs",
+] }
+rustls = "0.23"
+rustls-pki-types = "1"
 # The compression E2E decodes what the real binary wrote on the wire.
 flate2 = "1"
 brotli = "9"

@@ -1,7 +1,7 @@
 //! HTTP/2 client termination (B-H1/B-N1/B-I1/B-E2): h2 in, HTTP/1.1 out.
 //!
 //! Scope of this slice: a client negotiates `h2` (ALPN on TLS, or the h2c
-//! connection preface on a plaintext listener) and EQProxy terminates HTTP/2
+//! connection preface on a plaintext listener) and `EQProxy` terminates HTTP/2
 //! on its side while speaking HTTP/1.1 to the backend — the "downgrade to
 //! h1" half of the roadmap, done as a **real translation**, never a reply
 //! shaped like h2.
@@ -27,6 +27,10 @@
 //!   other `:protocol` value is refused with `501` (RFC 8441 §5).
 //! - A body truncated by the backend resets the stream instead of ending it
 //!   cleanly: a short body must never look complete to the client.
+//! - A process-wide budget (`proxy::MAX_PROCESS_STREAMS`, EXT-M-10) caps the
+//!   h2 + h3 streams running at once across every connection: a stream over
+//!   it is answered `503` immediately instead of queueing, and the connection
+//!   keeps serving the rest.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -41,7 +45,8 @@ use eqproxy_core::Metrics;
 
 use crate::http1::{
     BodyFraming, CopyError, FORBIDDEN_TRAILERS, HeadLimits, MAX_LINE_BYTES, Prefixed,
-    parse_chunk_size, parse_header_line, parse_response_head, read_crlf_line, read_head,
+    TrailerBudget, parse_chunk_size, parse_header_line, parse_response_head, read_crlf_line,
+    read_head,
 };
 use crate::proxy::ResolvedListener;
 
@@ -65,19 +70,12 @@ pub(crate) const DATA_CHUNK: usize = 16 * 1024;
 /// throughput win; S-H2-01 remains Worse on RPS.
 const PIPE_BUFFER: usize = 16 * 1024;
 
-/// h1 headers that must not cross into h2 (RFC 9113 §8.2.2), plus the h1
-/// framing headers the translation replaces with DATA frames.
-const HOP_BY_HOP: [&str; 9] = [
-    "connection",
-    "keep-alive",
-    "proxy-connection",
-    "proxy-authenticate",
-    "proxy-authorization",
-    "transfer-encoding",
-    "upgrade",
-    "te",
-    "trailer",
-];
+/// h1 headers that must not cross into h2 (RFC 9113 §8.2.2). The one list
+/// lives in [`crate::http1::is_hop_by_hop_name`]; the h1→h2 translation adds
+/// `transfer-encoding`, which h2 replaces with DATA frames.
+pub(crate) fn is_hop_by_hop(name: &str) -> bool {
+    crate::http1::is_hop_by_hop_name(name) || name == "transfer-encoding"
+}
 
 /// Body framing of the h1 message synthesized for a stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,22 +117,56 @@ pub(crate) enum StreamError {
     /// (RFC 9113 §8.1.4): replaying it is safe, and the session itself is
     /// still healthy.
     StreamRefused,
+    /// A chunked trailer section crossed the shared AUD-03 budget. The stream
+    /// is reset with `ENHANCE_YOUR_CALM`, never ended as if the trailers were
+    /// complete.
+    TrailerLimit,
+    /// A request body crossed `limits.max_body_bytes` (B-N19/EXT-H-02). The
+    /// frame that would cross is refused **before** its bytes are forwarded and
+    /// the exchange is cut, the same bound the h1 engine enforces.
+    BodyTooLarge,
 }
 
+// A converter handed straight to `map_err(copy_error)`: by-value is the
+// signature that fits the call sites.
+#[allow(clippy::needless_pass_by_value)]
 pub(crate) fn copy_error(err: CopyError) -> StreamError {
     match err {
         CopyError::Truncated => StreamError::Truncated,
         CopyError::Idle | CopyError::Io => StreamError::Io,
-        CopyError::Framing(_) => StreamError::Framing,
+        CopyError::Framing(_) | CopyError::TooLarge => StreamError::Framing,
         // Only a request body can cross `max_body_bytes`, and the h1 engine
         // answers that with a 413 before relaying it here; if it ever
         // reaches the relay, cutting the stream is the only safe answer.
-        CopyError::TooLarge => StreamError::Framing,
+        CopyError::TrailerLimit => StreamError::TrailerLimit,
     }
 }
 
-pub(crate) fn is_hop_by_hop(name: &str) -> bool {
-    HOP_BY_HOP.contains(&name)
+/// Appends the lowercased tokens of one `Connection` value, skipping empty
+/// tokens and duplicates. RFC 9110 §7.6.1 makes every nominated header
+/// hop-by-hop, not just the fixed list above (ADV-02).
+fn push_connection_tokens(tokens: &mut Vec<String>, value: &[u8]) {
+    for token in value.split(|byte| *byte == b',') {
+        let token = token.trim_ascii();
+        let Ok(token) = std::str::from_utf8(token) else {
+            continue;
+        };
+        let token = token.to_ascii_lowercase();
+        if !token.is_empty() && !tokens.contains(&token) {
+            tokens.push(token);
+        }
+    }
+}
+
+/// The names nominated by every `Connection` header of an h2 request.
+fn request_connection_tokens(headers: &HeaderMap) -> Vec<String> {
+    let mut tokens = Vec::new();
+    for value in headers.get_all("connection") {
+        if let Ok(value) = value.to_str() {
+            push_connection_tokens(&mut tokens, value.as_bytes());
+        }
+    }
+    tokens
 }
 
 /// True when the first bytes already received are the h2c connection
@@ -180,6 +212,35 @@ pub async fn serve_h2<IO>(
 ) where
     IO: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    serve_h2_inner(io, peer, local, cfg, metrics, None).await;
+}
+
+/// [`serve_h2`] for a TLS connection that presented `sni` (EXT-M-03). The
+/// name is carried into each stream's h1 translation, where the `Host` check
+/// lives, so an h2 request cannot front a different virtual host either.
+pub(crate) async fn serve_h2_with_sni<IO>(
+    io: IO,
+    peer: SocketAddr,
+    local: SocketAddr,
+    cfg: Arc<ResolvedListener>,
+    metrics: Arc<Metrics>,
+    sni: Option<String>,
+) where
+    IO: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    serve_h2_inner(io, peer, local, cfg, metrics, sni).await;
+}
+
+async fn serve_h2_inner<IO>(
+    io: IO,
+    peer: SocketAddr,
+    local: SocketAddr,
+    cfg: Arc<ResolvedListener>,
+    metrics: Arc<Metrics>,
+    sni: Option<String>,
+) where
+    IO: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
     let mut builder = h2::server::Builder::new();
     builder.max_concurrent_streams(MAX_CONCURRENT_STREAMS);
     // The listener's head bound is also the protocol's header-list bound
@@ -213,10 +274,37 @@ pub async fn serve_h2<IO>(
                 break;
             }
         };
+        // EXT-M-10: the per-connection limit above bounds one session; this
+        // budget bounds every h2/h3 session of the process. Over it the
+        // stream is answered 503 at once: an explicit refusal the client can
+        // observe, never a silent drop and never a queue (there is none).
+        // 503 instead of REFUSED_STREAM because the ceiling is process-wide:
+        // retrying the stream on another connection would hit the same
+        // budget, so asking the client to retry would only amplify load.
+        let Some(budget) = crate::proxy::try_acquire_process_stream() else {
+            metrics
+                .http_requests_rejected
+                .fetch_add(1, Ordering::Relaxed);
+            let mut respond = respond;
+            refuse(&mut respond, StatusCode::SERVICE_UNAVAILABLE);
+            continue;
+        };
         let stream_cfg = Arc::clone(&cfg);
         let stream_metrics = Arc::clone(&metrics);
+        let stream_sni = sni.clone();
         tokio::spawn(async move {
-            exchange(request, respond, peer, local, stream_cfg, stream_metrics).await;
+            // The slot lives exactly as long as the exchange.
+            let _budget = budget;
+            exchange(
+                request,
+                respond,
+                peer,
+                local,
+                stream_cfg,
+                stream_metrics,
+                stream_sni,
+            )
+            .await;
         });
     }
 }
@@ -230,6 +318,7 @@ async fn exchange(
     local: SocketAddr,
     cfg: Arc<ResolvedListener>,
     metrics: Arc<Metrics>,
+    sni: Option<String>,
 ) {
     let method = request.method().clone();
     let (request, mut respond) = if method == Method::CONNECT {
@@ -259,16 +348,13 @@ async fn exchange(
             Err(pair) => *pair,
         };
     let body_empty = request.body().is_end_stream();
-    let translated = match build_request_head(&method, request.uri(), request.headers(), body_empty)
-    {
-        Ok(translated) => translated,
-        Err(()) => {
-            metrics
-                .http_requests_rejected
-                .fetch_add(1, Ordering::Relaxed);
-            refuse(&mut respond, StatusCode::BAD_REQUEST);
-            return;
-        }
+    let Ok(translated) = build_request_head(&method, request.uri(), request.headers(), body_empty)
+    else {
+        metrics
+            .http_requests_rejected
+            .fetch_add(1, Ordering::Relaxed);
+        refuse(&mut respond, StatusCode::BAD_REQUEST);
+        return;
     };
     let head_request = method == Method::HEAD;
 
@@ -280,7 +366,7 @@ async fn exchange(
     let engine_cfg = Arc::clone(&cfg);
     let engine_metrics = Arc::clone(&metrics);
     let mut engine = tokio::spawn(async move {
-        crate::http1::serve_http(
+        crate::http1::serve_http_with_sni(
             engine_read,
             engine_write,
             peer,
@@ -288,6 +374,7 @@ async fn exchange(
             &engine_cfg,
             engine_metrics,
             crate::access::ClientProtocol::Http2,
+            sni.as_deref(),
         )
         .await;
     });
@@ -312,9 +399,13 @@ async fn exchange(
     });
 
     let reader = BufReader::new(&mut pipe_read);
-    let relayed = relay_response(reader, &mut respond, head_request, &cfg).await;
-    if relayed.is_err() {
-        respond.send_reset(h2::Reason::INTERNAL_ERROR);
+    let relayed = relay_response(reader, &mut respond, head_request, &cfg, &metrics).await;
+    if let Err(err) = relayed {
+        let reason = match err {
+            StreamError::TrailerLimit => h2::Reason::ENHANCE_YOUR_CALM,
+            _ => h2::Reason::INTERNAL_ERROR,
+        };
+        respond.send_reset(reason);
     }
     // The engine finishes on its own once the pipe reaches EOF (the body
     // task shuts it down); bounded wait so no task outlives its stream.
@@ -367,6 +458,7 @@ pub(crate) fn build_request_head(
         // or to a client that is not talking to a reverse proxy.
         return Err(());
     }
+    let nominated = request_connection_tokens(headers);
     let mut head = Vec::with_capacity(256);
     head.extend_from_slice(method.as_str().as_bytes());
     head.push(b' ');
@@ -379,7 +471,11 @@ pub(crate) fn build_request_head(
     }
     for (name, value) in headers {
         let name_str = name.as_str();
-        if name_str == "host" || name_str == "content-length" || is_hop_by_hop(name_str) {
+        if name_str == "host"
+            || name_str == "content-length"
+            || is_hop_by_hop(name_str)
+            || nominated.iter().any(|token| token == name_str)
+        {
             continue;
         }
         let raw = value.as_bytes();
@@ -494,11 +590,13 @@ where
 }
 
 /// Reads the h1 answer and writes it back as h2 frames.
+#[allow(clippy::too_many_lines)]
 pub(crate) async fn relay_response<R>(
     mut reader: BufReader<R>,
     respond: &mut h2::server::SendResponse<Bytes>,
     head_request: bool,
     cfg: &ResolvedListener,
+    metrics: &Metrics,
 ) -> Result<(), StreamError>
 where
     R: AsyncRead + Unpin,
@@ -512,15 +610,14 @@ where
             pos: 0,
             inner: &mut reader,
         };
-        let (head, rest) = match read_head(
+        let Ok((head, rest)) = read_head(
             &mut source,
             cfg.server_header_timeout,
             cfg.limits.max_head_bytes,
         )
         .await
-        {
-            Ok(pair) => pair,
-            Err(_) => return Err(StreamError::Io),
+        else {
+            return Err(StreamError::Io);
         };
         carry = rest;
         carry.extend(source.prefix.split_off(source.pos));
@@ -567,9 +664,8 @@ where
     *out.status_mut() = status;
     *out.headers_mut() = response_headers(&head);
     let end_of_stream = response.framing == BodyFraming::None;
-    let mut send = match respond.send_response(out, end_of_stream) {
-        Ok(send) => send,
-        Err(_) => return Err(StreamError::H2),
+    let Ok(mut send) = respond.send_response(out, end_of_stream) else {
+        return Err(StreamError::H2);
     };
     if end_of_stream {
         return Ok(());
@@ -586,7 +682,9 @@ where
             let mut remaining = len;
             while remaining > 0 {
                 let capacity = capacity(&mut send, DATA_CHUNK, idle).await?;
-                let want = capacity.min(DATA_CHUNK).min(remaining as usize);
+                let want = capacity.min(DATA_CHUNK).min(
+                    usize::try_from(remaining).expect("the value fits in the destination type"),
+                );
                 let got = read_some(&mut body, &mut buf[..want], idle).await?;
                 if got == 0 {
                     send.send_reset(h2::Reason::INTERNAL_ERROR);
@@ -599,7 +697,7 @@ where
             send.send_data(Bytes::new(), true)
                 .map_err(|_| StreamError::H2)
         }
-        BodyFraming::Chunked => relay_chunked(&mut body, &mut send, &mut buf, idle).await,
+        BodyFraming::Chunked => relay_chunked(&mut body, &mut send, &mut buf, idle, metrics).await,
         BodyFraming::UntilEof => loop {
             let capacity = capacity(&mut send, DATA_CHUNK, idle).await?;
             let want = capacity.min(DATA_CHUNK);
@@ -617,7 +715,11 @@ where
     match relayed {
         Ok(()) => Ok(()),
         Err(err) => {
-            send.send_reset(h2::Reason::INTERNAL_ERROR);
+            let reason = match err {
+                StreamError::TrailerLimit => h2::Reason::ENHANCE_YOUR_CALM,
+                _ => h2::Reason::INTERNAL_ERROR,
+            };
+            send.send_reset(reason);
             Err(err)
         }
     }
@@ -630,6 +732,7 @@ async fn relay_chunked<R>(
     send: &mut h2::SendStream<Bytes>,
     buf: &mut [u8],
     idle: Duration,
+    metrics: &Metrics,
 ) -> Result<(), StreamError>
 where
     R: AsyncRead + Unpin,
@@ -641,6 +744,7 @@ where
         let size = parse_chunk_size(&line).map_err(copy_error)?;
         if size == 0 {
             let mut trailers = HeaderMap::new();
+            let mut budget = TrailerBudget::new(metrics);
             loop {
                 let line = read_crlf_line(body, idle, MAX_LINE_BYTES)
                     .await
@@ -648,6 +752,7 @@ where
                 if line == b"\r\n" {
                     break;
                 }
+                budget.observe(&line).map_err(copy_error)?;
                 let (name, value) =
                     parse_header_line(&line[..line.len() - 2]).map_err(|_| StreamError::Framing)?;
                 if FORBIDDEN_TRAILERS.contains(&name.as_str()) {
@@ -670,7 +775,9 @@ where
         let mut remaining = size;
         while remaining > 0 {
             let capacity = capacity(send, DATA_CHUNK, idle).await?;
-            let want = capacity.min(DATA_CHUNK).min(remaining as usize);
+            let want = capacity
+                .min(DATA_CHUNK)
+                .min(usize::try_from(remaining).expect("the value fits in the destination type"));
             let got = read_some(body, &mut buf[..want], idle).await?;
             if got == 0 {
                 return Err(StreamError::Truncated);
@@ -709,8 +816,8 @@ pub(crate) async fn capacity(
         match polled {
             Err(_) => return Err(StreamError::Io),
             Ok(Some(Ok(capacity))) if capacity > 0 => return Ok(capacity),
-            Ok(Some(Ok(_))) => continue,
-            Ok(Some(Err(_))) | Ok(None) => return Err(StreamError::H2),
+            Ok(Some(Ok(_))) => {}
+            Ok(Some(Err(_)) | None) => return Err(StreamError::H2),
         }
     }
 }
@@ -721,8 +828,7 @@ async fn read_some<R: AsyncRead + Unpin>(
     idle: Duration,
 ) -> Result<usize, StreamError> {
     match tokio::time::timeout(idle, reader.read(buf)).await {
-        Err(_) => Err(StreamError::Io),
-        Ok(Err(_)) => Err(StreamError::Io),
+        Err(_) | Ok(Err(_)) => Err(StreamError::Io),
         Ok(Ok(got)) => Ok(got),
     }
 }
@@ -737,6 +843,16 @@ fn informational_response(status: u16) -> Response<()> {
 /// h2 headers from an already validated h1 response head: names lowercased,
 /// hop-by-hop and h1 framing headers removed, everything else preserved.
 pub(crate) fn response_headers(head: &[u8]) -> HeaderMap {
+    let mut nominated = Vec::new();
+    for line in head.split(|byte| *byte == b'\n').skip(1) {
+        let line = line.strip_suffix(&b"\r"[..]).unwrap_or(line);
+        let Some(colon) = line.iter().position(|byte| *byte == b':') else {
+            continue;
+        };
+        if line[..colon].eq_ignore_ascii_case(b"connection") {
+            push_connection_tokens(&mut nominated, &line[colon + 1..]);
+        }
+    }
     let mut headers = HeaderMap::new();
     for (index, line) in head.split(|byte| *byte == b'\n').enumerate() {
         if index == 0 {
@@ -749,7 +865,9 @@ pub(crate) fn response_headers(head: &[u8]) -> HeaderMap {
         let name = line[..colon].to_ascii_lowercase();
         let value = line[colon + 1..].trim_ascii();
         let name = match std::str::from_utf8(&name) {
-            Ok(name) if !is_hop_by_hop(name) => name,
+            Ok(name) if !is_hop_by_hop(name) && !nominated.iter().any(|token| token == name) => {
+                name
+            }
             _ => continue,
         };
         if let (Ok(name), Ok(value)) = (
@@ -866,6 +984,48 @@ mod tests {
         assert!(headers.get("transfer-encoding").is_none());
         assert!(headers.get("connection").is_none());
         assert!(headers.get("proxy-authenticate").is_none());
+    }
+
+    #[test]
+    fn response_headers_drop_connection_nominated_names() {
+        let head = b"HTTP/1.1 200 OK\r\nConnection: X-Secret\r\nX-Secret: leaked\r\nContent-Length: 2\r\nX-Keep: yes\r\n\r\n";
+        let headers = response_headers(head);
+        assert!(headers.get("x-secret").is_none(), "nominated header leaked");
+        assert_eq!(headers.get("x-keep").unwrap(), "yes");
+        assert_eq!(headers.get("content-length").unwrap(), "2");
+
+        let head = b"HTTP/1.1 200 OK\r\nconnection: a, b\r\nA: 1\r\nB: 2\r\nX-Keep: yes\r\n\r\n";
+        let headers = response_headers(head);
+        assert!(headers.get("a").is_none(), "first token leaked");
+        assert!(headers.get("b").is_none(), "second token leaked");
+        assert_eq!(headers.get("x-keep").unwrap(), "yes");
+
+        // The nomination may follow the header it names: the pre-pass must
+        // see the whole head before filtering, not just the previous lines.
+        let head =
+            b"HTTP/1.1 200 OK\r\nX-Secret: leaked\r\nConnection: X-Secret\r\nX-Keep: yes\r\n\r\n";
+        let headers = response_headers(head);
+        assert!(headers.get("x-secret").is_none(), "late nomination leaked");
+        assert_eq!(headers.get("x-keep").unwrap(), "yes");
+    }
+
+    #[test]
+    fn build_request_head_drops_connection_nominated_names() {
+        let uri: http::Uri = "https://api.example.com/echo".parse().unwrap();
+        let mut headers = HeaderMap::new();
+        headers.append("connection", HeaderValue::from_static("x-evil"));
+        headers.append("connection", HeaderValue::from_static("x-other, x-evil"));
+        headers.insert("x-evil", HeaderValue::from_static("smuggled-h2"));
+        headers.insert("x-other", HeaderValue::from_static("also-nominated"));
+        headers.insert("x-keep", HeaderValue::from_static("yes"));
+        let translated = build_request_head(&Method::GET, &uri, &headers, true).unwrap();
+        let head = head_of(&translated);
+        assert!(!head.contains("x-evil"), "nominated header leaked: {head}");
+        assert!(!head.contains("x-other"), "nominated header leaked: {head}");
+        assert!(
+            head.contains("x-keep: yes\r\n"),
+            "normal header dropped: {head}"
+        );
     }
 
     #[test]

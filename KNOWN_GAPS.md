@@ -2,9 +2,13 @@
 
 Language: **English**.
 
-**What this page answers:** what v0.9.2 does not do, or does not prove yet, so a
-trial on a staging config starts from an honest list. It is not a roadmap; the
-reasons and the rejected alternatives are in the linked ADRs.
+**What this page answers:** what the published v0.10.1 does not do, or does not
+prove yet, so a trial on a staging config starts from an honest list. It is not
+a roadmap; the reasons and the rejected alternatives are in the linked ADRs.
+Last reviewed 2026-11-28 against the `release/v0.9.5` tree at `2ba60d6`, the
+`v0.10.1` tag target ([release record](docs/release-0.10.1.md)); the previous
+`v0.10.0` was cut from `bdf88bb` on 2026-11-17
+([record](docs/release-0.10.0.md)).
 
 ## Out of scope by decision
 
@@ -33,9 +37,31 @@ reasons and the rejected alternatives are in the linked ADRs.
 - **HTTP/3** is experimental: browsers and `curl` over h3 are unverified, and
   the QUIC adversarial tests of [THREAT_MODEL](THREAT_MODEL.md) T19 are not
   executed ([ADR-0013](docs/adr/0013-http3-quic.md)).
-- **No users outside the author yet.** v0.9.2 is not declared production ready;
-  the Phase 9 gate is pending.
-- **The v0.9.2 release is Linux-only:** no Darwin binary is published, so macOS
+- **HTTP/3 is deprecated as a release-contract feature and retires in
+  `0.10.8`.** It stays available behind the operator's explicit `quic = true`
+  and is never announced (`Alt-Svc`) unless that flag turns it on; no test and
+  no migration path depends on it being on.
+- **The standalone `eqproxy_migrate.py` converter is deprecated and retires in
+  `0.10.8`.** `eqproxy config import` replaces it; the script is
+  maintainer-local (`ROADMAP EQPROXY/`, in `.git/info/exclude`) and is not part
+  of any release artifact.
+- **The `convert_duration` overflow is fixed in the published v0.10.1.** The
+  `config_import` fuzz target found it after `v0.10.0` was published: `1e400`
+  saturates one part to `u64::MAX` and the next part wraps (a wrong duration in
+  a release build, an abort when overflow checks are on). The accumulator now
+  rejects a part that is not finite or does not fit (`checked_add`) and leaves
+  the directive to the existing «duración no reconocida» review; the regression
+  `a_duration_that_cannot_fit_is_reviewed_not_wrapped` and the fuzz-artifact
+  reproduction are release gates ([record](docs/release-0.10.1.md)).
+- **HTTP/3 is not covered by the SNI/Host rule of v0.10.1.** The QUIC path is
+  experimental and retires in `0.10.8`; it does not compare the handshake name
+  with `Host` yet ([ADR-0053](docs/adr/0053-sni-and-host-must-match.md)).
+- **A request field value that is not UTF-8 is a `400` in v0.10.1**
+  (EXT-M-05): the rule engine stores text and the forwarded bytes must match
+  the decision. Upstream response bytes keep their exact bytes.
+- **No users outside the author yet.** v0.10.1 is not declared production
+  ready; the Phase 9 gate is pending.
+- **The v0.10.1 release is Linux-only:** no Darwin binary is published, so macOS
   users build from source. The macOS binaries verified locally during
   preparation were never shipped.
 
@@ -47,9 +73,9 @@ reasons and the rejected alternatives are in the linked ADRs.
 - The differential corpus covers declared shared semantics; a green corpus is
   the absence of a counterexample, not equivalence
   ([corpus](docs/differential-corpus.md)).
-- The published source tarball is not rebuilt in CI. For v0.9.2 its SHA-256 was
-  verified against the published `SHA256SUMS.txt`, but the file-list inspection
-  belongs to the v0.9.1 cut
+- The published source tarball is not rebuilt in CI. The v0.9.4 tarball's
+  SHA-256 was verified against the published `SHA256SUMS.txt`, but the file-list
+  inspection belongs to the v0.9.1 cut
   ([release checklist §5.2](docs/release-0.9.1.md#52-not-verified-by-hand)).
 
 ## Report a gap

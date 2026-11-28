@@ -53,6 +53,13 @@ async fn start_proxy(
     cfg: ResolvedListener,
 ) -> (SocketAddr, shutdown::ShutdownHandle, JoinHandle<()>) {
     let metrics = Arc::new(Metrics::default());
+    start_proxy_with_metrics(cfg, metrics).await
+}
+
+async fn start_proxy_with_metrics(
+    cfg: ResolvedListener,
+    metrics: Arc<Metrics>,
+) -> (SocketAddr, shutdown::ShutdownHandle, JoinHandle<()>) {
     let bound: BoundProxy = bind(vec![cfg], Arc::clone(&metrics))
         .await
         .expect("bind proxy");
@@ -111,6 +118,22 @@ async fn h2_get(
 ) -> http::Response<h2::RecvStream> {
     let request = Request::builder()
         .uri(format!("https://h2.test{path}"))
+        .body(())
+        .expect("request");
+    let (response, _stream) = send.send_request(request, true).expect("send request");
+    tokio::time::timeout(WAIT, response)
+        .await
+        .expect("response in time")
+        .expect("response")
+}
+
+async fn h2_get_as(
+    send: &mut h2::client::SendRequest<Bytes>,
+    path: &str,
+    authority: &str,
+) -> http::Response<h2::RecvStream> {
+    let request = Request::builder()
+        .uri(format!("https://{authority}{path}"))
         .body(())
         .expect("request");
     let (response, _stream) = send.send_request(request, true).expect("send request");
@@ -411,15 +434,12 @@ async fn h2_truncated_backend_body_resets_the_stream() {
             let mut failed = status.is_server_error();
             let mut collected = Vec::new();
             while let Some(chunk) = body.data().await {
-                match chunk {
-                    Ok(chunk) => {
-                        let _ = body.flow_control().release_capacity(chunk.len());
-                        collected.extend_from_slice(&chunk);
-                    }
-                    Err(_) => {
-                        failed = true;
-                        break;
-                    }
+                if let Ok(chunk) = chunk {
+                    let _ = body.flow_control().release_capacity(chunk.len());
+                    collected.extend_from_slice(&chunk);
+                } else {
+                    failed = true;
+                    break;
                 }
             }
             assert!(
@@ -611,13 +631,172 @@ async fn tls_alpn_h2_terminates_a_real_http2_connection() {
     tokio::spawn(async move {
         let _ = connection.await;
     });
-    let response = tokio::time::timeout(WAIT, h2_get(&mut send, "/secure"))
+    // EXT-M-03: the client validated the certificate for `localhost`, so the
+    // request must name the same server; the assertion is still the ALPN one.
+    let response = tokio::time::timeout(WAIT, h2_get_as(&mut send, "/secure", "localhost"))
         .await
         .expect("response in time");
     let (status, _headers, body, _trailers) = read_response(response).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, b"tls-h2");
     drop(send);
+    stop_proxy(handle, serve).await;
+}
+
+/// EXT-M-03: an h2 request whose `:authority` names a different server than
+/// the SNI the certificate was validated for is answered `421` before routing.
+/// The same listener still serves a matching request, so the fix rejects
+/// fronting, not virtual hosting.
+#[cfg_attr(
+    miri,
+    ignore = "needs TCP sockets: miri does not support networking (rust-lang/miri#3449)"
+)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn tls_h2_rejects_a_host_that_does_not_match_the_sni_with_421() {
+    let origin =
+        start_raw_origin(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .await;
+    let server = tls::server_config(
+        CERT,
+        KEY,
+        None,
+        &["h2".to_owned(), "http/1.1".to_owned()],
+        TlsVersion::V1_2,
+    )
+    .expect("server tls");
+    let cfg = http_listener(origin).with_server_tls(server);
+    let (proxy, handle, serve) = start_proxy(cfg).await;
+
+    let client = tls::client_config(
+        Some(CERT),
+        true,
+        Some("localhost"),
+        &["h2".to_owned()],
+        TlsVersion::V1_2,
+    )
+    .expect("client tls");
+    let name = rustls_pki_types::ServerName::try_from("localhost".to_owned()).expect("sni");
+    let stream = client
+        .connector
+        .connect(name, TcpStream::connect(proxy).await.expect("connect"))
+        .await
+        .expect("TLS handshake");
+    let (mut send, connection) = tokio::time::timeout(WAIT, h2::client::handshake(stream))
+        .await
+        .expect("h2 handshake in time")
+        .expect("h2 over TLS");
+    tokio::spawn(async move {
+        let _ = connection.await;
+    });
+
+    let (status, _headers, body, _trailers) =
+        read_response(h2_get_as(&mut send, "/match", "localhost").await).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, b"ok");
+
+    let (status, _headers, body, _trailers) =
+        read_response(h2_get_as(&mut send, "/front", "other.example.test").await).await;
+    assert_eq!(
+        status,
+        StatusCode::MISDIRECTED_REQUEST,
+        "SNI localhost with :authority other.example.test must be 421, body {:?}",
+        String::from_utf8_lossy(&body)
+    );
+    drop(send);
+    stop_proxy(handle, serve).await;
+}
+
+/// EXT-M-03 over HTTP/1.1: `Host` must name the server the certificate was
+/// validated for; a client without SNI keeps the previous behaviour.
+#[cfg_attr(
+    miri,
+    ignore = "needs TCP sockets: miri does not support networking (rust-lang/miri#3449)"
+)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn tls_h1_rejects_a_host_mismatch_with_421_and_keeps_clients_without_sni() {
+    let origin =
+        start_raw_origin(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .await;
+    let server = tls::server_config(CERT, KEY, None, &["http/1.1".to_owned()], TlsVersion::V1_2)
+        .expect("server tls");
+    let cfg = http_listener(origin).with_server_tls(server);
+    let (proxy, handle, serve) = start_proxy(cfg).await;
+    let client = tls::client_config(
+        Some(CERT),
+        true,
+        Some("localhost"),
+        &["http/1.1".to_owned()],
+        TlsVersion::V1_2,
+    )
+    .expect("client tls");
+    let name = rustls_pki_types::ServerName::try_from("localhost".to_owned()).expect("sni");
+    let mut stream = client
+        .connector
+        .connect(name, TcpStream::connect(proxy).await.expect("connect"))
+        .await
+        .expect("TLS handshake");
+    stream
+        .write_all(b"GET /front HTTP/1.1\r\nHost: other.example.test\r\nConnection: close\r\n\r\n")
+        .await
+        .expect("write");
+    let mut got = Vec::new();
+    tokio::time::timeout(WAIT, stream.read_to_end(&mut got))
+        .await
+        .expect("response in time")
+        .expect("read");
+    let text = String::from_utf8_lossy(&got);
+    assert!(
+        text.starts_with("HTTP/1.1 421"),
+        "SNI localhost with Host other.example.test must be 421: {text}"
+    );
+    let name = rustls_pki_types::ServerName::try_from("localhost".to_owned()).expect("sni");
+    let mut stream = client
+        .connector
+        .connect(name, TcpStream::connect(proxy).await.expect("connect"))
+        .await
+        .expect("TLS handshake");
+    stream
+        .write_all(b"GET /match HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .await
+        .expect("write");
+    let mut got = Vec::new();
+    tokio::time::timeout(WAIT, stream.read_to_end(&mut got))
+        .await
+        .expect("response in time")
+        .expect("read");
+    let text = String::from_utf8_lossy(&got);
+    assert!(
+        text.starts_with("HTTP/1.1 200"),
+        "matching Host must be served: {text}"
+    );
+    let no_sni = tls::client_config(
+        Some(CERT),
+        true,
+        None,
+        &["http/1.1".to_owned()],
+        TlsVersion::V1_2,
+    )
+    .expect("client tls");
+    let name = rustls_pki_types::ServerName::IpAddress(proxy.ip().into());
+    let mut stream = no_sni
+        .connector
+        .connect(name, TcpStream::connect(proxy).await.expect("connect"))
+        .await
+        .expect("TLS handshake");
+    stream
+        .write_all(b"GET /no-sni HTTP/1.1\r\nHost: other.example.test\r\nConnection: close\r\n\r\n")
+        .await
+        .expect("write");
+    let mut got = Vec::new();
+    tokio::time::timeout(WAIT, stream.read_to_end(&mut got))
+        .await
+        .expect("response in time")
+        .expect("read");
+    let text = String::from_utf8_lossy(&got);
+    assert!(
+        text.starts_with("HTTP/1.1 200"),
+        "a client without SNI keeps the previous behaviour: {text}"
+    );
     stop_proxy(handle, serve).await;
 }
 
@@ -632,7 +811,7 @@ async fn tls_alpn_h2_terminates_a_real_http2_connection() {
 /// park their connection before the rest have started (which would make the
 /// observed concurrency depend on scheduling).
 /// A real origin listens with a backlog far above the 128 that std's
-/// `TcpListener::bind` hardcodes (nginx 511, HAProxy 4096, `somaxconn` 4096).
+/// `TcpListener::bind` hardcodes (nginx 511, `HAProxy` 4096, `somaxconn` 4096).
 /// The 400-stream wave below opens 400 backend connections at once, so on a
 /// slow runner the std backlog can overflow and one connection dies before its
 /// response — a 502 with no dial error in the log, which is what this fixture
@@ -651,9 +830,7 @@ fn bind_keepalive_origin() -> std::io::Result<TcpListener> {
     TcpListener::from_std(socket.into())
 }
 
-async fn start_keepalive_origin(
-    hold: Duration,
-) -> (SocketAddr, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+fn start_keepalive_origin(hold: Duration) -> (SocketAddr, Arc<AtomicUsize>, Arc<AtomicUsize>) {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let listener = bind_keepalive_origin().expect("bind keepalive origin");
@@ -715,7 +892,7 @@ async fn start_keepalive_origin(
 /// Sends 100 concurrent streams on every client (400 in flight in total)
 /// without awaiting the answers: that is the S-H2-01 shape, where the proxy
 /// must hold 400 backend exchanges at once.
-async fn send_wave(
+fn send_wave(
     clients: &mut [h2::client::SendRequest<Bytes>],
     id: usize,
 ) -> Vec<JoinHandle<(StatusCode, Vec<u8>)>> {
@@ -757,7 +934,7 @@ async fn pool_sizing_keeps_a_400_stream_burst_without_churn() {
     use std::sync::atomic::Ordering;
 
     let (origin, origin_connections, origin_requests) =
-        start_keepalive_origin(Duration::from_millis(750)).await;
+        start_keepalive_origin(Duration::from_millis(750));
     let metrics = Arc::new(Metrics::default());
     let bound: BoundProxy = bind(vec![http_listener(origin)], Arc::clone(&metrics))
         .await
@@ -773,7 +950,7 @@ async fn pool_sizing_keeps_a_400_stream_burst_without_churn() {
         clients.push(h2_connect(proxy_addr).await);
     }
 
-    let first = send_wave(&mut clients, 1).await;
+    let first = send_wave(&mut clients, 1);
     for task in first {
         let (status, body) = task.await.expect("join");
         assert_eq!(status, StatusCode::OK);
@@ -797,7 +974,7 @@ async fn pool_sizing_keeps_a_400_stream_burst_without_churn() {
         "the origin accepted exactly the connections the proxy dialled"
     );
 
-    let second = send_wave(&mut clients, 2).await;
+    let second = send_wave(&mut clients, 2);
     for task in second {
         let (status, body) = task.await.expect("join");
         assert_eq!(status, StatusCode::OK);
@@ -829,7 +1006,9 @@ async fn pool_sizing_keeps_a_400_stream_burst_without_churn() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn access_log_marks_h2_requests_and_their_status() {
-    let origin = start_raw_origin(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n").await;
+    // RFC 9112 §6.3: a 204 must not carry Content-Length. The access-log
+    // test only needs a bodyless 204, so the fixture uses the legal form.
+    let origin = start_raw_origin(b"HTTP/1.1 204 No Content\r\n\r\n").await;
     let metrics = Arc::new(Metrics::default());
     let (log, mut entries) = eqproxy_net::AccessLog::channel(Arc::clone(&metrics));
     let cfg = http_listener(origin).with_access(Arc::clone(&log));
@@ -846,7 +1025,7 @@ async fn access_log_marks_h2_requests_and_their_status() {
     let response = h2_get(&mut client, "/ping?x=1").await;
     let (status, _headers, body, _trailers) = read_response(response).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    assert!(body.is_empty());
+    assert_eq!(body, [] as [u8; 0]);
 
     let entry = tokio::time::timeout(WAIT, entries.recv())
         .await
@@ -859,5 +1038,53 @@ async fn access_log_marks_h2_requests_and_their_status() {
     assert_eq!(entry.backend.as_deref(), Some("api"));
     assert_eq!(log.dropped(), 0);
 
+    stop_proxy(handle, serve).await;
+}
+
+#[cfg_attr(
+    miri,
+    ignore = "needs TCP sockets: miri does not support networking (rust-lang/miri#3449)"
+)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn h2_resets_a_chunked_response_over_the_trailer_budget() {
+    let mut raw = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\
+                    Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n\
+                    4\r\nbody\r\n0\r\n"
+        .to_vec();
+    for index in 0..129 {
+        raw.extend_from_slice(format!("x-trailer-{index}: v\r\n").as_bytes());
+    }
+    raw.extend_from_slice(b"\r\n");
+    let raw: &'static [u8] = Box::leak(raw.into_boxed_slice());
+    let origin = start_raw_origin(raw).await;
+    let metrics = Arc::new(Metrics::default());
+    let (proxy, handle, serve) =
+        start_proxy_with_metrics(http_listener(origin), Arc::clone(&metrics)).await;
+    let mut send = h2_connect(proxy).await;
+
+    let response = tokio::time::timeout(WAIT, h2_get(&mut send, "/chunked"))
+        .await
+        .expect("response in time");
+    let mut body = response.into_body();
+    let mut reset = false;
+    while let Some(chunk) = body.data().await {
+        if chunk.is_err() {
+            reset = true;
+            break;
+        }
+    }
+    if !reset {
+        let _ = body.trailers().await;
+    }
+    assert!(
+        reset,
+        "the h2 stream must be reset, not ended as a complete response"
+    );
+    common::wait_for_counter("trailer_limit_exceeded", 1, || {
+        metrics.trailer_limit_exceeded()
+    })
+    .await;
+
+    drop(send);
     stop_proxy(handle, serve).await;
 }

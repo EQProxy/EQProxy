@@ -130,6 +130,7 @@ async fn start_header_echo_backend() -> SocketAddr {
     addr
 }
 
+#[allow(clippy::needless_pass_by_value)] // the call sites build a fresh spec literal per route
 fn rule(spec: RuleSpec, name: &str, server: SocketAddr) -> ResolvedRoute {
     ResolvedRoute {
         rule: Rule::compile(&spec).expect("rule compiles"),
@@ -142,7 +143,8 @@ fn rule(spec: RuleSpec, name: &str, server: SocketAddr) -> ResolvedRoute {
 }
 
 /// Rule with an arbitrary action (v0.6 slice 2: rewrite / redirect /
-/// direct_response).
+/// `direct_response`).
+#[allow(clippy::needless_pass_by_value)] // the call sites build a fresh spec literal per route
 fn rule_action(spec: RuleSpec, action: RouteAction) -> ResolvedRoute {
     ResolvedRoute {
         rule: Rule::compile(&spec).expect("rule compiles"),
@@ -155,12 +157,12 @@ fn rewrite_with(
     matched_prefix: &str,
     path_prefix_rewrite: &str,
     host_rewrite: Option<&str>,
-) -> Option<ResolvedRewrite> {
-    Some(ResolvedRewrite {
+) -> ResolvedRewrite {
+    ResolvedRewrite {
         matched_prefix: matched_prefix.to_owned(),
         path_prefix_rewrite: Some(path_prefix_rewrite.to_owned()),
         host_rewrite: host_rewrite.map(str::to_owned),
-    })
+    }
 }
 
 /// Listener with `default` as fallback backend and the given rules.
@@ -226,8 +228,7 @@ async fn request_body(proxy: SocketAddr, head: &str) -> String {
     request_response(proxy, head)
         .await
         .split_once("\r\n\r\n")
-        .map(|(_, body)| body.to_owned())
-        .unwrap_or_default()
+        .map_or_else(Default::default, |(_, body)| body.to_owned())
 }
 
 /// Header actions end to end (B-N4/B-I4/B-E17): the backend sees the
@@ -287,17 +288,14 @@ async fn header_actions_apply_to_request_and_response() {
     let cfg = routing_listener("127.0.0.1:0".parse().expect("addr"), echo, routes)
         .with_forwarded_headers(eqproxy_net::proxy::ForwardedMode::Append);
     let metrics = Arc::new(Metrics::default());
-    let (proxy, _handle, serve) = start_proxy(cfg, metrics).await;
+    let (proxy, handle, serve) = start_proxy(cfg, metrics).await;
 
     let response = request_response(
         proxy,
         "GET /h/x HTTP/1.1\r\nHost: svc.example\r\nx-beta: off\r\nx-gone: please\r\nx-added: base\r\nx-forwarded-proto: https\r\nConnection: close\r\n\r\n",
     )
     .await;
-    let body = response
-        .split_once("\r\n\r\n")
-        .map(|(_, body)| body)
-        .unwrap_or_default();
+    let body = response.split_once("\r\n\r\n").map_or("", |(_, body)| body);
     assert_eq!(
         body,
         "xff=[127.0.0.1] real=[] proto=[http] beta=[on-http] gone=[] added=[base, extra@127.0.0.1]"
@@ -313,7 +311,7 @@ async fn header_actions_apply_to_request_and_response() {
     assert!(response.contains("location: /new"), "{response}");
     assert!(response.contains("x-marker: local"), "{response}");
 
-    _handle.trigger();
+    handle.trigger();
     serve.await.expect("serve ends");
 }
 
@@ -354,7 +352,7 @@ async fn cors_preflight_is_local_and_responses_carry_headers() {
     }];
     let cfg = routing_listener("127.0.0.1:0".parse().expect("addr"), echo, routes);
     let metrics = Arc::new(Metrics::default());
-    let (proxy, _handle, serve) = start_proxy(cfg, metrics).await;
+    let (proxy, handle, serve) = start_proxy(cfg, metrics).await;
 
     // Preflight: local 204 with the CORS trio — the identity body never
     // appears, so the backend was not contacted.
@@ -386,10 +384,7 @@ async fn cors_preflight_is_local_and_responses_carry_headers() {
     );
     assert!(response.contains("vary: origin"), "{response}");
     assert!(response.contains("x-marker: cors"), "{response}");
-    let body = response
-        .split_once("\r\n\r\n")
-        .map(|(_, body)| body)
-        .unwrap_or_default();
+    let body = response.split_once("\r\n\r\n").map_or("", |(_, body)| body);
     assert!(body.is_empty(), "preflight answered locally: {body}");
 
     // A normal request gets the CORS response headers + the backend body.
@@ -398,10 +393,7 @@ async fn cors_preflight_is_local_and_responses_carry_headers() {
         "GET /c/x HTTP/1.1\r\nHost: svc.example\r\nOrigin: https://app.example\r\nConnection: close\r\n\r\n",
     )
     .await;
-    let body = response
-        .split_once("\r\n\r\n")
-        .map(|(_, body)| body)
-        .unwrap_or_default();
+    let body = response.split_once("\r\n\r\n").map_or("", |(_, body)| body);
     assert_eq!(body, "api");
     assert!(
         response.contains("access-control-allow-origin: https://app.example"),
@@ -413,7 +405,7 @@ async fn cors_preflight_is_local_and_responses_carry_headers() {
     );
     assert!(response.contains("vary: origin"), "{response}");
 
-    _handle.trigger();
+    handle.trigger();
     serve.await.expect("serve ends");
 }
 
@@ -453,7 +445,7 @@ async fn rate_limit_rejects_over_the_limit_explicitly() {
     }];
     let cfg = routing_listener("127.0.0.1:0".parse().expect("addr"), echo, routes);
     let metrics = Arc::new(Metrics::default());
-    let (proxy, _handle, serve) = start_proxy(cfg, Arc::clone(&metrics)).await;
+    let (proxy, handle, serve) = start_proxy(cfg, Arc::clone(&metrics)).await;
 
     for _ in 0..2 {
         let response = request_response(proxy, &get("svc.example", "/rl/x")).await;
@@ -472,7 +464,7 @@ async fn rate_limit_rejects_over_the_limit_explicitly() {
     let response = request_response(proxy, &get("svc.example", "/rl/x")).await;
     assert!(response.starts_with("HTTP/1.1 200"), "{response}");
 
-    _handle.trigger();
+    handle.trigger();
     serve.await.expect("serve ends");
 }
 
@@ -482,6 +474,7 @@ async fn rate_limit_rejects_over_the_limit_explicitly() {
 /// equal-weight servers alternate under plain RR, so "the same server
 /// again" is the pin.
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn affinity_cookie_and_source_pin_clients_to_a_server() {
     let a = start_identity_backend("a").await;
     let b = start_identity_backend("b").await;
@@ -544,7 +537,7 @@ async fn affinity_cookie_and_source_pin_clients_to_a_server() {
     ];
     let cfg = routing_listener("127.0.0.1:0".parse().expect("addr"), a, routes);
     let metrics = Arc::new(Metrics::default());
-    let (proxy, _handle, serve) = start_proxy(cfg, metrics).await;
+    let (proxy, handle, serve) = start_proxy(cfg, metrics).await;
 
     // Cookie mode: the first response sets the sticky cookie.
     let cookie_token = |response: &str| -> Option<String> {
@@ -559,8 +552,7 @@ async fn affinity_cookie_and_source_pin_clients_to_a_server() {
     let first = request_response(proxy, &get("svc.example", "/c/x")).await;
     let body = first
         .split_once("\r\n\r\n")
-        .map(|(_, body)| body)
-        .unwrap_or_default()
+        .map_or("", |(_, body)| body)
         .to_owned();
     let token = cookie_token(&first).expect("the first response sets the sticky cookie");
     assert!(
@@ -578,10 +570,7 @@ async fn affinity_cookie_and_source_pin_clients_to_a_server() {
             ),
         )
         .await;
-        let pinned = response
-            .split_once("\r\n\r\n")
-            .map(|(_, body)| body)
-            .unwrap_or_default();
+        let pinned = response.split_once("\r\n\r\n").map_or("", |(_, body)| body);
         assert_eq!(pinned, body, "the cookie pins: {response}");
         assert!(
             !response.to_lowercase().contains("set-cookie: eq_aff="),
@@ -605,7 +594,7 @@ async fn affinity_cookie_and_source_pin_clients_to_a_server() {
     let s2 = request_body(proxy, &get("svc.example", "/s/x")).await;
     assert_eq!(s1, s2, "same client IP → same server");
 
-    _handle.trigger();
+    handle.trigger();
     serve.await.expect("serve ends");
 }
 
@@ -661,7 +650,7 @@ async fn rules_route_by_path_host_method_header_and_ip() {
     ];
     let cfg = routing_listener("127.0.0.1:0".parse().expect("addr"), fallback, routes);
     let metrics = Arc::new(Metrics::default());
-    let (proxy, _handle, serve) = start_proxy(cfg, metrics).await;
+    let (proxy, handle, serve) = start_proxy(cfg, metrics).await;
 
     // path_prefix -> api
     assert_eq!(
@@ -682,7 +671,7 @@ async fn rules_route_by_path_host_method_header_and_ip() {
     // No rule matches -> default backend.
     assert_eq!(request_body(proxy, &get("x", "/plain")).await, "fallback");
 
-    _handle.trigger();
+    handle.trigger();
     serve.await.expect("serve ends");
 }
 
@@ -716,12 +705,12 @@ async fn first_matching_rule_wins_over_later_ones() {
     ];
     let cfg = routing_listener("127.0.0.1:0".parse().expect("addr"), fallback, routes);
     let metrics = Arc::new(Metrics::default());
-    let (proxy, _handle, serve) = start_proxy(cfg, metrics).await;
+    let (proxy, handle, serve) = start_proxy(cfg, metrics).await;
 
     assert_eq!(request_body(proxy, &get("x", "/specific")).await, "first");
     assert_eq!(request_body(proxy, &get("x", "/other")).await, "first");
 
-    _handle.trigger();
+    handle.trigger();
     serve.await.expect("serve ends");
 }
 
@@ -743,7 +732,7 @@ async fn keep_alive_routes_each_exchange_independently() {
     )];
     let cfg = routing_listener("127.0.0.1:0".parse().expect("addr"), fallback, routes);
     let metrics = Arc::new(Metrics::default());
-    let (proxy, _handle, serve) = start_proxy(cfg, metrics).await;
+    let (proxy, handle, serve) = start_proxy(cfg, metrics).await;
 
     let mut stream = TcpStream::connect(proxy).await.expect("connect proxy");
     let first = "GET /v1/a HTTP/1.1\r\nHost: x\r\n\r\n";
@@ -771,7 +760,7 @@ async fn keep_alive_routes_each_exchange_independently() {
         "fallback exchange missing: {text}"
     );
 
-    _handle.trigger();
+    handle.trigger();
     serve.await.expect("serve ends");
 }
 
@@ -796,7 +785,7 @@ async fn near_misses_never_route() {
     )];
     let cfg = routing_listener("127.0.0.1:0".parse().expect("addr"), fallback, routes);
     let metrics = Arc::new(Metrics::default());
-    let (proxy, _handle, serve) = start_proxy(cfg, metrics).await;
+    let (proxy, handle, serve) = start_proxy(cfg, metrics).await;
 
     // Exact hit routes.
     assert_eq!(
@@ -816,7 +805,7 @@ async fn near_misses_never_route() {
     let post = "POST /Exact HTTP/1.1\r\nHost: api-7.example.com\r\nConnection: close\r\n\r\n";
     assert_eq!(request_body(proxy, post).await, "fallback");
 
-    _handle.trigger();
+    handle.trigger();
     serve.await.expect("serve ends");
 }
 
@@ -907,7 +896,7 @@ async fn rewrite_action_rewrites_target_and_host_for_the_backend() {
             },
             RouteAction::Backend {
                 backend: Arc::new(ResolvedBackend::single("echo", echo)),
-                rewrite: rewrite_with("/api", "/v2", Some("internal.svc")),
+                rewrite: Some(rewrite_with("/api", "/v2", Some("internal.svc"))),
             },
         ),
         rule_action(
@@ -918,13 +907,13 @@ async fn rewrite_action_rewrites_target_and_host_for_the_backend() {
             },
             RouteAction::Backend {
                 backend: Arc::new(ResolvedBackend::single("echo", echo)),
-                rewrite: rewrite_with("/strip", "", None),
+                rewrite: Some(rewrite_with("/strip", "", None)),
             },
         ),
     ];
     let cfg = routing_listener("127.0.0.1:0".parse().expect("addr"), echo, routes);
     let metrics = Arc::new(Metrics::default());
-    let (proxy, _handle, serve) = start_proxy(cfg, metrics).await;
+    let (proxy, handle, serve) = start_proxy(cfg, metrics).await;
 
     // Prefix replaced, query preserved, upstream Host rewritten.
     assert_eq!(
@@ -937,12 +926,12 @@ async fn rewrite_action_rewrites_target_and_host_for_the_backend() {
         "/a|www.example.com"
     );
 
-    _handle.trigger();
+    handle.trigger();
     serve.await.expect("serve ends");
 }
 
 /// Redirect (v0.6 slice 2): answered locally with the Location rendered
-/// per request ($host/$request_uri); no backend is ever contacted.
+/// per request ($`host/$request_uri`); no backend is ever contacted.
 #[tokio::test]
 async fn redirect_action_answers_locally_with_rendered_location() {
     let fallback = start_identity_backend("fallback").await;
@@ -959,7 +948,7 @@ async fn redirect_action_answers_locally_with_rendered_location() {
     )];
     let cfg = routing_listener("127.0.0.1:0".parse().expect("addr"), fallback, routes);
     let metrics = Arc::new(Metrics::default());
-    let (proxy, _handle, serve) = start_proxy(cfg, Arc::clone(&metrics)).await;
+    let (proxy, handle, serve) = start_proxy(cfg, Arc::clone(&metrics)).await;
 
     let response = request_full(proxy, &get("www.example.com", "/old/x?a=1")).await;
     assert!(response.starts_with("HTTP/1.1 308 "), "{response}");
@@ -979,11 +968,11 @@ async fn redirect_action_answers_locally_with_rendered_location() {
     assert_eq!(snapshot.redirects_served, 1);
     assert_eq!(snapshot.http_requests_proxied, 0);
 
-    _handle.trigger();
+    handle.trigger();
     serve.await.expect("serve ends");
 }
 
-/// direct_response (v0.6 slice 2): the configured status/body is served
+/// `direct_response` (v0.6 slice 2): the configured status/body is served
 /// locally; request bodies are drained so keep-alive stays aligned.
 #[tokio::test]
 async fn direct_response_answers_locally_and_keeps_keep_alive() {
@@ -1002,7 +991,7 @@ async fn direct_response_answers_locally_and_keeps_keep_alive() {
     )];
     let cfg = routing_listener("127.0.0.1:0".parse().expect("addr"), fallback, routes);
     let metrics = Arc::new(Metrics::default());
-    let (proxy, _handle, serve) = start_proxy(cfg, Arc::clone(&metrics)).await;
+    let (proxy, handle, serve) = start_proxy(cfg, Arc::clone(&metrics)).await;
 
     // One keep-alive connection: a POST with a body followed by a second
     // request. The body is drained (never desyncs the next exchange) and
@@ -1050,7 +1039,7 @@ async fn direct_response_answers_locally_and_keeps_keep_alive() {
     assert_eq!(snapshot.direct_responses_served, 2);
     assert_eq!(snapshot.http_requests_proxied, 0);
 
-    _handle.trigger();
+    handle.trigger();
     serve.await.expect("serve ends");
 }
 
@@ -1086,7 +1075,7 @@ async fn action_order_and_fallback_are_unchanged() {
     ];
     let cfg = routing_listener("127.0.0.1:0".parse().expect("addr"), fallback, routes);
     let metrics = Arc::new(Metrics::default());
-    let (proxy, _handle, serve) = start_proxy(cfg, metrics).await;
+    let (proxy, handle, serve) = start_proxy(cfg, metrics).await;
 
     // First rule wins: the redirect, never the direct_response below it.
     let response = request_full(proxy, &get("h", "/mix/x")).await;
@@ -1095,7 +1084,7 @@ async fn action_order_and_fallback_are_unchanged() {
     // No rule matches -> default backend.
     assert_eq!(request_body(proxy, &get("h", "/other")).await, "fallback");
 
-    _handle.trigger();
+    handle.trigger();
     serve.await.expect("serve ends");
 }
 
@@ -1196,7 +1185,7 @@ async fn auth_basic_rejects_missing_or_wrong_credentials_explicitly() {
     )];
     let cfg = routing_listener("127.0.0.1:0".parse().expect("addr"), echo, routes);
     let metrics = Arc::new(Metrics::default());
-    let (proxy, _handle, serve) = start_proxy(cfg, Arc::clone(&metrics)).await;
+    let (proxy, handle, serve) = start_proxy(cfg, Arc::clone(&metrics)).await;
 
     let response = request_response(proxy, &get("svc.example", "/private/x")).await;
     assert!(response.starts_with("HTTP/1.1 401 "), "{response}");
@@ -1226,7 +1215,7 @@ async fn auth_basic_rejects_missing_or_wrong_credentials_explicitly() {
     assert!(response.ends_with("api"), "{response}");
     assert_eq!(metrics.snapshot().auth_denied, 2, "two explicit denials");
 
-    _handle.trigger();
+    handle.trigger();
     serve.await.expect("serve ends");
 }
 
@@ -1287,7 +1276,7 @@ async fn auth_subrequest_allows_on_2xx_and_fails_closed() {
     ];
     let cfg = routing_listener("127.0.0.1:0".parse().expect("addr"), echo, routes);
     let metrics = Arc::new(Metrics::default());
-    let (proxy, _handle, serve) = start_proxy(cfg, Arc::clone(&metrics)).await;
+    let (proxy, handle, serve) = start_proxy(cfg, Arc::clone(&metrics)).await;
 
     // 2xx from the auth service: proxied, and the subrequest named the
     // original request.
@@ -1341,7 +1330,7 @@ async fn auth_subrequest_allows_on_2xx_and_fails_closed() {
         "the 500 + the unreachable auth"
     );
 
-    _handle.trigger();
+    handle.trigger();
     serve.await.expect("serve ends");
 }
 
@@ -1383,7 +1372,7 @@ async fn split_traffic_shares_requests_by_weight_across_backends() {
         ])],
     );
     let metrics = Arc::new(Metrics::default());
-    let (proxy, _handle, serve) = start_proxy(cfg, metrics).await;
+    let (proxy, handle, serve) = start_proxy(cfg, metrics).await;
 
     let mut counts = std::collections::BTreeMap::new();
     for _ in 0..8 {
@@ -1396,7 +1385,7 @@ async fn split_traffic_shares_requests_by_weight_across_backends() {
         "3:1 over 8 requests: {counts:?}"
     );
     assert_eq!(counts.get("canary"), Some(&2), "3:1 over 8: {counts:?}");
-    _handle.trigger();
+    handle.trigger();
     serve.await.expect("serve ends");
 
     // Canary rollback: weight 0 drops the target out without touching
@@ -1410,7 +1399,7 @@ async fn split_traffic_shares_requests_by_weight_across_backends() {
         ])],
     );
     let metrics = Arc::new(Metrics::default());
-    let (proxy, _handle, serve) = start_proxy(cfg, metrics).await;
+    let (proxy, handle, serve) = start_proxy(cfg, metrics).await;
     for _ in 0..10 {
         assert_eq!(
             request_body(proxy, &get("svc.example", "/")).await,
@@ -1418,7 +1407,7 @@ async fn split_traffic_shares_requests_by_weight_across_backends() {
             "a weight-0 target must never receive a request"
         );
     }
-    _handle.trigger();
+    handle.trigger();
     serve.await.expect("serve ends");
 }
 
@@ -1452,7 +1441,7 @@ async fn canary_by_cookie_and_header_overrides_route_to_the_canary() {
     ];
     let cfg = routing_listener("127.0.0.1:0".parse().expect("addr"), stable, routes);
     let metrics = Arc::new(Metrics::default());
-    let (proxy, _handle, serve) = start_proxy(cfg, metrics).await;
+    let (proxy, handle, serve) = start_proxy(cfg, metrics).await;
 
     let request = |head: &'static str| request_body(proxy, head);
     // Header override: present with the right value -> canary.
@@ -1490,7 +1479,7 @@ async fn canary_by_cookie_and_header_overrides_route_to_the_canary() {
         "canary"
     );
 
-    _handle.trigger();
+    handle.trigger();
     serve.await.expect("serve ends");
 }
 
@@ -1533,7 +1522,7 @@ async fn map_condition_consults_hot_data_and_swaps_in_hot() {
     let cfg = routing_listener("127.0.0.1:0".parse().expect("addr"), stable, routes)
         .with_maps(Arc::new(registry));
     let metrics = Arc::new(Metrics::default());
-    let (proxy, _handle, serve) = start_proxy(cfg, metrics).await;
+    let (proxy, handle, serve) = start_proxy(cfg, metrics).await;
 
     let request = |head: &'static str| request_body(proxy, head);
     assert_eq!(
@@ -1561,7 +1550,7 @@ async fn map_condition_consults_hot_data_and_swaps_in_hot() {
         "the old data is gone after the swap"
     );
 
-    _handle.trigger();
+    handle.trigger();
     serve.await.expect("serve ends");
 }
 
@@ -1667,7 +1656,7 @@ async fn hash_policy_keeps_a_key_on_its_target_and_only_remaps_owned_keys() {
         )],
     );
     let metrics = Arc::new(Metrics::default());
-    let (proxy, _handle, serve) = start_proxy(cfg, Arc::clone(&metrics)).await;
+    let (proxy, handle, serve) = start_proxy(cfg, Arc::clone(&metrics)).await;
 
     // One key, many exchanges: always the same target (no rotation).
     let first = request_body(proxy, &cookie_get("alice")).await;
@@ -1703,7 +1692,7 @@ async fn hash_policy_keeps_a_key_on_its_target_and_only_remaps_owned_keys() {
         "a request without the key rotates instead of sticking: {seen:?}"
     );
 
-    _handle.trigger();
+    handle.trigger();
     serve.await.expect("serve ends");
 
     // Consistent removal: with gamma gone, every key that was on alpha or
@@ -1717,17 +1706,17 @@ async fn hash_policy_keeps_a_key_on_its_target_and_only_remaps_owned_keys() {
         )],
     );
     let metrics = Arc::new(Metrics::default());
-    let (proxy, _handle, serve) = start_proxy(cfg, Arc::clone(&metrics)).await;
+    let (proxy, handle, serve) = start_proxy(cfg, Arc::clone(&metrics)).await;
     let mut moved = 0;
     for (key, was) in &mapping {
         let name = request_body(proxy, &cookie_get(key)).await;
-        if was != "gamma" {
+        if was == "gamma" {
+            moved += 1;
+        } else {
             assert_eq!(
                 &name, was,
                 "key {key} was on {was} and must not move when gamma leaves"
             );
-        } else {
-            moved += 1;
         }
     }
     assert_eq!(
@@ -1735,7 +1724,7 @@ async fn hash_policy_keeps_a_key_on_its_target_and_only_remaps_owned_keys() {
         mapping.values().filter(|name| *name == "gamma").count(),
         "only the keys owned by the removed target move"
     );
-    _handle.trigger();
+    handle.trigger();
     serve.await.expect("serve ends");
 }
 
@@ -1774,7 +1763,7 @@ async fn request_mirror_copies_the_request_and_never_changes_the_client_answer()
         primary,
         vec![mirror_rule(shadow, 100)],
     );
-    let (proxy, _handle, serve) = start_proxy(cfg, Arc::clone(&metrics)).await;
+    let (proxy, handle, serve) = start_proxy(cfg, Arc::clone(&metrics)).await;
 
     let body = request_body(
         proxy,
@@ -1821,7 +1810,7 @@ async fn request_mirror_copies_the_request_and_never_changes_the_client_answer()
         "only the matching requests are mirrored"
     );
 
-    _handle.trigger();
+    handle.trigger();
     serve.await.expect("serve ends");
 
     // Dead shadow backend: the client still gets the primary answer, the
@@ -1833,7 +1822,7 @@ async fn request_mirror_copies_the_request_and_never_changes_the_client_answer()
         vec![mirror_rule(dead, 100)],
     );
     let metrics = Arc::new(Metrics::default());
-    let (proxy, _handle, serve) = start_proxy(cfg, Arc::clone(&metrics)).await;
+    let (proxy, handle, serve) = start_proxy(cfg, Arc::clone(&metrics)).await;
     assert_eq!(
         request_body(proxy, &get("svc.example", "/api/x")).await,
         "primary",
@@ -1851,6 +1840,125 @@ async fn request_mirror_copies_the_request_and_never_changes_the_client_answer()
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert_eq!(metrics.snapshot().requests_mirrored, 0);
-    _handle.trigger();
+    handle.trigger();
     serve.await.expect("serve ends");
+}
+
+/// Backend that records every request head (through `\r\n\r\n`) and answers
+/// with a fixed body, so a test can assert both the routing decision and the
+/// exact field lines the origin received.
+async fn start_recording_identity_backend(
+    id: &'static str,
+) -> (SocketAddr, std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind recording identity backend");
+    let addr = listener
+        .local_addr()
+        .expect("addr recording identity backend");
+    let recorded: std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = std::sync::Arc::clone(&recorded);
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let recorded = std::sync::Arc::clone(&recorded);
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                loop {
+                    let mut total = 0usize;
+                    let head_end = loop {
+                        match socket.read(&mut buf[total..]).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => total += n,
+                        }
+                        if let Some(pos) = buf[..total].windows(4).position(|w| w == b"\r\n\r\n") {
+                            break pos + 4;
+                        }
+                        if total == buf.len() {
+                            return;
+                        }
+                    };
+                    recorded
+                        .lock()
+                        .expect("recorded lock")
+                        .push(buf[..head_end].to_vec());
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{}",
+                        id.len(),
+                        id
+                    );
+                    if socket.write_all(response.as_bytes()).await.is_err() {
+                        return;
+                    }
+                    if buf[..head_end].windows(7).any(|w| w == b"close\r\n") {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    (addr, seen)
+}
+
+/// EXT-M-04: repeated list-valued request fields are combined into one
+/// comma-separated field **before** rules run, and the origin receives
+/// exactly that same single field (RFC 9110 §5.3). The rule matches the
+/// combined value (`a, b`), so the decision and the forwarded bytes agree;
+/// a first-value-only or duplicated-line backend would fail both halves.
+#[cfg_attr(
+    miri,
+    ignore = "needs TCP sockets: miri does not support networking (rust-lang/miri#3449)"
+)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn duplicate_header_lines_are_combined_before_rule_and_backend() {
+    let (matched, seen) = start_recording_identity_backend("matched").await;
+    let fallback = start_identity_backend("fallback").await;
+    let routes = vec![rule(
+        RuleSpec {
+            name: "tenant".to_owned(),
+            headers: vec![HeaderSpec::exact("x-tenant", "a, b")],
+            ..RuleSpec::default()
+        },
+        "matched",
+        matched,
+    )];
+    let cfg = routing_listener("127.0.0.1:0".parse().expect("addr"), fallback, routes);
+    let metrics = Arc::new(Metrics::default());
+    let (proxy_addr, handle, serve) = start_proxy(cfg, Arc::clone(&metrics)).await;
+
+    let response = request_response(
+        proxy_addr,
+        "GET /dup HTTP/1.1\r\nHost: t\r\nX-Tenant: a\r\nX-Tenant: b\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(
+        response.starts_with("HTTP/1.1 200 OK"),
+        "response: {response:?}"
+    );
+    assert!(
+        response.ends_with("matched"),
+        "the rule must see the combined value: {response:?}"
+    );
+
+    let heads = seen.lock().expect("recorded lock").clone();
+    assert_eq!(heads.len(), 1, "the matched backend was dialed once");
+    let head = String::from_utf8_lossy(&heads[0]);
+    let tenant_lines: Vec<&str> = head
+        .lines()
+        .filter(|line| {
+            line.split_once(':')
+                .is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case("x-tenant"))
+        })
+        .collect();
+    assert_eq!(
+        tenant_lines,
+        vec!["X-Tenant: a, b"],
+        "the origin must receive one combined field, exactly what the rule evaluated: {head:?}"
+    );
+
+    handle.trigger();
+    tokio::time::timeout(WAIT, serve)
+        .await
+        .expect("serve finishes")
+        .expect("serve task without panic");
 }

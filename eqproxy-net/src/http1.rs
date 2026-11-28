@@ -1,28 +1,42 @@
 //! Strict-framing HTTP/1.1 proxy (A2) with ambiguity rejection (T01–T03).
 //!
-//! Security policy (THREAT_MODEL §2.1): **single shared parser between
+//! Security policy (`THREAT_MODEL` §2.1): **single shared parser between
 //! analysis and forwarding** — every ambiguous message is rejected BEFORE
 //! touching the backend, and what is forwarded is the parser-validated
 //! message after hop-by-hop sanitization (F1): `Connection` and every header
-//! it names, `Proxy-Connection`, `Keep-Alive`, `TE` and `Trailer` never
-//! cross it, and `Upgrade` survives only for an upgrade request.
+//! it names, `Proxy-Connection`, `Keep-Alive`, `Proxy-Authenticate`,
+//! `Proxy-Authorization`, `TE`, `Trailer` and `Upgrade` never cross it in
+//! either direction (EXT-M-02: the origin's response head is sanitized too),
+//! and `Upgrade` survives only for a negotiated upgrade.
 //! - `Content-Length` and `Transfer-Encoding` together → 400 (T01).
 //! - duplicated `Content-Length` or `Transfer-Encoding` → 400 (T01).
+//! - duplicated `Host` or `Connection` → 400 (singleton fields, EXT-M-04).
 //! - `Transfer-Encoding` other than exact `chunked` → 400 (T01).
 //! - obs-fold, spaces in names, bare CR/LF, control characters → 400 (T02).
-//! - Per-message limits: header count, header and line size → 431 (T03).
+//! - a non-UTF-8 field value → 400 (EXT-M-05): the rule engine and the
+//!   forwarded bytes share one representation, so a value that cannot be
+//!   represented is refused instead of being recoded lossily.
+//! - repeated list-valued fields are combined into one `name: a, b` field
+//!   (RFC 9110 §5.3) before rules and forwarding (EXT-M-04), so a rule
+//!   evaluates exactly the value the backend receives; `Cookie` keeps its
+//!   `; ` separator (RFC 6265 §5.4).
+//! - Per-message limits: header count, head size and per-header-line size
+//!   (`MAX_LINE_BYTES`, EXT-M-14) → 431 (T03).
 //! - `CONNECT` and `Upgrade` (A7/A8): the handshake is forwarded and on
 //!   backend acceptance (101 / 2xx) the exchange becomes a raw
 //!   bidirectional tunnel; an unsolicited `101` is refused with 502.
 //! - `Expect` other than `100-continue` → 417; `Expect: 100-continue`
 //!   releases the client with a real interim `100` (RFC 9112 §10.1.2).
 //! - Interim (1xx) responses are never final: they are forwarded (RFC 9112
-//!   §6.2) and the loop keeps reading until the final response, so a stale
-//!   message is never left queued on a pooled connection.
+//!   §6.2) after the same hop-by-hop sanitization and the loop keeps reading
+//!   until the final response, so a stale message is never left queued on a
+//!   pooled connection.
 //!
 //! Connection semantics: one backend connection per exchange, reused
 //! through the bounded pool when the exchange was clean (A16); client
-//! keep-alive with `Connection`/version per RFC 9112.
+//! keep-alive with `Connection`/version per RFC 9112. The origin's
+//! `Connection` option never crosses the proxy: an HTTP/1.1 close is the
+//! socket closing, and only a granted HTTP/1.0 keep-alive is made explicit.
 //! A client abort closes the backend instantly (A19): the exchange
 //! aborted never leaves live tasks.
 
@@ -50,6 +64,7 @@ use crate::proxy::{
     ResolvedCors, ResolvedHeaders, ResolvedLimits, ResolvedListener, ResolvedRewrite, RetryContext,
     RouteDecision, checkout_or_connect,
 };
+use std::fmt::Write as _;
 
 /// Maximum message-head size (final line included) (T03).
 pub const MAX_HEAD_BYTES: usize = 16 * 1024;
@@ -60,6 +75,17 @@ pub const MAX_LINE_BYTES: usize = 8 * 1024;
 /// Pipe feeding the streaming compressor when the listener sets no
 /// `limits.stream_buffer_bytes`.
 const DEFAULT_COMPRESSION_PIPE: usize = 64 * 1024;
+
+/// Process-wide count of upstream responses refused for illegal bodyless
+/// framing (ADV-01). It lives outside `Metrics` so the public metrics struct
+/// stays exhaustively constructible (semver); the accessor is additive.
+static BODYLESS_FRAMING_REJECTED: AtomicU64 = AtomicU64::new(0);
+
+/// Number of upstream responses refused for illegal bodyless framing.
+#[must_use]
+pub fn bodyless_framing_rejected() -> u64 {
+    BODYLESS_FRAMING_REJECTED.load(Ordering::Relaxed)
+}
 
 /// Head bounds for one message, resolved from
 /// [`ResolvedListener::limits`](crate::proxy::ResolvedListener::limits)
@@ -152,6 +178,48 @@ impl<W: AsyncWrite + Unpin> AsyncWrite for MirrorTee<'_, W> {
     }
 }
 
+/// Maximum bytes and fields accepted in one chunked trailer section.
+///
+/// AUD-03: a hostile origin can otherwise keep a chunked body open with
+/// trailers forever. The section is deliberately small because trailers are
+/// metadata, not a second body; 64 KiB still leaves room for signatures and
+/// 128 fields covers normal tracing/cache metadata. Exceeding either limit
+/// is a protocol error, never a silent truncation.
+pub(crate) const MAX_TRAILER_BYTES: usize = 64 * 1024;
+/// Maximum number of trailer fields in one chunked trailer section.
+pub(crate) const MAX_TRAILER_FIELDS: usize = 128;
+
+/// Shared byte/field budget for one chunked trailer section (AUD-03).
+///
+/// The budget counts the complete wire line, including its CRLF, before the
+/// caller parses or forwards it. `observe` records the refusal exactly once
+/// on the process counter, so every h1/h2/h3 path exposes the same signal.
+pub(crate) struct TrailerBudget<'a> {
+    bytes: usize,
+    fields: usize,
+    metrics: &'a Metrics,
+}
+
+impl<'a> TrailerBudget<'a> {
+    pub(crate) fn new(metrics: &'a Metrics) -> Self {
+        Self {
+            bytes: 0,
+            fields: 0,
+            metrics,
+        }
+    }
+
+    pub(crate) fn observe(&mut self, line: &[u8]) -> Result<(), CopyError> {
+        self.bytes = self.bytes.saturating_add(line.len());
+        self.fields += 1;
+        if self.bytes > MAX_TRAILER_BYTES || self.fields > MAX_TRAILER_FIELDS {
+            self.metrics.note_trailer_limit_exceeded();
+            return Err(CopyError::TrailerLimit);
+        }
+        Ok(())
+    }
+}
+
 /// Headers forbidden in chunked trailers (T01).
 pub(crate) const FORBIDDEN_TRAILERS: [&str; 6] = [
     "host",
@@ -240,6 +308,11 @@ fn trim_ows(value: &[u8]) -> &[u8] {
 }
 
 /// Splits the head (without the `\r\n\r\n` terminator) into strict CRLF lines.
+///
+/// EXT-M-14: every header line (index 0 is the request/status line) is bounded
+/// by [`MAX_LINE_BYTES`] before it is handed to the field parser, so a single
+/// oversized field cannot consume the whole head budget. The request line
+/// keeps its own contract: it is bounded by the message head budget only.
 fn parse_lines(head: &[u8]) -> Result<Vec<&[u8]>, Reject> {
     let mut lines = Vec::new();
     let mut rest = head;
@@ -265,11 +338,18 @@ fn parse_lines(head: &[u8]) -> Result<Vec<&[u8]>, Reject> {
         lines.push(line);
         rest = &rest[pos + CRLF.len()..];
     }
+    if lines.iter().skip(1).any(|line| line.len() > MAX_LINE_BYTES) {
+        return Err(Reject {
+            status: 431,
+            reason: "header line too long",
+        });
+    }
     Ok(lines)
 }
 
-/// Validates a `name: value` line with strict rules (T02).
-pub(crate) fn parse_header_line(line: &[u8]) -> Result<(String, String), Reject> {
+/// Splits and validates a `name: value` line with strict rules (T02),
+/// returning the raw name and the OWS-trimmed value.
+fn split_header_line(line: &[u8]) -> Result<(&[u8], &[u8]), Reject> {
     if line.first().is_some_and(|b| *b == b' ' || *b == b'\t') {
         return Err(Reject {
             status: 400,
@@ -296,10 +376,67 @@ pub(crate) fn parse_header_line(line: &[u8]) -> Result<(String, String), Reject>
             reason: "control character in header value",
         });
     }
+    Ok((name, value))
+}
+
+/// Validates a `name: value` line with strict rules (T02).
+///
+/// The lossy text form is only used where the value is metadata (upstream
+/// response plumbing, trailers): request field values go through
+/// [`parse_request_header_line`], which refuses non-UTF-8 bytes instead of
+/// recoding them (EXT-M-05).
+pub(crate) fn parse_header_line(line: &[u8]) -> Result<(String, String), Reject> {
+    let (name, value) = split_header_line(line)?;
     Ok((
         String::from_utf8_lossy(name).to_ascii_lowercase(),
         String::from_utf8_lossy(value).into_owned(),
     ))
+}
+
+/// Request-field variant of [`parse_header_line`] with the UTF-8 contract of
+/// EXT-M-05: the rules evaluate [`RequestHead::headers`] as text and the
+/// backend receives the same bytes, so both sides must be one representation.
+/// A value that is not valid UTF-8 is refused with an explicit `400` — never
+/// truncated, recoded or forwarded with a divergent value.
+fn parse_request_header_line(line: &[u8]) -> Result<(String, String), Reject> {
+    let (name, value) = split_header_line(line)?;
+    let name = std::str::from_utf8(name).map_err(|_| bad_request("invalid header name"))?;
+    let value = std::str::from_utf8(value).map_err(|_| Reject {
+        status: 400,
+        reason: "non-UTF-8 header value",
+    })?;
+    Ok((name.to_ascii_lowercase(), value.to_owned()))
+}
+
+/// EXT-M-04: combines repeated list-valued request fields into one entry
+/// (`name: a, b`, RFC 9110 §5.3) before the rules see them. Forwarding applies
+/// the same combination to the raw head (see `combine_repeated_lines`), so the
+/// value a rule evaluates is exactly the value the backend receives.
+///
+/// Singleton fields (`Host`, `Content-Length`, `Transfer-Encoding`,
+/// `Connection`) are rejected by the parser and never reach this point.
+/// `Cookie` is the documented exception: RFC 6265 §5.4 defines `; ` as its
+/// list separator, and joining with `, ` would turn two cookies into one
+/// bogus pair.
+fn combine_repeated_fields(headers: Vec<(String, String)>) -> Vec<(String, String)> {
+    if headers.len() < 2 {
+        return headers;
+    }
+    let mut combined: Vec<(String, String)> = Vec::with_capacity(headers.len());
+    for (name, value) in headers {
+        match combined.iter_mut().find(|(seen, _)| *seen == name) {
+            Some((seen, first)) => {
+                first.push_str(if seen.as_str() == "cookie" {
+                    "; "
+                } else {
+                    ", "
+                });
+                first.push_str(&value);
+            }
+            None => combined.push((name, value)),
+        }
+    }
+    combined
 }
 
 /// Strict `Content-Length`: digits only, no leading zeros, no sign.
@@ -326,6 +463,7 @@ fn request_framing(
     let mut te_chunked = false;
     let mut te_count = 0usize;
     let mut host_count = 0usize;
+    let mut connection_count = 0usize;
     let mut connection_close = false;
     let mut connection_keep_alive = false;
     let mut connection_upgrade = false;
@@ -354,6 +492,11 @@ fn request_framing(
             }
             "host" => host_count += 1,
             "connection" => {
+                // EXT-M-04: `Connection` is a singleton field (RFC 9110
+                // §7.6.1): repeated lines could each nominate different
+                // fields and the parser must not have to guess which one
+                // wins, so the message is refused instead of combined.
+                connection_count += 1;
                 for token in value.split(',') {
                     match token.trim().to_ascii_lowercase().as_str() {
                         // A proxy must remove the headers named by Connection
@@ -401,6 +544,12 @@ fn request_framing(
         return Err(Reject {
             status: 400,
             reason: "duplicated host header",
+        });
+    }
+    if connection_count > 1 {
+        return Err(Reject {
+            status: 400,
+            reason: "duplicated connection header",
         });
     }
 
@@ -833,6 +982,12 @@ mod normalization_tests {
 }
 
 /// Parses the request head with strict rules (T01–T03).
+#[allow(clippy::too_many_lines)]
+///
+///# Errors
+///
+///Returns `Reject` with status, reason and the budget that failed when the
+///request head is malformed or exceeds a limit.
 pub fn parse_request_head(head: &[u8], limits: HeadLimits) -> Result<RequestHead, Reject> {
     let lines = parse_lines(head)?;
     let request_line = lines.first().ok_or(Reject {
@@ -901,7 +1056,7 @@ pub fn parse_request_head(head: &[u8], limits: HeadLimits) -> Result<RequestHead
     }
     let mut headers = Vec::with_capacity(lines.len() - 1);
     for line in &lines[1..] {
-        headers.push(parse_header_line(line)?);
+        headers.push(parse_request_header_line(line)?);
     }
 
     let (framing, wants_close, wants_upgrade) = request_framing(&headers, version)?;
@@ -952,8 +1107,12 @@ pub fn parse_request_head(head: &[u8], limits: HeadLimits) -> Result<RequestHead
         return Err(bad_request("CONNECT host does not match authority"));
     }
     if let Some((_, value)) = headers.iter_mut().find(|(name, _)| name == "host") {
-        *value = host.clone();
+        value.clone_from(&host);
     }
+    // EXT-M-04: one list semantics before rules and forwarding. Every request
+    // header has been validated by now, so the combination cannot invent a
+    // framing or routing contradiction.
+    let headers = combine_repeated_fields(headers);
     Ok(RequestHead {
         method: String::from_utf8_lossy(method).into_owned(),
         target,
@@ -967,18 +1126,56 @@ pub fn parse_request_head(head: &[u8], limits: HeadLimits) -> Result<RequestHead
     })
 }
 
+/// Why an upstream response head was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResponseHeadError {
+    /// The head is not valid HTTP/1.1.
+    Malformed,
+    /// A bodyless status declared body framing (ADV-01).
+    BodylessFraming,
+}
+
+impl ResponseHeadError {
+    fn reject(self) -> Reject {
+        match self {
+            Self::Malformed => Reject {
+                status: 502,
+                reason: "malformed response from upstream",
+            },
+            Self::BodylessFraming => Reject {
+                status: 502,
+                reason: "bodyless response declared body framing",
+            },
+        }
+    }
+}
+
 /// Parses the response head with the same line rules (T02) and the
 /// RFC 9112 §6 framing. An ambiguous backend answers 502 (never forwarded
 /// a framing the client could interpret differently).
+///
+///# Errors
+///
+///Returns `Reject` with status, reason and the budget that failed when the
+///response head is malformed or exceeds a limit.
 pub fn parse_response_head(
     head: &[u8],
     head_request: bool,
     limits: HeadLimits,
 ) -> Result<ResponseHead, Reject> {
-    let bad_gateway = Reject {
-        status: 502,
-        reason: "malformed response from upstream",
-    };
+    parse_response_head_checked(head, head_request, limits, false)
+        .map_err(ResponseHeadError::reject)
+}
+
+/// The same parser, keeping the refusal reason so the caller can count a
+/// bodyless-framing rejection without re-parsing the head.
+fn parse_response_head_checked(
+    head: &[u8],
+    head_request: bool,
+    limits: HeadLimits,
+    allow_bodyless_te: bool,
+) -> Result<ResponseHead, ResponseHeadError> {
+    let bad_gateway = ResponseHeadError::Malformed;
     let lines = parse_lines(head).map_err(|_| bad_gateway)?;
     let status_line = lines.first().ok_or(bad_gateway)?;
 
@@ -992,7 +1189,7 @@ pub fn parse_response_head(
         _ => return Err(bad_gateway),
     };
     let status_bytes = parts[1];
-    if status_bytes.len() != 3 || !status_bytes.iter().all(|b| b.is_ascii_digit()) {
+    if status_bytes.len() != 3 || !status_bytes.iter().all(u8::is_ascii_digit) {
         return Err(bad_gateway);
     }
     let status: u16 = std::str::from_utf8(status_bytes)
@@ -1044,10 +1241,21 @@ pub fn parse_response_head(
         }
     }
 
+    let bodyless = status < 200 || status == 204 || status == 304 || head_request;
+    // ADV-01: a status that cannot carry a body must not declare a body
+    // framing. Ignoring TE/CL here left a delayed body on a pooled
+    // connection, so the next client received it as its own response.
+    // RFC 9112 §6.3: TE is never valid on 1xx/204/304/HEAD; CL is invalid
+    // on 1xx/204 (it is metadata on 304/HEAD).
+    if bodyless
+        && (te_chunked || (content_length.is_some() && (status < 200 || status == 204)))
+        && !(allow_bodyless_te && te_chunked)
+    {
+        return Err(ResponseHeadError::BodylessFraming);
+    }
     if te_chunked && content_length.is_some() {
         return Err(bad_gateway);
     }
-    let bodyless = status < 200 || status == 204 || status == 304 || head_request;
     let framing = if bodyless {
         BodyFraming::None
     } else if te_chunked {
@@ -1060,6 +1268,12 @@ pub fn parse_response_head(
     let wants_close = connection_close
         || (version == 10 && !connection_keep_alive)
         || framing == BodyFraming::UntilEof;
+    // A 304/HEAD may legally carry CL as metadata. The client connection
+    // stays usable (the client knows the message has no body); the caller
+    // derives `bodyless_backend_close` from the raw head and never pools
+    // that backend connection. A `1.0` client keeps the M-01 rewrite:
+    // `http10_te` removes the chunked advertisement and forces the
+    // connection closed, so TE is allowed only there.
     Ok(ResponseHead {
         status,
         framing,
@@ -1082,6 +1296,9 @@ pub(crate) enum CopyError {
     /// that would cross is refused **before** its data is forwarded, and the
     /// exchange answers 413 instead of truncating silently.
     TooLarge,
+    /// A chunked trailer section crossed `MAX_TRAILER_BYTES` or
+    /// `MAX_TRAILER_FIELDS` (AUD-03).
+    TrailerLimit,
 }
 
 fn idle_copy_error(idle_counter: &AtomicU64) -> CopyError {
@@ -1112,7 +1329,8 @@ async fn copy_exact<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
 ) -> Result<(), CopyError> {
     let mut buf = vec![0u8; READ_BUF];
     while remaining > 0 {
-        let want = remaining.min(buf.len() as u64) as usize;
+        let want = usize::try_from(remaining.min(buf.len() as u64))
+            .expect("the value fits in the destination type");
         let got = match tokio::time::timeout(idle, reader.read(&mut buf[..want])).await {
             Err(_) => return Err(idle_copy_error(idle_counter)),
             Ok(Err(_)) => return Err(CopyError::Io),
@@ -1148,7 +1366,7 @@ async fn copy_to_eof<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
 }
 
 /// Reads a CRLF-terminated line (terminator included), strict (T02).
-/// `ponytail`: byte-by-byte reading via BufReader; optimize when Phase 9
+/// `ponytail`: byte-by-byte reading via `BufReader`; optimize when Phase 9
 /// benchmarks demand it.
 pub(crate) async fn read_crlf_line<R: AsyncRead + Unpin>(
     reader: &mut R,
@@ -1205,7 +1423,7 @@ pub(crate) fn parse_chunk_size(line: &[u8]) -> Result<u64, CopyError> {
     {
         return Err(bad());
     }
-    if size_part.is_empty() || !size_part.iter().all(|b| b.is_ascii_hexdigit()) {
+    if size_part.is_empty() || !size_part.iter().all(u8::is_ascii_hexdigit) {
         return Err(bad());
     }
     let text = std::str::from_utf8(size_part).map_err(|_| bad())?;
@@ -1218,10 +1436,11 @@ async fn copy_chunked<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     reader: &mut R,
     writer: &mut W,
     idle: Duration,
+    metrics: &Metrics,
     counter: &AtomicU64,
     idle_counter: &AtomicU64,
 ) -> Result<(), CopyError> {
-    copy_chunked_capped(reader, writer, idle, counter, idle_counter, None).await
+    copy_chunked_capped(reader, writer, idle, metrics, counter, idle_counter, None).await
 }
 
 /// [`copy_chunked`] with an optional payload cap (B-N19).
@@ -1235,11 +1454,13 @@ async fn copy_chunked_capped<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     reader: &mut R,
     writer: &mut W,
     idle: Duration,
+    metrics: &Metrics,
     counter: &AtomicU64,
     idle_counter: &AtomicU64,
     cap: Option<std::num::NonZeroU64>,
 ) -> Result<(), CopyError> {
     let mut total = 0u64;
+    let mut trailers = TrailerBudget::new(metrics);
     loop {
         let line = read_crlf_line(reader, idle, MAX_LINE_BYTES).await?;
         let size = parse_chunk_size(&line)?;
@@ -1251,13 +1472,16 @@ async fn copy_chunked_capped<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
         total += size;
         write_with_timeout(writer, &line, idle).await?;
         if size == 0 {
-            // Trailers: empty or validated as headers; never framing.
+            // Trailers: empty or validated as headers; never framing. The
+            // shared budget is checked before the line is parsed or written
+            // (AUD-03), so an endless section cannot consume the proxy.
             loop {
                 let trailer = read_crlf_line(reader, idle, MAX_LINE_BYTES).await?;
                 if trailer == CRLF {
                     write_with_timeout(writer, CRLF, idle).await?;
                     return Ok(());
                 }
+                trailers.observe(&trailer)?;
                 let (name, _) = parse_header_line(&trailer[..trailer.len() - CRLF.len()])
                     .map_err(CopyError::Framing)?;
                 if FORBIDDEN_TRAILERS.contains(&name.as_str()) {
@@ -1296,21 +1520,25 @@ async fn copy_chunked_dechunked<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     reader: &mut R,
     writer: &mut W,
     idle: Duration,
+    metrics: &Metrics,
     counter: &AtomicU64,
     idle_counter: &AtomicU64,
 ) -> Result<(), CopyError> {
+    let mut trailers = TrailerBudget::new(metrics);
     loop {
         let line = read_crlf_line(reader, idle, MAX_LINE_BYTES).await?;
         let size = parse_chunk_size(&line)?;
         if size == 0 {
             // Consume the trailer section through its empty line. The
             // headers are still validated: a forbidden trailer must fail
-            // the exchange even though HTTP/1.0 will not receive it.
+            // the exchange even though HTTP/1.0 will not receive it. The
+            // budget is enforced even when the bytes are discarded.
             loop {
                 let trailer = read_crlf_line(reader, idle, MAX_LINE_BYTES).await?;
                 if trailer == CRLF {
                     return Ok(());
                 }
+                trailers.observe(&trailer)?;
                 let (name, _) = parse_header_line(&trailer[..trailer.len() - CRLF.len()])
                     .map_err(CopyError::Framing)?;
                 if FORBIDDEN_TRAILERS.contains(&name.as_str()) {
@@ -1405,9 +1633,11 @@ async fn pump_chunked_plain<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     reader: &mut R,
     writer: &mut W,
     idle: Duration,
+    metrics: &Metrics,
     idle_counter: &AtomicU64,
 ) -> Result<Vec<u8>, CopyError> {
     let scratch = AtomicU64::new(0);
+    let mut budget = TrailerBudget::new(metrics);
     let mut trailers = Vec::new();
     loop {
         let line = read_crlf_line(reader, idle, MAX_LINE_BYTES).await?;
@@ -1418,6 +1648,7 @@ async fn pump_chunked_plain<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
                 if trailer == CRLF {
                     return Ok(trailers);
                 }
+                budget.observe(&trailer)?;
                 let (name, _) = parse_header_line(&trailer[..trailer.len() - CRLF.len()])
                     .map_err(CopyError::Framing)?;
                 if FORBIDDEN_TRAILERS.contains(&name.as_str()) {
@@ -1510,9 +1741,14 @@ async fn copy_compressed_body<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
                 ),
                 async move {
                     let mut plain_write = plain_write;
-                    let result =
-                        pump_chunked_plain(reader, &mut plain_write, idle, &metrics.idle_timeouts)
-                            .await;
+                    let result = pump_chunked_plain(
+                        reader,
+                        &mut plain_write,
+                        idle,
+                        metrics,
+                        &metrics.idle_timeouts,
+                    )
+                    .await;
                     drop(plain_write);
                     result
                 },
@@ -1824,11 +2060,12 @@ async fn write_rule_response<W: AsyncWrite + Unpin>(
     }
     response.push_str("content-type: ");
     response.push_str(content_type.unwrap_or("text/plain"));
-    response.push_str(&format!(
+    let _ = write!(
+        response,
         "\r\ncontent-length: {}\r\n\r\n{}",
         body.len(),
         body
-    ));
+    );
     let _ = tokio::time::timeout(
         Duration::from_secs(5),
         writer.write_all(response.as_bytes()),
@@ -1855,11 +2092,12 @@ async fn write_deny<W: AsyncWrite + Unpin>(writer: &mut W, deny: &crate::auth::D
         response.push_str(value);
         response.push_str("\r\n");
     }
-    response.push_str(&format!(
+    let _ = write!(
+        response,
         "content-length: {}\r\n\r\n{}",
         deny.body.len(),
         deny.body
-    ));
+    );
     let _ = tokio::time::timeout(
         Duration::from_secs(5),
         writer.write_all(response.as_bytes()),
@@ -1895,6 +2133,7 @@ async fn drain_body<T: AsyncRead + Unpin>(
             reader,
             &mut tokio::io::sink(),
             idle,
+            metrics,
             &discard,
             &metrics.idle_timeouts,
         )
@@ -2029,30 +2268,50 @@ pub(crate) fn apply_rewrite(head: &[u8], rewrite: &ResolvedRewrite, target: &str
     joined
 }
 
-/// True when the response head carries a `Transfer-Encoding` field. The
-/// parser has already validated its value as exactly `chunked`; this scan is
-/// needed because bodyless responses (HEAD, 204, 304) keep the field in the
-/// head while their body framing is `None` (M-01).
-fn head_has_transfer_encoding(head: &[u8]) -> bool {
+/// True when the response head carries field `field` (case-insensitive). A
+/// scan over the raw head is needed because bodyless responses (HEAD, 204,
+/// 304) keep fields in the head while their body framing is `None` (M-01).
+fn head_has_field(head: &[u8], field: &str) -> bool {
     head.split(|&byte| byte == b'\n').skip(1).any(|line| {
         let line = line.strip_suffix(b"\r").unwrap_or(line);
         let name_end = line
             .iter()
             .position(|&byte| byte == b':')
             .unwrap_or(line.len());
-        line[..name_end].eq_ignore_ascii_case(b"transfer-encoding")
+        line[..name_end].eq_ignore_ascii_case(field.as_bytes())
     })
+}
+
+/// True when the response head carries a `Transfer-Encoding` field. The
+/// parser has already validated its value as exactly `chunked`; this scan is
+/// needed because bodyless responses (HEAD, 204, 304) keep the field in the
+/// head while their body framing is `None` (M-01).
+fn head_has_transfer_encoding(head: &[u8]) -> bool {
+    head_has_field(head, "transfer-encoding")
+}
+
+/// True when the response head carries `Content-Length` (already validated by
+/// the parser). A `304`/`HEAD` may keep it as metadata; the backend connection
+/// is then not pooled because the empty boundary is not proven (ADV-01).
+fn head_has_content_length(head: &[u8]) -> bool {
+    head_has_field(head, "content-length")
+}
+
+/// Whether a bodyless response's legal `Content-Length` metadata forces the
+/// backend connection out of the pool. TE cases are either refused or handled
+/// by the HTTP/1.0 rewrite; this covers `304` and `HEAD` with CL.
+fn bodyless_backend_close(head: &[u8], status: u16, head_request: bool) -> bool {
+    (head_request || status == 304) && head_has_content_length(head)
 }
 
 /// Has the peer already closed this connection? One non-blocking poll:
 /// `Pending` (no data, no EOF) = alive; empty `Ready` = EOF; error or
-/// pending bytes = unusable. Used before pooling (A16): a connection the
+/// buffered bytes = unusable. Used before pooling (A16): a connection the
 /// backend already closed must be dropped, never handed to the next
-/// exchange (which would fail with 502 on its first write).
-async fn peer_gone<R: AsyncBufRead + Unpin>(read: &mut R) -> bool {
+/// exchange (which would fail with 502 while reading the response head).
+pub(crate) async fn peer_gone<R: AsyncBufRead + Unpin>(read: &mut R) -> bool {
     std::future::poll_fn(|cx| match Pin::new(&mut *read).poll_fill_buf(cx) {
-        Poll::Ready(Ok(_)) => Poll::Ready(true),
-        Poll::Ready(Err(_)) => Poll::Ready(true),
+        Poll::Ready(Ok(_) | Err(_)) => Poll::Ready(true),
         Poll::Pending => Poll::Ready(false),
     })
     .await
@@ -2081,20 +2340,31 @@ fn join_head_lines(lines: &[Vec<u8>], capacity: usize) -> Vec<u8> {
     joined
 }
 
-/// True for the hop-by-hop fields a proxy must remove before forwarding
-/// (RFC 9110 §7.6.1). `Upgrade` is conditional and handled separately.
-fn is_hop_by_hop_header(name: &[u8]) -> bool {
+/// Hop-by-hop field names that never cross the proxy in either direction
+/// (RFC 9110 §7.6.1, F1/EXT-M-02). `Upgrade` is conditional and handled by the
+/// callers; the framing fields (`Content-Length`, `Transfer-Encoding`) are not
+/// in this list because each side is re-framed by the proxy.
+///
+/// One crate-wide list: [`crate::http2::is_hop_by_hop`] adds
+/// `transfer-encoding` on top for the h2/h3 translators.
+pub(crate) fn is_hop_by_hop_name(name: &str) -> bool {
     matches!(
         name,
-        b"connection"
-            | b"proxy-connection"
-            | b"proxy-authenticate"
-            | b"proxy-authorization"
-            | b"keep-alive"
-            | b"te"
-            | b"trailer"
-            | b"upgrade"
+        "connection"
+            | "proxy-connection"
+            | "proxy-authenticate"
+            | "proxy-authorization"
+            | "keep-alive"
+            | "te"
+            | "trailer"
+            | "upgrade"
     )
+}
+
+/// Byte form for a head field name (lowercased by the caller in
+/// [`apply_forwarded`]; every validated field name is ASCII).
+fn is_hop_by_hop_header(name: &[u8]) -> bool {
+    std::str::from_utf8(name).is_ok_and(is_hop_by_hop_name)
 }
 
 /// Header names listed by every `Connection` field, lowercased. The request
@@ -2114,6 +2384,63 @@ fn connection_tokens(lines: &[&[u8]]) -> Vec<Vec<u8>> {
         }
     }
     tokens
+}
+
+/// True for the singleton fields RFC 9110 §5.3 excludes from list
+/// combination (and that the request parser rejects when repeated).
+fn is_singleton_field(name: &[u8]) -> bool {
+    matches!(
+        name,
+        b"host" | b"content-length" | b"transfer-encoding" | b"connection"
+    )
+}
+
+/// Raw-head counterpart of [`combine_repeated_fields`] for the forwarded copy
+/// (EXT-M-04): repeated list-valued fields become one `name: a, b` line whose
+/// name casing comes from the first occurrence; values are OWS-trimmed exactly
+/// like the parser trims them, so the field value equals the one the rules
+/// evaluated. The request line and singleton fields are left untouched.
+fn combine_repeated_lines(lines: &[&[u8]]) -> Vec<Vec<u8>> {
+    let mut out: Vec<Vec<u8>> = Vec::with_capacity(lines.len());
+    // (lowercased name, index in `out`) of the line that first carried it.
+    let mut first_seen: Vec<(Vec<u8>, usize)> = Vec::with_capacity(lines.len());
+    for (index, line) in lines.iter().enumerate() {
+        if index == 0 {
+            out.push(line.to_vec());
+            continue;
+        }
+        let name_end = line.iter().position(|&b| b == b':').unwrap_or(line.len());
+        let name = line[..name_end].to_ascii_lowercase();
+        if name.is_empty() || is_singleton_field(&name) {
+            out.push(line.to_vec());
+            continue;
+        }
+        if let Some((_, slot)) = first_seen
+            .iter()
+            .find(|(seen, _)| seen.as_slice() == name.as_slice())
+        {
+            let separator: &[u8] = if name.as_slice() == b"cookie" {
+                b"; "
+            } else {
+                b", "
+            };
+            let slot_line = &mut out[*slot];
+            let slot_name_end = slot_line
+                .iter()
+                .position(|&b| b == b':')
+                .unwrap_or(slot_line.len());
+            let mut merged = slot_line[..slot_name_end].to_vec();
+            merged.extend_from_slice(b": ");
+            merged.extend_from_slice(trim_ows(&slot_line[slot_name_end + 1..]));
+            merged.extend_from_slice(separator);
+            merged.extend_from_slice(trim_ows(&line[name_end + 1..]));
+            *slot_line = merged;
+            continue;
+        }
+        first_seen.push((name, out.len()));
+        out.push(line.to_vec());
+    }
+    out
 }
 
 /// Applies `X-Forwarded-For`/`X-Real-IP`/`X-Forwarded-Proto` per
@@ -2150,18 +2477,21 @@ pub(crate) fn apply_forwarded(
     lines.push(rest);
 
     let nominated = connection_tokens(&lines);
+    // EXT-M-04: the origin receives the same combined value the rules
+    // evaluated (the raw head still carries the client's repeated lines).
+    let lines = combine_repeated_lines(&lines);
     let mut out: Vec<Vec<u8>> = Vec::with_capacity(lines.len() + 3);
     let mut xff_done = false;
     for (index, line) in lines.iter().enumerate() {
         if index == 0 {
-            out.push(line.to_vec());
+            out.push(line.clone());
             continue;
         }
         let name_end = line.iter().position(|&b| b == b':').unwrap_or(line.len());
         let name = line[..name_end].to_ascii_lowercase();
         if is_hop_by_hop_header(&name) {
             if keep_upgrade && name == b"upgrade" {
-                out.push(line.to_vec());
+                out.push(line.clone());
             }
             continue;
         }
@@ -2173,7 +2503,7 @@ pub(crate) fn apply_forwarded(
         }
         match name.as_slice() {
             b"x-forwarded-for" => match mode {
-                ForwardedMode::Off => out.push(line.to_vec()),
+                ForwardedMode::Off => out.push(line.clone()),
                 ForwardedMode::Replace => {} // dropped; rewritten below
                 ForwardedMode::Append => {
                     if !xff_done {
@@ -2193,7 +2523,7 @@ pub(crate) fn apply_forwarded(
             },
             b"x-real-ip" if matches!(mode, ForwardedMode::Replace) => {} // dropped
             b"x-forwarded-proto" if !matches!(mode, ForwardedMode::Off) => {} // dropped; rewritten below
-            _ => out.push(line.to_vec()),
+            _ => out.push(line.clone()),
         }
     }
     if keep_upgrade {
@@ -2209,6 +2539,64 @@ pub(crate) fn apply_forwarded(
         out.push(format!("x-forwarded-proto: {scheme}").into_bytes());
     }
     join_head_lines(&out, head.len() + 64)
+}
+
+/// Removes the hop-by-hop fields from an origin response head before it is
+/// forwarded to the client (EXT-M-02, RFC 9110 §7.6.1): `Connection` itself,
+/// every field it names, `Keep-Alive`, `Proxy-Connection`,
+/// `Proxy-Authenticate`, `Proxy-Authorization`, `TE`, `Trailer` and `Upgrade`.
+/// `Transfer-Encoding` is body framing, not hop-by-hop here: the client must
+/// receive the chunked advertisement the proxy re-frames (M-01).
+///
+/// `keep_upgrade` is the `101` of a client-requested switch: the handshake's
+/// `Connection: Upgrade` + `Upgrade: <protocol>` pair is what the client needs,
+/// so it survives (and only it: a `Connection` line is rewritten to the
+/// canonical option so other nominated tokens cannot ride along). Every other
+/// hop-by-hop field is removed either way, and every other line keeps its
+/// order and bytes.
+fn strip_response_hop_by_hop(head: &[u8], keep_upgrade: bool) -> Vec<u8> {
+    let mut lines: Vec<&[u8]> = Vec::new();
+    let mut rest = head;
+    while let Some(pos) = rest.windows(2).position(|w| w == b"\r\n") {
+        lines.push(&rest[..pos]);
+        rest = &rest[pos + 2..];
+    }
+    lines.push(rest);
+
+    let mut nominated = connection_tokens(&lines);
+    if keep_upgrade {
+        nominated.retain(|token| token.as_slice() != b"upgrade");
+    }
+    let mut out: Vec<Vec<u8>> = Vec::with_capacity(lines.len());
+    for (index, line) in lines.iter().enumerate() {
+        if index == 0 {
+            out.push(line.to_vec());
+            continue;
+        }
+        let name_end = line.iter().position(|&b| b == b':').unwrap_or(line.len());
+        let name = line[..name_end].to_ascii_lowercase();
+        if keep_upgrade {
+            // The switch pair is the one hop-by-hop exception (A7): the
+            // client asked for it and the backend accepted it.
+            if name == b"connection" {
+                out.push(b"connection: Upgrade".to_vec());
+                continue;
+            }
+            if name == b"upgrade" {
+                out.push(line.to_vec());
+                continue;
+            }
+        }
+        if is_hop_by_hop_header(&name)
+            || nominated
+                .iter()
+                .any(|token| token.as_slice() == name.as_slice())
+        {
+            continue;
+        }
+        out.push(line.to_vec());
+    }
+    join_head_lines(&out, head.len())
 }
 
 /// Renders a rule's header action values for one request (B-E17).
@@ -2241,6 +2629,86 @@ fn cors_response_lines(cors: &ResolvedCors, preflight: bool) -> Vec<String> {
     }
     lines.push("vary: origin".to_owned());
     lines
+}
+
+/// Header names a rule's CORS policy owns on a proxied response. The policy is
+/// authoritative: when the representation already carries one of these (the
+/// origin's own CORS reply, or a cache entry stored from it) the rule's value
+/// replaces it instead of stacking a second line. Two
+/// `Access-Control-Allow-Origin` values are a CORS failure in every browser,
+/// and a cache HIT re-applies the policy on top of the headers the entry
+/// stored, which is exactly the duplicate EXT-M-01 reports.
+const CORS_POLICY_HEADERS: [&str; 3] = [
+    "access-control-allow-origin",
+    "access-control-allow-credentials",
+    "access-control-expose-headers",
+];
+
+/// Applies a rule's CORS policy to an assembled response head exactly once:
+/// [`CORS_POLICY_HEADERS`] already present are replaced by the policy's
+/// values, and `Vary` is folded into one line — the origin's tokens survive
+/// and `origin` joins the list once. Every other line is preserved byte for
+/// byte, so a listener without a CORS policy never rewrites the origin's
+/// headers.
+fn apply_cors_policy(head: &[u8], cors: &ResolvedCors) -> Vec<u8> {
+    let mut lines: Vec<Vec<u8>> = Vec::new();
+    let mut rest = head;
+    while let Some(pos) = rest.windows(2).position(|window| window == CRLF) {
+        lines.push(rest[..pos].to_vec());
+        rest = &rest[pos + 2..];
+    }
+    lines.push(rest.to_vec());
+    // `Vary` is one comma list, split across as many lines as the origin
+    // chose: the policy adds `origin` to the union, never in place of it.
+    let mut vary_tokens: Vec<String> = Vec::new();
+    let mut kept: Vec<Vec<u8>> = Vec::with_capacity(lines.len() + 1);
+    for (index, line) in lines.into_iter().enumerate() {
+        if index == 0 {
+            kept.push(line);
+            continue;
+        }
+        let Ok((name, value)) = parse_header_line(&line) else {
+            kept.push(line);
+            continue;
+        };
+        if name == "vary" {
+            for token in value.split(',') {
+                let token = token.trim();
+                if !token.is_empty()
+                    && !vary_tokens
+                        .iter()
+                        .any(|seen| seen.eq_ignore_ascii_case(token))
+                {
+                    vary_tokens.push(token.to_owned());
+                }
+            }
+            continue;
+        }
+        if CORS_POLICY_HEADERS.contains(&name.as_str()) {
+            continue;
+        }
+        kept.push(line);
+    }
+    if !vary_tokens
+        .iter()
+        .any(|token| token.eq_ignore_ascii_case("origin"))
+    {
+        vary_tokens.push("origin".to_owned());
+    }
+    let rendered = cors_response_lines(cors, false);
+    let owned = rendered
+        .iter()
+        .filter(|line| {
+            !line
+                .split_once(':')
+                .is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case("vary"))
+        })
+        .map(|line| line.as_bytes().to_vec());
+    let vary = format!("vary: {}", vary_tokens.join(", ")).into_bytes();
+    kept.extend(owned);
+    kept.push(vary);
+    let capacity = head.len() + kept.iter().map(Vec::len).sum::<usize>() + 64;
+    join_head_lines(&kept, capacity)
 }
 
 /// A CORS preflight (B-I10): `OPTIONS` carrying both `Origin` and
@@ -2566,29 +3034,11 @@ struct CacheFetch {
     /// the backend-visible values the `Vary` key and the conditional
     /// headers come from.
     headers: Vec<(String, String)>,
-    /// The client sent `Cache-Control: no-cache`.
-    force_revalidate: bool,
+    /// Client `Cache-Control` policy for this request, kept out of the
+    /// shared entry so one client cannot shorten another's freshness.
+    policy: cache::RequestCachePolicy,
     /// Stale entry being revalidated (`None` = cold miss).
     stale: Option<Arc<cache::StoredEntry>>,
-}
-
-/// A storable origin response, fully assembled in memory (B-N7/H1): only
-/// `Content-Length` bodies under the entry bound assemble; chunked and
-/// close-delimited responses stream through uncached, never re-framed.
-struct StorePlan {
-    key: cache::CacheKey,
-    /// A lock waiter's fallback fetch stores without touching the
-    /// in-flight table (the owner already published).
-    direct: bool,
-    vary: Vec<String>,
-    vary_values: Vec<String>,
-    status: u16,
-    reason: String,
-    headers: Vec<(String, String)>,
-    etag: Option<String>,
-    last_modified: Option<String>,
-    ttl: Duration,
-    len: u64,
 }
 
 /// Decides the cache action for one parsed request. Pure except for the
@@ -2615,27 +3065,25 @@ fn plan_cache(
     // mutations applied): two requests that reach the backend differently
     // never share an entry. A rule-injected session header bypasses here,
     // exactly like a client-sent one.
-    let forwarded = match parse_request_head(forwarded_head, head_limits) {
-        Ok(forwarded) => forwarded,
-        Err(_) => return bypass(),
+    let Ok(forwarded) = parse_request_head(forwarded_head, head_limits) else {
+        return bypass();
     };
     let framing_none = matches!(request.framing, BodyFraming::None);
-    let decision = match cache::decide(
+    let Ok(policy) = cache::decide_policy(
         &request.method,
         framing_none,
         &forwarded.headers,
         backend_affinity_cookie,
-    ) {
-        Ok(decision) => decision,
-        Err(_) => return bypass(),
+    ) else {
+        return bypass();
     };
     let fetch = CacheFetch {
         key: cache::base_key(&request.method, scheme, &forwarded.host, &forwarded.target),
         headers: forwarded.headers,
-        force_revalidate: decision.force_revalidate,
+        policy,
         stale: None,
     };
-    match cache.lookup(&fetch.key, &fetch.headers, fetch.force_revalidate) {
+    match cache.lookup_with_policy(&fetch.key, &fetch.headers, &fetch.policy) {
         cache::Lookup::Hit(entry) => CacheAction::Serve(entry),
         cache::Lookup::Fetch => {
             metrics.cache_misses.fetch_add(1, Ordering::Relaxed);
@@ -2662,7 +3110,7 @@ async fn resolve_cache_wait(
 ) -> CacheAction {
     match cache.wait(shared).await {
         Some(cache::FetchResult::Ready) => {
-            match cache.lookup(&fetch.key, &fetch.headers, fetch.force_revalidate) {
+            match cache.lookup_with_policy(&fetch.key, &fetch.headers, &fetch.policy) {
                 cache::Lookup::Hit(entry) => CacheAction::Serve(entry),
                 cache::Lookup::Fetch => {
                     metrics.cache_misses.fetch_add(1, Ordering::Relaxed);
@@ -2725,54 +3173,12 @@ impl Drop for CacheGuard {
     }
 }
 
-/// Whether the parsed origin response may assemble into a store entry.
-/// `None` streams through untouched (chunked and close-delimited bodies
-/// are never re-framed; oversized and unstorable responses never store).
-fn store_plan(
-    cache: &cache::Cache,
-    fetch: &CacheFetch,
-    direct: bool,
-    method: &str,
-    framing: BodyFraming,
-    response_head: &[u8],
-) -> Option<StorePlan> {
-    // `HEAD` populates nothing (served from `GET` entries); only
-    // `Content-Length` bodies under the entry bound assemble.
-    if method != "GET" {
-        return None;
-    }
-    let BodyFraming::ContentLength(len) = framing else {
-        return None;
-    };
-    if len > cache.max_entry_bytes() as u64 {
-        return None;
-    }
-    let facts = cache::parse_origin_head(response_head)?;
-    let vary = cache::storable_vary(&facts)?;
-    let ttl = cache::effective_ttl(cache.default_ttl(), &facts.cache_control);
-    if ttl.is_zero() && facts.etag.is_none() && facts.last_modified.is_none() {
-        return None;
-    }
-    Some(StorePlan {
-        key: fetch.key.clone(),
-        direct,
-        vary_values: cache::vary_values(&fetch.headers, &vary),
-        vary,
-        status: facts.status,
-        reason: facts.reason,
-        headers: cache::end_to_end(&facts.headers),
-        etag: facts.etag,
-        last_modified: facts.last_modified,
-        ttl,
-        len,
-    })
-}
-
 /// Serves a stored entry without dialing (B-N7/H1): rule response headers
 /// and CORS re-apply per request, compression re-negotiates from the
 /// client's `Accept-Encoding`, and the answer carries `X-Cache` plus its
 /// age. A matching client `If-None-Match` earns a `304` with no body.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_lines)]
 async fn serve_cached<CW: AsyncWrite + Unpin>(
     client_write: &mut CW,
     cfg: &ResolvedListener,
@@ -2807,14 +3213,17 @@ async fn serve_cached<CW: AsyncWrite + Unpin>(
     } else {
         cache::render_head(entry)
     };
-    let mut extra = rule_headers
-        .map(|actions| render_header_lines(&actions.response, peer, host, scheme))
-        .unwrap_or_default();
-    if let Some(cors) = rule_headers.and_then(|actions| actions.cors.as_ref()) {
-        extra.extend(cors_response_lines(cors, false));
-    }
+    let extra = rule_headers.map_or_else(Default::default, |actions| {
+        render_header_lines(&actions.response, peer, host, scheme)
+    });
     if !extra.is_empty() {
         head = append_response_headers(&head, &extra);
+    }
+    // The CORS policy is applied to the assembled head (entry + rule headers)
+    // exactly once, replacing the representation's own CORS fields when the
+    // entry stored any: appending would advertise the policy twice on a HIT.
+    if let Some(cors) = rule_headers.and_then(|actions| actions.cors.as_ref()) {
+        head = apply_cors_policy(&head, cors);
     }
     head.extend_from_slice(if revalidated {
         b"\r\nx-cache: REVALIDATED"
@@ -2921,6 +3330,9 @@ async fn serve_cached<CW: AsyncWrite + Unpin>(
 /// backend connection under the A16 reuse contract or drops it.
 /// Returns `true` when the client connection closes with it.
 #[allow(clippy::too_many_arguments)]
+// The flags travel together through the exchange: naming each one at the call
+// site is what keeps the four outcomes readable.
+#[allow(clippy::fn_params_excessive_bools)]
 fn finish_exchange(
     metrics: &Metrics,
     listener: &str,
@@ -2932,6 +3344,7 @@ fn finish_exchange(
     poolable: bool,
     req_close: bool,
     resp_close: bool,
+    backend_close: bool,
     clean_boundary: bool,
     backend_alive: bool,
     conn_addr: &Endpoint,
@@ -2965,7 +3378,14 @@ fn finish_exchange(
     }
     // Reuse-safety contract (A16): a pooled connection must end the
     // exchange byte-aligned at a message boundary.
-    if poolable && !req_close && !resp_close && clean_boundary && backend_alive && !maintenance {
+    if poolable
+        && !req_close
+        && !resp_close
+        && !backend_close
+        && clean_boundary
+        && backend_alive
+        && !maintenance
+    {
         backend
             .pool
             .checkin(conn_addr, backend_read, backend_write, Instant::now());
@@ -3117,9 +3537,8 @@ where
     let mut mirror_body: Option<Vec<u8>> = mirror.map(|_| Vec::new());
     let result = until_deadline(stream_deadline, async {
         match request.framing {
-            BodyFraming::None => Ok(()),
-            BodyFraming::ContentLength(len) => match mirror.is_some() {
-                true => {
+            BodyFraming::ContentLength(len) => {
+                if mirror.is_some() {
                     let mut tee = MirrorTee::new(&mut *backend_write, mirror::BODY_BUDGET);
                     let copied = copy_exact(
                         from_client,
@@ -3132,8 +3551,7 @@ where
                     .await;
                     mirror_body = tee.finish();
                     copied
-                }
-                false => {
+                } else {
                     copy_exact(
                         from_client,
                         &mut *backend_write,
@@ -3144,14 +3562,15 @@ where
                     )
                     .await
                 }
-            },
-            BodyFraming::Chunked => match mirror.is_some() {
-                true => {
+            }
+            BodyFraming::Chunked => {
+                if mirror.is_some() {
                     let mut tee = MirrorTee::new(&mut *backend_write, mirror::BODY_BUDGET);
                     let copied = copy_chunked_capped(
                         from_client,
                         &mut tee,
                         h1.cfg.idle_timeout,
+                        &h1.metrics,
                         &h1.metrics.bytes_client_to_backend,
                         &h1.metrics.idle_timeouts,
                         h1.body_cap,
@@ -3159,20 +3578,20 @@ where
                     .await;
                     mirror_body = tee.finish();
                     copied
-                }
-                false => {
+                } else {
                     copy_chunked_capped(
                         from_client,
                         &mut *backend_write,
                         h1.cfg.idle_timeout,
+                        &h1.metrics,
                         &h1.metrics.bytes_client_to_backend,
                         &h1.metrics.idle_timeouts,
                         h1.body_cap,
                     )
                     .await
                 }
-            },
-            BodyFraming::UntilEof => Ok(()),
+            }
+            BodyFraming::None | BodyFraming::UntilEof => Ok(()),
         }
     })
     .await;
@@ -3267,6 +3686,7 @@ where
                             &mut from_backend,
                             client_write,
                             h1.cfg.idle_timeout,
+                            &h1.metrics,
                             &h1.metrics.bytes_backend_to_client,
                             &h1.metrics.idle_timeouts,
                         )
@@ -3276,6 +3696,7 @@ where
                             &mut from_backend,
                             client_write,
                             h1.cfg.idle_timeout,
+                            &h1.metrics,
                             &h1.metrics.bytes_backend_to_client,
                             &h1.metrics.idle_timeouts,
                         )
@@ -3429,6 +3850,9 @@ struct OriginHead {
     response: ResponseHead,
     carry: Vec<u8>,
     refreshed: Option<(bool, Arc<cache::StoredEntry>)>,
+    /// The `304` revoked shared storability (AUD-01): the caller must
+    /// re-fetch in full.
+    invalidated: bool,
 }
 
 impl<BR, CW> OriginHeadPhase<'_, BR, CW>
@@ -3439,6 +3863,7 @@ where
     /// Reads interim responses until the final one, forwards every interim,
     /// and refreshes a stale entry on `304`. `None` means the caller must
     /// stop the exchange (the local answer was already written).
+    #[allow(clippy::too_many_lines)]
     async fn read(self) -> Option<OriginHead> {
         // Interim (1xx) responses are never final (RFC 9112 §6.2): forward
         // them and keep reading until the final message, so a stale head is
@@ -3449,6 +3874,9 @@ where
         // Set when a `304` refreshed the stored entry: the tail below is
         // skipped and the entry serves instead.
         let mut refreshed: Option<(bool, Arc<cache::StoredEntry>)> = None;
+        // Set when the `304` revoked shared storability: the caller must
+        // re-fetch in full instead of serving the stored body.
+        let mut invalidated = false;
         let (head_bytes, response) = loop {
             let mut source = Prefixed {
                 prefix: std::mem::take(&mut carry),
@@ -3464,7 +3892,7 @@ where
                 ),
             )
             .await
-            .map_err(|_| HeadError::Timeout)
+            .map_err(|()| HeadError::Timeout)
             .and_then(|result| result)
             {
                 Ok(pair) => pair,
@@ -3509,13 +3937,18 @@ where
             carry = rest;
             carry.extend(unread_prefix);
 
-            let response = match parse_response_head(
+            let response = match parse_response_head_checked(
                 &head_bytes,
                 self.request.method == "HEAD",
                 self.h1.head_limits,
+                self.request.version == 10,
             ) {
                 Ok(response) => response,
-                Err(reject) => {
+                Err(error) => {
+                    if error == ResponseHeadError::BodylessFraming {
+                        BODYLESS_FRAMING_REJECTED.fetch_add(1, Ordering::Relaxed);
+                    }
+                    let reject = error.reject();
                     eprintln!(
                         "WARN [{}] invalid response head from {} (peer {}): {} — refusing with {}",
                         self.h1.cfg.name, self.addr, self.h1.peer, reject.reason, reject.status
@@ -3554,29 +3987,25 @@ where
                         guard.disarm();
                     }
                     // Planned from `Some`; `None` serves the stale bytes
-                    // without a refresh instead of panicking.
-                    let entry = match self.h1.cfg.cache.as_ref() {
+                    // without a refresh instead of panicking. `refresh`
+                    // returns the stored entry, or a transient one when the
+                    // 304 revokes shared storability.
+                    match self.h1.cfg.cache.as_ref() {
                         Some(cache) => {
                             let ttl =
                                 cache::effective_ttl(cache.default_ttl(), &facts_304.cache_control);
-                            cache
-                                .refresh(fetch.key.clone(), stale, &facts_304.headers, ttl)
-                                .await;
-                            // No backend stream is moved here: the check-in
-                            // (or drop) happens in the `refreshed` block
-                            // below, whose `continue`/`return` keeps the tail
-                            // from touching the moved connection.
-                            match cache.lookup(&fetch.key, &fetch.headers, false) {
-                                cache::Lookup::Hit(entry) => entry,
-                                // Evicted between lookup and refresh: the
-                                // stale bytes are still correct, only the
-                                // headers aged.
-                                _ => Arc::clone(stale),
+                            match cache
+                                .refresh(fetch.key.clone(), stale, &facts_304, ttl)
+                                .await
+                            {
+                                cache::RefreshOutcome::Refreshed(entry) => {
+                                    refreshed = Some((carry.is_empty(), entry));
+                                }
+                                cache::RefreshOutcome::Invalidated => invalidated = true,
                             }
                         }
-                        None => Arc::clone(stale),
-                    };
-                    refreshed = Some((carry.is_empty(), entry));
+                        None => refreshed = Some((carry.is_empty(), Arc::clone(stale))),
+                    }
                     break (head_bytes, response);
                 }
                 break (head_bytes, response);
@@ -3627,9 +4056,13 @@ where
                 // backend's redundant one is consumed, never forwarded.
                 continue;
             }
+            // An interim response is forwarded to the client like the final
+            // one: hop-by-hop fields of an informational message are just as
+            // non-forwardable (EXT-M-02), and a `101` never reaches here.
+            let interim_head = strip_response_hop_by_hop(&head_bytes, false);
             if write_with_timeout(
                 &mut *self.client_write,
-                &head_bytes,
+                &interim_head,
                 self.h1.cfg.idle_timeout,
             )
             .await
@@ -3646,6 +4079,7 @@ where
             response,
             carry,
             refreshed,
+            invalidated,
         })
     }
 }
@@ -3684,6 +4118,7 @@ impl RequestPrepPhase<'_, '_> {
     /// mutable borrows must end with this call, and storing them behind the
     /// same `'a` as `h1` made the borrow checker hold them for the rest of
     /// the exchange.
+    #[allow(clippy::too_many_lines)]
     async fn run<CR, CW>(
         self,
         client_write: &mut CW,
@@ -3714,7 +4149,20 @@ impl RequestPrepPhase<'_, '_> {
         let mut plugin_remove: Vec<String> = Vec::new();
         if let Some(plugin) = cfg.plugin.as_ref() {
             metrics.plugin_requests.fetch_add(1, Ordering::Relaxed);
-            match plugin.run(head_bytes) {
+            // EXT-M-06: the guest is CPU-bound and fuel/epoch bound, not
+            // async. Running it on the async worker blocked every other task
+            // of that worker for up to the plugin deadline; the blocking pool
+            // keeps the reactor free. Each invocation builds its own Store,
+            // so parallel calls share no mutable guest state.
+            let plugin_host = Arc::clone(plugin);
+            let head = head_bytes.to_vec();
+            let outcome = match tokio::task::spawn_blocking(move || plugin_host.run(&head)).await {
+                Ok(outcome) => outcome,
+                Err(error) => crate::plugin::PluginOutcome::Failed {
+                    reason: format!("the plugin task could not run: {error}"),
+                },
+            };
+            match outcome {
                 crate::plugin::PluginOutcome::Allow { set, remove } => {
                     plugin_set = set;
                     plugin_remove = remove;
@@ -3818,13 +4266,9 @@ impl RequestPrepPhase<'_, '_> {
                 && drain_body(from_client, &request.framing, cfg.idle_timeout, metrics).await;
             let close = !aligned || request.wants_close;
             let mut extra_headers = cors_response_lines(cors, true);
-            extra_headers.extend(
-                rule_headers
-                    .map(|actions| {
-                        render_header_lines(&actions.response, peer, &request.host, scheme)
-                    })
-                    .unwrap_or_default(),
-            );
+            extra_headers.extend(rule_headers.map_or_else(Default::default, |actions| {
+                render_header_lines(&actions.response, peer, &request.host, scheme)
+            }));
             if let Some(record) = access.as_mut() {
                 record.status(204);
                 record.bytes(0);
@@ -4019,6 +4463,9 @@ struct ResponseAssembly<'a, 'ctx> {
     request: &'a RequestHead,
     response: &'a ResponseHead,
     head_bytes: &'a [u8],
+    /// The origin's response head, before any client-facing rewrite: what the
+    /// store is decided from.
+    store_head: Option<&'a [u8]>,
     cache_action: &'a CacheAction,
     encoding: Option<compression::Encoding>,
     settings: Option<&'a crate::compression::ResolvedCompression>,
@@ -4029,6 +4476,7 @@ struct ResponseAssembly<'a, 'ctx> {
 impl ResponseAssembly<'_, '_> {
     /// The streams, the carry, the access record and the guard travel as
     /// arguments: their mutable borrows end with this call.
+    #[allow(clippy::too_many_lines)]
     async fn run<BR, CW>(
         self,
         backend_read: &mut BR,
@@ -4060,25 +4508,33 @@ impl ResponseAssembly<'_, '_> {
         // re-framing): they stream through uncached below. The guard
         // stays armed until the store completes, so any failure here
         // publishes `Gone` for the waiters.
+        // The entry is decided from the origin's own head (`store_head`),
+        // never from `response_head_bytes`, which by now carries the client's
+        // rule headers, the product banner and the negotiated coding.
         // Planned from `Some`; `None` skips the store instead of
         // panicking the exchange.
-        let store_plan = match &cache_action {
+        let planned = match &cache_action {
             CacheAction::Origin(fetch) | CacheAction::Direct(fetch) => {
-                let direct = matches!(cache_action, CacheAction::Direct(_));
-                cfg.cache.as_ref().and_then(|cache| {
-                    store_plan(
-                        cache,
-                        fetch,
-                        direct,
+                let declared_len = match response.framing {
+                    BodyFraming::ContentLength(len) => Some(len),
+                    _ => None,
+                };
+                let stored = match (self.store_head, cfg.cache.as_ref()) {
+                    (Some(head), Some(cache)) => cache::store_representation(
+                        cache.settings(),
+                        &fetch.key,
+                        &fetch.headers,
                         &request.method,
-                        response.framing,
-                        response_head_bytes,
-                    )
-                })
+                        declared_len,
+                        head,
+                    ),
+                    _ => None,
+                };
+                stored.map(|plan| (plan, matches!(cache_action, CacheAction::Direct(_))))
             }
             CacheAction::Off | CacheAction::Serve(_) | CacheAction::Wait(_, _) => None,
         };
-        let Some(plan) = store_plan else {
+        let Some((plan, direct)) = planned else {
             return AssemblyOutcome::NotStorable;
         };
         let mut from_backend = Prefixed {
@@ -4089,13 +4545,14 @@ impl ResponseAssembly<'_, '_> {
         // Exact-length read with per-chunk idle timeout: the same
         // contract as `copy_exact` (a slow trickle trips idle, a
         // short close truncates), with the same counters.
-        let mut body = vec![0u8; plan.len as usize];
+        let mut body =
+            vec![0u8; usize::try_from(plan.len).expect("the value fits in the destination type")];
         let mut read = 0usize;
         let mut clean_read = true;
         while read < body.len() {
             match tokio::time::timeout(cfg.idle_timeout, from_backend.read(&mut body[read..])).await
             {
-                Ok(Ok(0)) => {
+                Ok(Ok(0) | Err(_)) => {
                     clean_read = false;
                     break;
                 }
@@ -4104,10 +4561,6 @@ impl ResponseAssembly<'_, '_> {
                     metrics
                         .bytes_backend_to_client
                         .fetch_add(n as u64, Ordering::Relaxed);
-                }
-                Ok(Err(_)) => {
-                    clean_read = false;
-                    break;
                 }
                 Err(_) => {
                     metrics.idle_timeouts.fetch_add(1, Ordering::Relaxed);
@@ -4126,38 +4579,35 @@ impl ResponseAssembly<'_, '_> {
             write_with_timeout(client_write, response_head_bytes, cfg.idle_timeout).await?;
             write_with_timeout(client_write, HEAD_END, cfg.idle_timeout).await?;
             head_forwarded = true;
-            match encoding {
-                Some(encoding) => {
-                    let settings = compression_settings.ok_or(CopyError::Io)?;
-                    let mut slice = &body[..];
-                    copy_compressed_body(
-                        &mut slice,
-                        client_write,
-                        CompressPlan {
-                            framing: BodyFraming::ContentLength(plan.len),
-                            encoding,
-                            settings,
-                            pipe: limits
-                                .stream_buffer_bytes
-                                .unwrap_or(DEFAULT_COMPRESSION_PIPE),
-                        },
-                        cfg.idle_timeout,
-                        metrics,
-                    )
-                    .await
-                }
-                None => {
-                    let mut slice = &body[..];
-                    copy_exact(
-                        &mut slice,
-                        client_write,
-                        plan.len,
-                        cfg.idle_timeout,
-                        &metrics.bytes_backend_to_client,
-                        &metrics.idle_timeouts,
-                    )
-                    .await
-                }
+            if let Some(encoding) = encoding {
+                let settings = compression_settings.ok_or(CopyError::Io)?;
+                let mut slice = &body[..];
+                copy_compressed_body(
+                    &mut slice,
+                    client_write,
+                    CompressPlan {
+                        framing: BodyFraming::ContentLength(plan.len),
+                        encoding,
+                        settings,
+                        pipe: limits
+                            .stream_buffer_bytes
+                            .unwrap_or(DEFAULT_COMPRESSION_PIPE),
+                    },
+                    cfg.idle_timeout,
+                    metrics,
+                )
+                .await
+            } else {
+                let mut slice = &body[..];
+                copy_exact(
+                    &mut slice,
+                    client_write,
+                    plan.len,
+                    cfg.idle_timeout,
+                    &metrics.bytes_backend_to_client,
+                    &metrics.idle_timeouts,
+                )
+                .await
             }
         })
         .await;
@@ -4205,7 +4655,7 @@ impl ResponseAssembly<'_, '_> {
                 ttl: plan.ttl,
                 stored_at_unix: cache::unix_now(),
             };
-            if plan.direct {
+            if direct {
                 cache.store_direct(plan.key, parts).await;
             } else {
                 cache
@@ -4226,6 +4676,25 @@ impl ResponseAssembly<'_, '_> {
 /// exchange gets 503 (customizable via `local_response`, C9); when the chosen
 /// server fails, 502 (SPEC §7.4). Connect-phase failures retry per the
 /// backend retry policy (B-H7: idempotent unless explicit opt-in).
+/// `sni` is the name the TLS handshake carried (`None` for plaintext, QUIC
+/// or a client without SNI). The `Host` port and a trailing DNS dot are
+/// ignored; the comparison is case-insensitive because both sides are DNS
+/// names. EXT-M-03: the name in the certificate and the virtual host the
+/// request asks for must be the same.
+fn host_matches_sni(sni: &str, host: &str) -> bool {
+    let sni = sni.strip_suffix('.').unwrap_or(sni);
+    let host = host.strip_suffix('.').unwrap_or(host);
+    let host = match host.rsplit_once(':') {
+        Some((name, port))
+            if !name.is_empty() && !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            name
+        }
+        _ => host,
+    };
+    sni.eq_ignore_ascii_case(host)
+}
+
 pub async fn serve_http<CR, CW>(
     client_read: CR,
     client_write: CW,
@@ -4234,6 +4703,65 @@ pub async fn serve_http<CR, CW>(
     cfg: &ResolvedListener,
     metrics: Arc<Metrics>,
     protocol: crate::access::ClientProtocol,
+) where
+    CR: AsyncRead + Unpin,
+    CW: AsyncWrite + Unpin,
+{
+    serve_http_inner(
+        client_read,
+        client_write,
+        peer,
+        local,
+        cfg,
+        metrics,
+        protocol,
+        None,
+    )
+    .await;
+}
+
+/// [`serve_http`] for a connection whose TLS handshake presented `sni`
+/// (EXT-M-03). A request whose `Host` names a different server is answered
+/// `421` before routing: the certificate the client validated and the
+/// virtual host it asks for must be the same one.
+#[allow(clippy::too_many_arguments)] // public shape + the per-connection SNI
+pub(crate) async fn serve_http_with_sni<CR, CW>(
+    client_read: CR,
+    client_write: CW,
+    peer: SocketAddr,
+    local: SocketAddr,
+    cfg: &ResolvedListener,
+    metrics: Arc<Metrics>,
+    protocol: crate::access::ClientProtocol,
+    sni: Option<&str>,
+) where
+    CR: AsyncRead + Unpin,
+    CW: AsyncWrite + Unpin,
+{
+    serve_http_inner(
+        client_read,
+        client_write,
+        peer,
+        local,
+        cfg,
+        metrics,
+        protocol,
+        sni,
+    )
+    .await;
+}
+
+#[allow(clippy::too_many_arguments)] // the split read/write pair plus connection context
+#[allow(clippy::too_many_lines)]
+async fn serve_http_inner<CR, CW>(
+    client_read: CR,
+    client_write: CW,
+    peer: SocketAddr,
+    local: SocketAddr,
+    cfg: &ResolvedListener,
+    metrics: Arc<Metrics>,
+    protocol: crate::access::ClientProtocol,
+    sni: Option<&str>,
 ) where
     CR: AsyncRead + Unpin,
     CW: AsyncWrite + Unpin,
@@ -4261,7 +4789,7 @@ pub async fn serve_http<CR, CW>(
     // the exchange scope, so a queued request is never lost.
     let mut client_carry: Vec<u8> = Vec::new();
 
-    loop {
+    'connection: loop {
         // --- Client phase: request head ---
         let Some((head_bytes, carry)) = read_client_head(
             &h1,
@@ -4279,6 +4807,25 @@ pub async fn serve_http<CR, CW>(
         let Some(request) = parse_client_request(&h1, &mut client_write, &head_bytes).await else {
             return;
         };
+        // EXT-M-03: a certificate for `a` and a request for `b` on the same
+        // connection is domain fronting between virtual hosts, not routing.
+        // 421 Misdirected Request is the protocol's answer (RFC 9110
+        // §15.5.20); it is decided before rules, cache or backend selection.
+        if let Some(sni) = sni
+            && !request.host.is_empty()
+            && !host_matches_sni(sni, &request.host)
+        {
+            write_local(
+                &mut client_write,
+                cfg,
+                &metrics,
+                421,
+                "request host does not match the TLS server name",
+                false,
+            )
+            .await;
+            return;
+        }
         // H-01: an HTTP/1.0 request without Host cannot match a host rule,
         // and the fallback backend would serve what that rule protects.
         if request.host.is_empty() && cfg.requires_host() {
@@ -4389,11 +4936,9 @@ pub async fn serve_http<CR, CW>(
                     )
                     .await;
                 let close = !aligned || request.wants_close;
-                let mut extra_headers = headers
-                    .map(|actions| {
-                        render_header_lines(&actions.response, peer, &request.host, scheme)
-                    })
-                    .unwrap_or_default();
+                let mut extra_headers = headers.map_or_else(Default::default, |actions| {
+                    render_header_lines(&actions.response, peer, &request.host, scheme)
+                });
                 if let Some(cors) = headers.and_then(|actions| actions.cors.as_ref()) {
                     extra_headers.extend(cors_response_lines(cors, false));
                 }
@@ -4438,11 +4983,9 @@ pub async fn serve_http<CR, CW>(
                     )
                     .await;
                 let close = !aligned || request.wants_close;
-                let mut extra_headers = headers
-                    .map(|actions| {
-                        render_header_lines(&actions.response, peer, &request.host, scheme)
-                    })
-                    .unwrap_or_default();
+                let mut extra_headers = headers.map_or_else(Default::default, |actions| {
+                    render_header_lines(&actions.response, peer, &request.host, scheme)
+                });
                 if let Some(cors) = headers.and_then(|actions| actions.cors.as_ref()) {
                     extra_headers.extend(cors_response_lines(cors, false));
                 }
@@ -4501,117 +5044,166 @@ pub async fn serve_http<CR, CW>(
         // --- Response-cache phase: plan the lookup, resolve a concurrent
         // fetch, serve a hit, and add the conditional headers a stale entry
         // earns — all before any backend byte is dialed. ---
-        let mut cache_action = CacheAction::Off;
-        let mut cache_guard: Option<CacheGuard> = None;
-        let cached = CachePhase {
-            h1: &h1,
-            request: &request,
-            rule_headers,
-            backend,
-            scheme,
-            peer,
-        }
-        .run(
-            &mut client_write,
-            &mut from_client,
-            &mut forwarded_head,
-            &mut access,
-            &mut cache_action,
-            &mut cache_guard,
-        )
-        .await;
-        match cached {
-            CachePhaseOutcome::Served { carry, close } => {
-                client_carry = carry;
-                if close {
-                    let _ =
-                        tokio::time::timeout(Duration::from_secs(5), client_write.shutdown()).await;
+        let forwarded_head_base = forwarded_head.clone();
+        let mut retried_full_fetch = false;
+        'exchange: loop {
+            // A revalidation that revoked storability re-enters this loop:
+            // the conditional headers from the first attempt must not be
+            // sent again on the full fetch.
+            forwarded_head.clone_from(&forwarded_head_base);
+            let mut cache_action = CacheAction::Off;
+            let mut cache_guard: Option<CacheGuard> = None;
+            let cached = CachePhase {
+                h1: &h1,
+                request: &request,
+                rule_headers,
+                backend,
+                scheme,
+                peer,
+            }
+            .run(
+                &mut client_write,
+                &mut from_client,
+                &mut forwarded_head,
+                &mut access,
+                &mut cache_action,
+                &mut cache_guard,
+            )
+            .await;
+            match cached {
+                CachePhaseOutcome::Served { carry, close } => {
+                    // A retry already carved the pipelined bytes out on its
+                    // first attempt; the empty remainder must not overwrite them.
+                    if !retried_full_fetch {
+                        client_carry = carry;
+                    }
+                    if close {
+                        let _ =
+                            tokio::time::timeout(Duration::from_secs(5), client_write.shutdown())
+                                .await;
+                        return;
+                    }
+                    continue 'connection;
+                }
+                CachePhaseOutcome::Proceed => {}
+            }
+
+            // B-H11/B-E12 (`max_stream_duration`, Q5): one total cap for the
+            // forwarded exchange — request body, response head and response
+            // body — on top of the per-phase timeouts. `ZERO` disables it.
+            let stream_deadline = (cfg.max_stream_duration > Duration::ZERO)
+                .then(|| tokio::time::Instant::now() + cfg.max_stream_duration);
+
+            // --- Backend: reuse from the pool (A16) or dial again ---
+            // Retry safety (B-H7): only idempotent requests are replayed
+            // unless the backend opts in explicitly.
+            let ctx = if method_is_idempotent(&request.method) {
+                RetryContext::idempotent()
+            } else {
+                RetryContext::non_idempotent()
+            };
+            // Affinity (B-H8/B-N13/B-I8): pin from the request's sticky
+            // cookie (cookie mode); source mode hashes the IP in the balancer.
+            let affinity_cookie = backend.affinity.as_ref().and_then(|affinity| {
+                (affinity.mode == AffinityMode::Cookie)
+                    .then(|| cookie_value(&request.headers, &affinity.cookie))
+                    .flatten()
+            });
+            // `active` (B-H5 leastconn) holds the in-flight slot from the pick
+            // to the end of this exchange (released on drop). Its mode tells the
+            // completion path whether the slot may still pool a connection
+            // (ADR-0028: after a `maintenance` declaration the pool must hold
+            // nothing for the server).
+            let (conn, active) = match checkout_or_connect(
+                cfg,
+                backend,
+                peer,
+                local,
+                &metrics,
+                ctx,
+                affinity_cookie.as_deref(),
+            )
+            .await
+            {
+                Ok(picked) => picked,
+                Err(OutboundError::NoServer) => {
+                    // All servers down/drained (B11): explicit 503 (C9 custom).
+                    if let Some(record) = access.as_mut() {
+                        record.status(
+                            cfg.local_response
+                                .as_ref()
+                                .map_or(503, |local| local.status),
+                        );
+                    }
+                    write_no_server(
+                        &mut client_write,
+                        cfg,
+                        &metrics,
+                        503,
+                        "service unavailable",
+                        head_only,
+                    )
+                    .await;
                     return;
                 }
-                continue;
-            }
-            CachePhaseOutcome::Proceed => {}
-        }
-
-        // B-H11/B-E12 (`max_stream_duration`, Q5): one total cap for the
-        // forwarded exchange — request body, response head and response
-        // body — on top of the per-phase timeouts. `ZERO` disables it.
-        let stream_deadline = (cfg.max_stream_duration > Duration::ZERO)
-            .then(|| tokio::time::Instant::now() + cfg.max_stream_duration);
-
-        // --- Backend: reuse from the pool (A16) or dial again ---
-        // Retry safety (B-H7): only idempotent requests are replayed
-        // unless the backend opts in explicitly.
-        let ctx = if method_is_idempotent(&request.method) {
-            RetryContext::idempotent()
-        } else {
-            RetryContext::non_idempotent()
-        };
-        // Affinity (B-H8/B-N13/B-I8): pin from the request's sticky
-        // cookie (cookie mode); source mode hashes the IP in the balancer.
-        let affinity_cookie = backend.affinity.as_ref().and_then(|affinity| {
-            (affinity.mode == AffinityMode::Cookie)
-                .then(|| cookie_value(&request.headers, &affinity.cookie))
-                .flatten()
-        });
-        // `active` (B-H5 leastconn) holds the in-flight slot from the pick
-        // to the end of this exchange (released on drop). Its mode tells the
-        // completion path whether the slot may still pool a connection
-        // (ADR-0028: after a `maintenance` declaration the pool must hold
-        // nothing for the server).
-        let (conn, active) = match checkout_or_connect(
-            cfg,
-            backend,
-            peer,
-            local,
-            &metrics,
-            ctx,
-            affinity_cookie.as_deref(),
-        )
-        .await
-        {
-            Ok(picked) => picked,
-            Err(OutboundError::NoServer) => {
-                // All servers down/drained (B11): explicit 503 (C9 custom).
-                if let Some(record) = access.as_mut() {
-                    record.status(
-                        cfg.local_response
-                            .as_ref()
-                            .map_or(503, |local| local.status),
-                    );
+                Err(OutboundError::QueueFull | OutboundError::QueueTimeout) => {
+                    // B-H7: bounded queue rejected explicitly (never silent).
+                    if let Some(record) = access.as_mut() {
+                        record.status(
+                            cfg.local_response
+                                .as_ref()
+                                .map_or(503, |local| local.status),
+                        );
+                    }
+                    write_no_server(
+                        &mut client_write,
+                        cfg,
+                        &metrics,
+                        503,
+                        "service unavailable",
+                        head_only,
+                    )
+                    .await;
+                    return;
                 }
-                write_no_server(
-                    &mut client_write,
-                    cfg,
-                    &metrics,
-                    503,
-                    "service unavailable",
-                    head_only,
-                )
-                .await;
-                return;
-            }
-            Err(OutboundError::QueueFull) | Err(OutboundError::QueueTimeout) => {
-                // B-H7: bounded queue rejected explicitly (never silent).
-                if let Some(record) = access.as_mut() {
-                    record.status(
-                        cfg.local_response
-                            .as_ref()
-                            .map_or(503, |local| local.status),
-                    );
+                Err(OutboundError::Connect) => {
+                    if let Some(record) = access.as_mut() {
+                        record.status(502);
+                    }
+                    write_local(
+                        &mut client_write,
+                        cfg,
+                        &metrics,
+                        502,
+                        "bad gateway",
+                        head_only,
+                    )
+                    .await;
+                    return;
                 }
-                write_no_server(
-                    &mut client_write,
-                    cfg,
-                    &metrics,
-                    503,
-                    "service unavailable",
-                    head_only,
-                )
-                .await;
-                return;
+            };
+            let served_addr = conn.addr.clone();
+            if let Some(record) = access.as_mut() {
+                record.backend(&backend.name, &served_addr);
             }
-            Err(OutboundError::Connect) => {
+            // An HTTP/2 exchange owns one stream: its pipe is single-use and is
+            // dropped here, never checked back in (the h2 session is shared
+            // underneath instead).
+            let poolable = conn.poolable;
+            let mut backend_read = conn.read;
+            let mut backend_write = conn.write;
+
+            // --- Head + request body forwarding ---
+            // `forwarded_head` was built before the dial (rules, forwarded
+            // headers, rewrite and plugin, in that order): a plugin rejection or
+            // failure never opens a backend connection.
+            if write_with_timeout(&mut backend_write, &forwarded_head, cfg.idle_timeout)
+                .await
+                .is_err()
+                || write_with_timeout(&mut backend_write, HEAD_END, cfg.idle_timeout)
+                    .await
+                    .is_err()
+            {
                 if let Some(record) = access.as_mut() {
                     record.status(502);
                 }
@@ -4626,479 +5218,38 @@ pub async fn serve_http<CR, CW>(
                 .await;
                 return;
             }
-        };
-        let served_addr = conn.addr.clone();
-        if let Some(record) = access.as_mut() {
-            record.backend(&backend.name, &served_addr);
-        }
-        // An HTTP/2 exchange owns one stream: its pipe is single-use and is
-        // dropped here, never checked back in (the h2 session is shared
-        // underneath instead).
-        let poolable = conn.poolable;
-        let mut backend_read = conn.read;
-        let mut backend_write = conn.write;
 
-        // --- Head + request body forwarding ---
-        // `forwarded_head` was built before the dial (rules, forwarded
-        // headers, rewrite and plugin, in that order): a plugin rejection or
-        // failure never opens a backend connection.
-        if write_with_timeout(&mut backend_write, &forwarded_head, cfg.idle_timeout)
-            .await
-            .is_err()
-            || write_with_timeout(&mut backend_write, HEAD_END, cfg.idle_timeout)
-                .await
-                .is_err()
-        {
-            if let Some(record) = access.as_mut() {
-                record.status(502);
-            }
-            write_local(
-                &mut client_write,
-                cfg,
-                &metrics,
-                502,
-                "bad gateway",
-                head_only,
-            )
-            .await;
-            return;
-        }
-
-        // `Expect: 100-continue` (RFC 9112 §10.1.2): the client waits for an
-        // interim response before sending the body. Now that the request
-        // head reached the backend, release it with a real `100 Continue`
-        // (never simulated: the client sees the actual interim message).
-        // Only when a body is actually expected: a request without one is
-        // not waiting for anything.
-        let sent_continue =
-            request.expect_continue && !matches!(request.framing, BodyFraming::None);
-        if sent_continue
-            && write_with_timeout(&mut client_write, CONTINUE, cfg.idle_timeout)
-                .await
-                .is_err()
-        {
-            return;
-        }
-
-        // Request body forwarding, teeing the bytes for the mirror copy when
-        // the matched rule has one (B-H3). `None` after the copy = the body
-        // exceeded the mirror budget (counted, never truncated).
-        let request_body = match forward_request_body(
-            &h1,
-            &mut from_client,
-            &mut backend_write,
-            &request,
-            mirror.as_ref(),
-            stream_deadline,
-        )
-        .await
-        {
-            BodyForward::Done(body) => Ok(body),
-            BodyForward::Deadline => {
-                if let Some(record) = access.as_mut() {
-                    record.status(504);
-                }
-                write_local(
-                    &mut client_write,
-                    cfg,
-                    &metrics,
-                    504,
-                    "gateway timeout",
-                    head_only,
-                )
-                .await;
-                return;
-            }
-            BodyForward::Copy(error) => Err(error),
-        };
-        let mirror_body = match request_body {
-            Ok(body) => body,
-            Err(CopyError::Framing(reject)) => {
-                metrics
-                    .http_requests_rejected
-                    .fetch_add(1, Ordering::Relaxed);
-                if let Some(record) = access.as_mut() {
-                    record.status(reject.status);
-                }
-                write_local(
-                    &mut client_write,
-                    cfg,
-                    &metrics,
-                    reject.status,
-                    reject.reason,
-                    head_only,
-                )
-                .await;
-                return;
-            }
-            Err(CopyError::Truncated) => {
-                metrics
-                    .http_requests_rejected
-                    .fetch_add(1, Ordering::Relaxed);
-                if let Some(record) = access.as_mut() {
-                    record.status(400);
-                }
-                write_local(
-                    &mut client_write,
-                    cfg,
-                    &metrics,
-                    400,
-                    "truncated request body",
-                    head_only,
-                )
-                .await;
-                return;
-            }
-            Err(CopyError::TooLarge) => {
-                // The exchange is abandoned: earlier chunks already reached
-                // the backend, so the connection is not pooled (dropped on
-                // return) and the client gets the explicit refusal.
-                metrics
-                    .http_requests_rejected
-                    .fetch_add(1, Ordering::Relaxed);
-                if let Some(record) = access.as_mut() {
-                    record.status(413);
-                }
-                write_local(
-                    &mut client_write,
-                    cfg,
-                    &metrics,
-                    413,
-                    "request body too large",
-                    head_only,
-                )
-                .await;
-                return;
-            }
-            Err(CopyError::Idle) => return,
-            // A19: client abort → the backend is dropped on exit.
-            Err(CopyError::Io) => return,
-        };
-        // Bytes past the request body belong to the next pipelined
-        // exchange on this client connection.
-        client_carry = from_client.prefix.split_off(from_client.pos);
-
-        // Request mirror (B-H3): the copy goes out on a detached task now
-        // that the client's body is complete, so it adds no latency to the
-        // exchange and its outcome (success or failure) never reaches the
-        // client — only the counters and the log see it.
-        match (mirror, mirror_body) {
-            (Some(policy), Some(body)) => mirror::spawn(mirror::MirrorCopy {
-                name: cfg.name.clone(),
-                connect_timeout: cfg.connect_timeout,
-                idle_timeout: cfg.idle_timeout,
-                policy,
-                peer,
-                local,
-                head: forwarded_head.clone(),
-                body,
-                metrics: Arc::clone(&metrics),
-            }),
-            (Some(_policy), None) => {
-                metrics.mirror_skipped.fetch_add(1, Ordering::Relaxed);
-            }
-            (None, _) => {}
-        }
-
-        let Some(OriginHead {
-            head_bytes: response_head_bytes,
-            response,
-            mut carry,
-            mut refreshed,
-        }) = (OriginHeadPhase {
-            h1: &h1,
-            backend_read: &mut backend_read,
-            client_write: &mut client_write,
-            request: &request,
-            access: &mut access,
-            cache_action: &cache_action,
-            cache_guard: &mut cache_guard,
-            addr: &conn.addr,
-            head_only,
-            sent_continue,
-            deadline: stream_deadline,
-        })
-        .read()
-        .await
-        else {
-            return;
-        };
-
-        // Custom error pages (ADR-0045): with `intercept`, a matching origin
-        // status is replaced by the configured page. The origin body is
-        // deliberately not read: the connection is dropped (never pooled), so
-        // a half-read response cannot desync a later exchange on it.
-        if let Some(page) = cfg.error_pages.intercept_for(response.status) {
-            metrics.error_pages_served.fetch_add(1, Ordering::Relaxed);
-            if let Some(record) = access.as_mut() {
-                record.status(page.status.unwrap_or(response.status));
-            }
-            drop((backend_read, backend_write));
-            write_page(&mut client_write, page, response.status, !head_only).await;
-            return;
-        }
-
-        // A revalidated entry serves from the store: the 304 connection
-        // returns to the pool under the same contract as a clean origin
-        // exchange. This block diverges (`continue`/`return`), so the
-        // tail below never touches the moved connection.
-        if let Some((clean, entry)) = refreshed.take() {
-            let backend_alive = !peer_gone(&mut backend_read).await;
-            if poolable
-                && !request.wants_close
-                && !response.wants_close
-                && clean
-                && backend_alive
-                && active.mode() != ServerMode::Maintenance
-            {
-                backend
-                    .pool
-                    .checkin(&conn.addr, backend_read, backend_write, Instant::now());
-            } else {
-                drop((backend_read, backend_write));
-            }
-            metrics.cache_hits.fetch_add(1, Ordering::Relaxed);
-            entry.hits.fetch_add(1, Ordering::Relaxed);
-            serve_cached(
-                &mut client_write,
-                cfg,
-                rule_headers,
-                peer,
-                &request.host,
-                scheme,
-                &request,
-                &entry,
-                &mut access,
-                &metrics,
-                true,
-            )
-            .await;
-            client_carry = from_client.prefix.split_off(from_client.pos);
-            if request.wants_close {
-                let _ = tokio::time::timeout(Duration::from_secs(5), client_write.shutdown()).await;
-                return;
-            }
-            continue;
-        }
-
-        if let Some(record) = access.as_mut() {
-            record.status(response.status);
-        }
-
-        // A7/A8 upgrade tunnel: the client asked (Upgrade or CONNECT) and
-        // the backend accepted (101 / 2xx). The switch head is forwarded
-        // verbatim (no proxy additions on a protocol switch) and the
-        // exchange becomes a raw bidirectional tunnel until either side
-        // closes or goes idle (`idle_timeout` is the inactivity cap). The
-        // connection is consumed: it never returns to the pool.
-        if (response.status == 101 && request.wants_upgrade)
-            || (request.method == "CONNECT" && (200..300).contains(&response.status))
-        {
-            // The switch head is forwarded byte for byte except for the
-            // product banner: an upgrade must not leak the origin's either.
-            let switch_head = with_server_header(&response_head_bytes);
-            if write_with_timeout(&mut client_write, &switch_head, cfg.idle_timeout)
-                .await
-                .is_err()
-                || write_with_timeout(&mut client_write, HEAD_END, cfg.idle_timeout)
+            // `Expect: 100-continue` (RFC 9112 §10.1.2): the client waits for an
+            // interim response before sending the body. Now that the request
+            // head reached the backend, release it with a real `100 Continue`
+            // (never simulated: the client sees the actual interim message).
+            // Only when a body is actually expected: a request without one is
+            // not waiting for anything.
+            let sent_continue =
+                request.expect_continue && !matches!(request.framing, BodyFraming::None);
+            if sent_continue
+                && write_with_timeout(&mut client_write, CONTINUE, cfg.idle_timeout)
                     .await
                     .is_err()
             {
                 return;
             }
-            let mut from_backend = Prefixed {
-                prefix: carry,
-                pos: 0,
-                inner: &mut backend_read,
-            };
-            run_tunnel(
+
+            // Request body forwarding, teeing the bytes for the mirror copy when
+            // the matched rule has one (B-H3). `None` after the copy = the body
+            // exceeded the mirror budget (counted, never truncated).
+            let request_body = match forward_request_body(
+                &h1,
                 &mut from_client,
-                &mut client_write,
-                &mut from_backend,
                 &mut backend_write,
-                cfg.idle_timeout,
+                &request,
+                mirror.as_ref(),
+                stream_deadline,
             )
-            .await;
-            return;
-        }
-
-        // Response header actions (B-N4/B-I4/B-E17) on the proxied
-        // response the client sees.
-        let mut response_lines = rule_headers
-            .map(|actions| render_header_lines(&actions.response, peer, &request.host, scheme))
-            .unwrap_or_default();
-        // Sticky cookie (B-H8): re-issued only when the request had none
-        // or it did not pin to the server that served.
-        if let Some(affinity) = backend.affinity.as_ref()
-            && affinity.mode == AffinityMode::Cookie
-            && let Some(token) = backend
-                .balancer
-                // Stable slot index (B-H13): a re-resolution must not
-                // change the cookie's meaning.
-                .slot_of(&served_addr)
-                .map(|idx| idx.to_string())
-            && Some(&token) != affinity_cookie.as_ref()
-        {
-            response_lines.push(format!(
-                "set-cookie: {}={token}; Path=/; HttpOnly",
-                affinity.cookie
-            ));
-        }
-        if let Some(cors) = rule_headers.and_then(|actions| actions.cors.as_ref()) {
-            response_lines.extend(cors_response_lines(cors, false));
-        }
-        let mut response_head_bytes = if response_lines.is_empty() {
-            response_head_bytes
-        } else {
-            append_response_headers(&response_head_bytes, &response_lines)
-        };
-        // Product banner, after every header source (origin, rule actions,
-        // sticky cookie, CORS): exactly one `Server: EQProxy`, never the
-        // origin's value and never a version.
-        response_head_bytes = with_server_header(&response_head_bytes);
-        // M-01: an HTTP/1.0 client cannot read chunked framing. The head is
-        // rewritten whenever it advertises Transfer-Encoding, including a
-        // bodyless HEAD/204/304 where the parser recorded no body framing.
-        // When a body exists it is dechunked below; the connection closes
-        // because there is no Content-Length to delimit that body.
-        let http10_te = request.version == 10 && head_has_transfer_encoding(&response_head_bytes);
-        if http10_te {
-            response_head_bytes = dechunk_head_for_http10(&response_head_bytes);
-        }
-        // Response compression (B-N6/H6): the decision happens once, before a
-        // byte of the head is sent, so nothing has to be unwound later. The
-        // backend framing is untouched; only the client's view is rewritten.
-        let accept_encoding = request
-            .headers
-            .iter()
-            .find(|(name, _)| name == "accept-encoding")
-            .map(|(_, value)| value.as_str());
-        let compression_settings = cfg.compression.as_ref();
-        let encoding = if http10_te {
-            None
-        } else {
-            compression_settings.and_then(|settings| {
-                compression::eligible(
-                    &request.method,
-                    request.version,
-                    accept_encoding,
-                    &compression::ResponseFacts {
-                        status: response.status,
-                        no_body: response.framing == BodyFraming::None,
-                        declared_len: match response.framing {
-                            BodyFraming::ContentLength(len) => Some(len),
-                            _ => None,
-                        },
-                        head: &response_head_bytes,
-                    },
-                    settings,
-                )
-            })
-        };
-        if let Some(encoding) = encoding {
-            response_head_bytes = compression::rewrite_head(&response_head_bytes, encoding);
-            match encoding {
-                compression::Encoding::Gzip => metrics
-                    .compression_gzip_responses
-                    .fetch_add(1, Ordering::Relaxed),
-                compression::Encoding::Brotli => metrics
-                    .compression_brotli_responses
-                    .fetch_add(1, Ordering::Relaxed),
-            };
-        }
-        if let Some(record) = access.as_mut() {
-            // Only an uncompressed, declared length is the client's byte
-            // count; chunked, until-EOF and compressed bodies are unknown and
-            // stay absent rather than lying.
-            let bytes = match (encoding, response.framing) {
-                (None, BodyFraming::None) => Some(0),
-                (None, BodyFraming::ContentLength(len)) => Some(len),
-                _ => None,
-            };
-            if let Some(bytes) = bytes {
-                record.bytes(bytes);
-            }
-        }
-        // B-N7/H1: a cacheable miss is marked like a hit (visibility for
-        // operators and tests), on both the assembled and the streamed
-        // path. Never stored: `end_to_end` strips it.
-        if matches!(
-            cache_action,
-            CacheAction::Origin(_) | CacheAction::Direct(_)
-        ) {
-            response_head_bytes.extend_from_slice(b"\r\nx-cache: MISS");
-        }
-        // --- Storable-response phase: assemble a bounded declared-length
-        // body, forward it and publish the entry; anything else streams. ---
-        let assembled = ResponseAssembly {
-            h1: &h1,
-            request: &request,
-            response: &response,
-            head_bytes: &response_head_bytes,
-            cache_action: &cache_action,
-            encoding,
-            settings: compression_settings,
-            deadline: stream_deadline,
-            head_only,
-        }
-        .run(
-            &mut backend_read,
-            &mut client_write,
-            &mut carry,
-            &mut access,
-            &mut cache_guard,
-        )
-        .await;
-        match assembled {
-            AssemblyOutcome::Sent { clean_boundary } => {
-                let backend_alive = !peer_gone(&mut backend_read).await;
-                if finish_exchange(
-                    &metrics,
-                    &cfg.name,
-                    backend,
-                    &served_addr,
-                    route_name,
-                    active.mode() == ServerMode::Maintenance,
-                    response.status,
-                    poolable,
-                    request.wants_close,
-                    response.wants_close,
-                    clean_boundary,
-                    backend_alive,
-                    &conn.addr,
-                    backend_read,
-                    backend_write,
-                ) {
-                    let _ = client_write.shutdown().await;
-                    return;
-                }
-                continue;
-            }
-            AssemblyOutcome::Stop => return,
-            AssemblyOutcome::NotStorable => {}
-        }
-
-        let (clean_boundary, head_forwarded, outcome) = stream_response(
-            &h1,
-            &mut backend_read,
-            &mut client_write,
-            carry,
-            ResponseStream {
-                head: &response_head_bytes,
-                framing: response.framing,
-                encoding,
-                settings: compression_settings,
-                dechunk: http10_te && response.framing == BodyFraming::Chunked,
-            },
-            stream_deadline,
-        )
-        .await;
-        match outcome {
-            ResponseForward::Done => {}
-            // max_stream_duration fired mid-response: the stream is cut
-            // (504 before the head; a truncated stream after it).
-            ResponseForward::Deadline => {
-                if !head_forwarded {
+            .await
+            {
+                BodyForward::Done(body) => Ok(body),
+                BodyForward::Deadline => {
                     if let Some(record) = access.as_mut() {
                         record.status(504);
                     }
@@ -5111,56 +5262,575 @@ pub async fn serve_http<CR, CW>(
                         head_only,
                     )
                     .await;
+                    return;
                 }
-                return;
+                BodyForward::Copy(error) => Err(error),
+            };
+            let mirror_body = match request_body {
+                Ok(body) => body,
+                Err(CopyError::Framing(reject)) => {
+                    metrics
+                        .http_requests_rejected
+                        .fetch_add(1, Ordering::Relaxed);
+                    if let Some(record) = access.as_mut() {
+                        record.status(reject.status);
+                    }
+                    write_local(
+                        &mut client_write,
+                        cfg,
+                        &metrics,
+                        reject.status,
+                        reject.reason,
+                        head_only,
+                    )
+                    .await;
+                    return;
+                }
+                Err(CopyError::Truncated) => {
+                    metrics
+                        .http_requests_rejected
+                        .fetch_add(1, Ordering::Relaxed);
+                    if let Some(record) = access.as_mut() {
+                        record.status(400);
+                    }
+                    write_local(
+                        &mut client_write,
+                        cfg,
+                        &metrics,
+                        400,
+                        "truncated request body",
+                        head_only,
+                    )
+                    .await;
+                    return;
+                }
+                Err(CopyError::TrailerLimit) => {
+                    // The trailer budget was crossed after the body was
+                    // forwarded. The client gets an explicit 400 and the
+                    // exchange is never pooled (AUD-03).
+                    metrics
+                        .http_requests_rejected
+                        .fetch_add(1, Ordering::Relaxed);
+                    if let Some(record) = access.as_mut() {
+                        record.status(400);
+                    }
+                    write_local(
+                        &mut client_write,
+                        cfg,
+                        &metrics,
+                        400,
+                        "trailer budget exceeded",
+                        head_only,
+                    )
+                    .await;
+                    return;
+                }
+                Err(CopyError::TooLarge) => {
+                    // The exchange is abandoned: earlier chunks already reached
+                    // the backend, so the connection is not pooled (dropped on
+                    // return) and the client gets the explicit refusal.
+                    metrics
+                        .http_requests_rejected
+                        .fetch_add(1, Ordering::Relaxed);
+                    if let Some(record) = access.as_mut() {
+                        record.status(413);
+                    }
+                    write_local(
+                        &mut client_write,
+                        cfg,
+                        &metrics,
+                        413,
+                        "request body too large",
+                        head_only,
+                    )
+                    .await;
+                    return;
+                }
+                Err(CopyError::Idle | CopyError::Io) => return,
+                // A19: client abort → the backend is dropped on exit.
+            };
+            // Bytes past the request body belong to the next pipelined
+            // exchange on this client connection. A full-fetch retry already
+            // carved them out on its first attempt; keep that remainder.
+            if !retried_full_fetch {
+                client_carry = from_client.prefix.split_off(from_client.pos);
             }
-            // Before the response head a clean 502/500 still fits.
-            ResponseForward::Copy(CopyError::Framing(reject)) if !head_forwarded => {
+
+            // Request mirror (B-H3): the copy goes out on a detached task now
+            // that the client's body is complete, so it adds no latency to the
+            // exchange and its outcome (success or failure) never reaches the
+            // client — only the counters and the log see it.
+            if !retried_full_fetch {
+                match (mirror.clone(), mirror_body) {
+                    (Some(policy), Some(body)) => mirror::spawn(mirror::MirrorCopy {
+                        name: cfg.name.clone(),
+                        connect_timeout: cfg.connect_timeout,
+                        idle_timeout: cfg.idle_timeout,
+                        policy,
+                        peer,
+                        local,
+                        head: forwarded_head.clone(),
+                        body,
+                        metrics: Arc::clone(&metrics),
+                    }),
+                    (Some(_policy), None) => {
+                        metrics.mirror_skipped.fetch_add(1, Ordering::Relaxed);
+                    }
+                    (None, _) => {}
+                }
+            }
+
+            let Some(OriginHead {
+                head_bytes: response_head_bytes,
+                response,
+                mut carry,
+                mut refreshed,
+                invalidated,
+            }) = (OriginHeadPhase {
+                h1: &h1,
+                backend_read: &mut backend_read,
+                client_write: &mut client_write,
+                request: &request,
+                access: &mut access,
+                cache_action: &cache_action,
+                cache_guard: &mut cache_guard,
+                addr: &conn.addr,
+                head_only,
+                sent_continue,
+                deadline: stream_deadline,
+            })
+            .read()
+            .await
+            else {
+                return;
+            };
+
+            // AUD-01: the origin revoked shared storability on the `304`. The
+            // entry is already gone; send an unconditional request instead of
+            // serving the old body under the new policy. A second `304` to an
+            // unconditional request is a misbehaving origin: fail explicitly
+            // rather than loop.
+            if invalidated {
+                if let Some(guard) = cache_guard.as_mut() {
+                    guard.disarm();
+                }
+                drop((backend_read, backend_write));
+                if retried_full_fetch {
+                    if let Some(record) = access.as_mut() {
+                        record.status(502);
+                    }
+                    write_local(
+                        &mut client_write,
+                        cfg,
+                        &metrics,
+                        502,
+                        "bad gateway",
+                        head_only,
+                    )
+                    .await;
+                    return;
+                }
+                retried_full_fetch = true;
+                continue 'exchange;
+            }
+
+            // The retry was unconditional, so a `304` here is a protocol
+            // violation. Fail explicitly instead of forwarding it to a client
+            // that never sent a conditional request.
+            if retried_full_fetch && response.status == 304 {
                 if let Some(record) = access.as_mut() {
-                    record.status(reject.status);
+                    record.status(502);
                 }
                 write_local(
                     &mut client_write,
                     cfg,
                     &metrics,
-                    reject.status,
-                    reject.reason,
+                    502,
+                    "bad gateway",
                     head_only,
                 )
                 .await;
                 return;
             }
-            ResponseForward::Copy(_) => return,
-        }
 
-        // A16 reuse contract, extended: never pool a connection whose
-        // forwarded request carried `Connection: close` (or lacked
-        // keep-alive in HTTP/1.0), nor one to a server taken out for a
-        // patch window (ADR-0028). See `finish_exchange`.
-        let backend_alive = !peer_gone(&mut backend_read).await;
-        if finish_exchange(
-            &metrics,
-            &cfg.name,
-            backend,
-            &served_addr,
-            route_name,
-            active.mode() == ServerMode::Maintenance,
-            response.status,
-            poolable,
-            request.wants_close,
-            // A rewritten HTTP/1.0 Transfer-Encoding head must close: a
-            // dechunked body has no Content-Length (M-01), and the header
-            // rewrite also covers bodyless responses so they cannot keep a
-            // chunked advertisement open.
-            response.wants_close || http10_te,
-            clean_boundary,
-            backend_alive,
-            &conn.addr,
-            backend_read,
-            backend_write,
-        ) {
-            let _ = client_write.shutdown().await;
-            return;
+            // Custom error pages (ADR-0045): with `intercept`, a matching origin
+            // status is replaced by the configured page. The origin body is
+            // deliberately not read: the connection is dropped (never pooled), so
+            // a half-read response cannot desync a later exchange on it.
+            if let Some(page) = cfg.error_pages.intercept_for(response.status) {
+                metrics.error_pages_served.fetch_add(1, Ordering::Relaxed);
+                if let Some(record) = access.as_mut() {
+                    record.status(page.status.unwrap_or(response.status));
+                }
+                drop((backend_read, backend_write));
+                write_page(&mut client_write, page, response.status, !head_only).await;
+                return;
+            }
+
+            // A revalidated entry serves from the store: the 304 connection
+            // returns to the pool under the same contract as a clean origin
+            // exchange. This block diverges (`continue`/`return`), so the
+            // tail below never touches the moved connection.
+            if let Some((clean, entry)) = refreshed.take() {
+                let backend_alive = !peer_gone(&mut backend_read).await;
+                if poolable
+                    && !request.wants_close
+                    && !response.wants_close
+                    && clean
+                    && !bodyless_backend_close(&response_head_bytes, response.status, head_only)
+                    && backend_alive
+                    && active.mode() != ServerMode::Maintenance
+                {
+                    backend
+                        .pool
+                        .checkin(&conn.addr, backend_read, backend_write, Instant::now());
+                } else {
+                    drop((backend_read, backend_write));
+                }
+                metrics.cache_hits.fetch_add(1, Ordering::Relaxed);
+                entry.hits.fetch_add(1, Ordering::Relaxed);
+                serve_cached(
+                    &mut client_write,
+                    cfg,
+                    rule_headers,
+                    peer,
+                    &request.host,
+                    scheme,
+                    &request,
+                    &entry,
+                    &mut access,
+                    &metrics,
+                    true,
+                )
+                .await;
+                client_carry = from_client.prefix.split_off(from_client.pos);
+                if request.wants_close {
+                    let _ =
+                        tokio::time::timeout(Duration::from_secs(5), client_write.shutdown()).await;
+                    return;
+                }
+                continue 'connection;
+            }
+
+            if let Some(record) = access.as_mut() {
+                record.status(response.status);
+            }
+
+            // EXT-M-02 (F1): the origin's hop-by-hop fields stop here. The
+            // switch pair survives only for the `101` of a client-requested
+            // upgrade, where it is the handshake itself (A7).
+            let keep_upgrade = response.status == 101 && request.wants_upgrade;
+            let response_head_bytes = strip_response_hop_by_hop(&response_head_bytes, keep_upgrade);
+
+            // A7/A8 upgrade tunnel: the client asked (Upgrade or CONNECT) and
+            // the backend accepted (101 / 2xx). The switch head is forwarded
+            // verbatim (no proxy additions on a protocol switch) and the
+            // exchange becomes a raw bidirectional tunnel until either side
+            // closes or goes idle (`idle_timeout` is the inactivity cap). The
+            // connection is consumed: it never returns to the pool.
+            if (response.status == 101 && request.wants_upgrade)
+                || (request.method == "CONNECT" && (200..300).contains(&response.status))
+            {
+                // The switch head is forwarded byte for byte except for the
+                // product banner: an upgrade must not leak the origin's either.
+                let switch_head = with_server_header(&response_head_bytes);
+                if write_with_timeout(&mut client_write, &switch_head, cfg.idle_timeout)
+                    .await
+                    .is_err()
+                    || write_with_timeout(&mut client_write, HEAD_END, cfg.idle_timeout)
+                        .await
+                        .is_err()
+                {
+                    return;
+                }
+                let mut from_backend = Prefixed {
+                    prefix: carry,
+                    pos: 0,
+                    inner: &mut backend_read,
+                };
+                run_tunnel(
+                    &mut from_client,
+                    &mut client_write,
+                    &mut from_backend,
+                    &mut backend_write,
+                    cfg.idle_timeout,
+                )
+                .await;
+                return;
+            }
+
+            // Response header actions (B-N4/B-I4/B-E17) on the proxied
+            // response the client sees.
+            let mut response_lines = rule_headers.map_or_else(Default::default, |actions| {
+                render_header_lines(&actions.response, peer, &request.host, scheme)
+            });
+            // Sticky cookie (B-H8): re-issued only when the request had none
+            // or it did not pin to the server that served.
+            if let Some(affinity) = backend.affinity.as_ref()
+                && affinity.mode == AffinityMode::Cookie
+                && let Some(token) = backend
+                    .balancer
+                    // Stable slot index (B-H13): a re-resolution must not
+                    // change the cookie's meaning.
+                    .slot_of(&served_addr)
+                    .map(|idx| idx.to_string())
+                && Some(&token) != affinity_cookie.as_ref()
+            {
+                response_lines.push(format!(
+                    "set-cookie: {}={token}; Path=/; HttpOnly",
+                    affinity.cookie
+                ));
+            }
+            // The origin's own head, kept only when this exchange may store:
+            // everything below rewrites the *client's* view (rule headers, the
+            // banner, HTTP/1.0 dechunking, the negotiated coding, the cache
+            // marker), and an entry built from that view is the corrupt `HIT`
+            // P0-10 removes.
+            let store_head = matches!(
+                cache_action,
+                CacheAction::Origin(_) | CacheAction::Direct(_)
+            )
+            .then(|| response_head_bytes.clone());
+            let mut response_head_bytes = if response_lines.is_empty() {
+                response_head_bytes
+            } else {
+                append_response_headers(&response_head_bytes, &response_lines)
+            };
+            // Same rule/CORS application the HIT uses: the policy replaces
+            // the origin's own CORS fields instead of stacking a second
+            // `Access-Control-Allow-Origin`, so MISS and HIT advertise one
+            // identical policy (EXT-M-01).
+            if let Some(cors) = rule_headers.and_then(|actions| actions.cors.as_ref()) {
+                response_head_bytes = apply_cors_policy(&response_head_bytes, cors);
+            }
+            // Product banner, after every header source (origin, rule actions,
+            // sticky cookie, CORS): exactly one `Server: EQProxy`, never the
+            // origin's value and never a version.
+            response_head_bytes = with_server_header(&response_head_bytes);
+            // M-01: an HTTP/1.0 client cannot read chunked framing. The head is
+            // rewritten whenever it advertises Transfer-Encoding, including a
+            // bodyless HEAD/204/304 where the parser recorded no body framing.
+            // When a body exists it is dechunked below; the connection closes
+            // because there is no Content-Length to delimit that body.
+            let http10_te =
+                request.version == 10 && head_has_transfer_encoding(&response_head_bytes);
+            if http10_te {
+                response_head_bytes = dechunk_head_for_http10(&response_head_bytes);
+            }
+            // EXT-M-02: the origin's `Connection` field is gone, and the
+            // proxy does not synthesize a closing one — an HTTP/1.1 client
+            // keeps the connection by default and a closing proxy ends it by
+            // closing the socket. The one case that needs an explicit field
+            // is an HTTP/1.0 client that *was* granted keep-alive (1.0
+            // defaults to close).
+            if request.version == 10 && !request.wants_close && !response.wants_close && !http10_te
+            {
+                response_head_bytes = append_response_headers(
+                    &response_head_bytes,
+                    &["connection: keep-alive".to_owned()],
+                );
+            }
+            // Response compression (B-N6/H6): the decision happens once, before a
+            // byte of the head is sent, so nothing has to be unwound later. The
+            // backend framing is untouched; only the client's view is rewritten.
+            let accept_encoding = request
+                .headers
+                .iter()
+                .find(|(name, _)| name == "accept-encoding")
+                .map(|(_, value)| value.as_str());
+            let compression_settings = cfg.compression.as_ref();
+            let encoding = if http10_te {
+                None
+            } else {
+                compression_settings.and_then(|settings| {
+                    compression::eligible(
+                        &request.method,
+                        request.version,
+                        accept_encoding,
+                        &compression::ResponseFacts {
+                            status: response.status,
+                            no_body: response.framing == BodyFraming::None,
+                            declared_len: match response.framing {
+                                BodyFraming::ContentLength(len) => Some(len),
+                                _ => None,
+                            },
+                            head: &response_head_bytes,
+                        },
+                        settings,
+                    )
+                })
+            };
+            if let Some(encoding) = encoding {
+                response_head_bytes = compression::rewrite_head(&response_head_bytes, encoding);
+                match encoding {
+                    compression::Encoding::Gzip => metrics
+                        .compression_gzip_responses
+                        .fetch_add(1, Ordering::Relaxed),
+                    compression::Encoding::Brotli => metrics
+                        .compression_brotli_responses
+                        .fetch_add(1, Ordering::Relaxed),
+                };
+            }
+            if let Some(record) = access.as_mut() {
+                // Only an uncompressed, declared length is the client's byte
+                // count; chunked, until-EOF and compressed bodies are unknown and
+                // stay absent rather than lying.
+                let bytes = match (encoding, response.framing) {
+                    (None, BodyFraming::None) => Some(0),
+                    (None, BodyFraming::ContentLength(len)) => Some(len),
+                    _ => None,
+                };
+                if let Some(bytes) = bytes {
+                    record.bytes(bytes);
+                }
+            }
+            // B-N7/H1: a cacheable miss is marked like a hit (visibility for
+            // operators and tests), on both the assembled and the streamed
+            // path. Never stored: `end_to_end` strips it.
+            if matches!(
+                cache_action,
+                CacheAction::Origin(_) | CacheAction::Direct(_)
+            ) {
+                response_head_bytes.extend_from_slice(b"\r\nx-cache: MISS");
+            }
+            // --- Storable-response phase: assemble a bounded declared-length
+            // body, forward it and publish the entry; anything else streams. ---
+            let assembled = ResponseAssembly {
+                h1: &h1,
+                request: &request,
+                response: &response,
+                head_bytes: &response_head_bytes,
+                store_head: store_head.as_deref(),
+                cache_action: &cache_action,
+                encoding,
+                settings: compression_settings,
+                deadline: stream_deadline,
+                head_only,
+            }
+            .run(
+                &mut backend_read,
+                &mut client_write,
+                &mut carry,
+                &mut access,
+                &mut cache_guard,
+            )
+            .await;
+            match assembled {
+                AssemblyOutcome::Sent { clean_boundary } => {
+                    let backend_alive = !peer_gone(&mut backend_read).await;
+                    if finish_exchange(
+                        &metrics,
+                        &cfg.name,
+                        backend,
+                        &served_addr,
+                        route_name,
+                        active.mode() == ServerMode::Maintenance,
+                        response.status,
+                        poolable,
+                        request.wants_close,
+                        response.wants_close,
+                        bodyless_backend_close(&response_head_bytes, response.status, head_only),
+                        clean_boundary,
+                        backend_alive,
+                        &conn.addr,
+                        backend_read,
+                        backend_write,
+                    ) {
+                        let _ = client_write.shutdown().await;
+                        return;
+                    }
+                    continue 'connection;
+                }
+                AssemblyOutcome::Stop => return,
+                AssemblyOutcome::NotStorable => {}
+            }
+
+            let (clean_boundary, head_forwarded, outcome) = stream_response(
+                &h1,
+                &mut backend_read,
+                &mut client_write,
+                carry,
+                ResponseStream {
+                    head: &response_head_bytes,
+                    framing: response.framing,
+                    encoding,
+                    settings: compression_settings,
+                    dechunk: http10_te && response.framing == BodyFraming::Chunked,
+                },
+                stream_deadline,
+            )
+            .await;
+            match outcome {
+                ResponseForward::Done => {}
+                // max_stream_duration fired mid-response: the stream is cut
+                // (504 before the head; a truncated stream after it).
+                ResponseForward::Deadline => {
+                    if !head_forwarded {
+                        if let Some(record) = access.as_mut() {
+                            record.status(504);
+                        }
+                        write_local(
+                            &mut client_write,
+                            cfg,
+                            &metrics,
+                            504,
+                            "gateway timeout",
+                            head_only,
+                        )
+                        .await;
+                    }
+                    return;
+                }
+                // Before the response head a clean 502/500 still fits.
+                ResponseForward::Copy(CopyError::Framing(reject)) if !head_forwarded => {
+                    if let Some(record) = access.as_mut() {
+                        record.status(reject.status);
+                    }
+                    write_local(
+                        &mut client_write,
+                        cfg,
+                        &metrics,
+                        reject.status,
+                        reject.reason,
+                        head_only,
+                    )
+                    .await;
+                    return;
+                }
+                ResponseForward::Copy(_) => return,
+            }
+
+            // A16 reuse contract, extended: never pool a connection whose
+            // forwarded request carried `Connection: close` (or lacked
+            // keep-alive in HTTP/1.0), nor one to a server taken out for a
+            // patch window (ADR-0028). See `finish_exchange`.
+            let backend_alive = !peer_gone(&mut backend_read).await;
+            if finish_exchange(
+                &metrics,
+                &cfg.name,
+                backend,
+                &served_addr,
+                route_name,
+                active.mode() == ServerMode::Maintenance,
+                response.status,
+                poolable,
+                request.wants_close,
+                // A rewritten HTTP/1.0 Transfer-Encoding head must close: a
+                // dechunked body has no Content-Length (M-01), and the header
+                // rewrite also covers bodyless responses so they cannot keep a
+                // chunked advertisement open.
+                response.wants_close || http10_te,
+                bodyless_backend_close(&response_head_bytes, response.status, head_only),
+                clean_boundary,
+                backend_alive,
+                &conn.addr,
+                backend_read,
+                backend_write,
+            ) {
+                let _ = client_write.shutdown().await;
+                return;
+            }
+            continue 'connection;
         }
     }
 }
@@ -5476,7 +6146,7 @@ mod tests {
     fn too_many_headers_is_431() {
         let mut head = String::from("GET / HTTP/1.1\r\nHost: x\r\n");
         for i in 0..MAX_HEADERS {
-            head.push_str(&format!("X-H{i}: v\r\n"));
+            let _ = write!(head, "X-H{i}: v\r\n");
         }
         let err = req(&head).expect_err("too many headers");
         assert_eq!(err.status, 431);
@@ -5519,10 +6189,12 @@ mod tests {
         let mut out = Vec::new();
         let countered = AtomicU64::new(0);
         let idle = AtomicU64::new(0);
+        let metrics = Metrics::default();
         let result = copy_chunked_capped(
             &mut reader,
             &mut out,
             Duration::from_secs(1),
+            &metrics,
             &countered,
             &idle,
             Some(std::num::NonZeroU64::new(16).expect("non-zero cap")),
@@ -5533,6 +6205,80 @@ mod tests {
             "a chunk of u64::MAX bytes must be refused by the cap, not added to the total"
         );
         assert!(out.is_empty(), "nothing of that frame may be forwarded");
+    }
+
+    #[test]
+    fn trailer_budget_accepts_128_fields_and_refuses_the_129th() {
+        let metrics = Metrics::default();
+        let mut budget = TrailerBudget::new(&metrics);
+        for index in 0..MAX_TRAILER_FIELDS {
+            let line = format!("x-trailer-{index}: v\r\n");
+            budget
+                .observe(line.as_bytes())
+                .expect("the configured field count must fit");
+        }
+        assert_eq!(metrics.trailer_limit_exceeded(), 0);
+        let error = budget
+            .observe(b"x-trailer-over: v\r\n")
+            .expect_err("the 129th trailer must be refused");
+        assert!(matches!(error, CopyError::TrailerLimit));
+        assert_eq!(
+            metrics.trailer_limit_exceeded(),
+            1,
+            "the refusal must be observable exactly once"
+        );
+    }
+
+    #[test]
+    fn trailer_budget_refuses_a_section_over_64_kib() {
+        let metrics = Metrics::default();
+        let mut budget = TrailerBudget::new(&metrics);
+        let at_limit = vec![b'x'; MAX_TRAILER_BYTES];
+        budget
+            .observe(&at_limit)
+            .expect("the byte limit is inclusive");
+        let error = budget
+            .observe(b"x\r\n")
+            .expect_err("one byte over the budget must be refused");
+        assert!(matches!(error, CopyError::TrailerLimit));
+        assert_eq!(metrics.trailer_limit_exceeded(), 1);
+    }
+
+    #[tokio::test]
+    async fn chunked_copy_stops_before_the_129th_trailer() {
+        let mut payload = b"4\r\nbody\r\n0\r\n".to_vec();
+        for index in 0..=MAX_TRAILER_FIELDS {
+            payload.extend_from_slice(format!("x-trailer-{index}: v\r\n").as_bytes());
+        }
+        payload.extend_from_slice(b"\r\n");
+        let (mut sender, mut reader) = tokio::io::duplex(128 * 1024);
+        sender.write_all(&payload).await.expect("seed chunked body");
+        sender.shutdown().await.expect("close seed writer");
+
+        let metrics = Metrics::default();
+        let counter = AtomicU64::new(0);
+        let idle = AtomicU64::new(0);
+        let mut out = Vec::new();
+        let result = copy_chunked_capped(
+            &mut reader,
+            &mut out,
+            Duration::from_secs(1),
+            &metrics,
+            &counter,
+            &idle,
+            None,
+        )
+        .await;
+        assert!(
+            matches!(result, Err(CopyError::TrailerLimit)),
+            "the 129th trailer must stop the copy"
+        );
+        assert_eq!(metrics.trailer_limit_exceeded(), 1);
+        assert!(
+            !out.windows(b"x-trailer-128".len())
+                .any(|window| window == b"x-trailer-128"),
+            "the refused trailer must never be forwarded"
+        );
     }
 
     #[tokio::test]
@@ -5639,11 +6385,303 @@ mod tests {
     }
 
     #[test]
+    fn bodyless_responses_reject_body_framing_and_close_on_metadata() {
+        for head in [
+            "HTTP/1.1 204 No Content\r\nTransfer-Encoding: chunked\r\n",
+            "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n",
+            "HTTP/1.1 101 Switching Protocols\r\nContent-Length: 0\r\n",
+            "HTTP/1.1 304 Not Modified\r\nTransfer-Encoding: chunked\r\n",
+        ] {
+            let err =
+                parse_response_head(head.as_bytes(), false, HeadLimits::default()).expect_err(head);
+            assert_eq!(err.status, 502, "case: {head}");
+        }
+
+        let err = parse_response_head(
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n",
+            true,
+            HeadLimits::default(),
+        )
+        .expect_err("HEAD must reject TE");
+        assert_eq!(err.status, 502);
+
+        let parsed = parse_response_head(
+            b"HTTP/1.1 304 Not Modified\r\nContent-Length: 0\r\n",
+            false,
+            HeadLimits::default(),
+        )
+        .expect("304 CL is metadata");
+        assert_eq!(parsed.framing, BodyFraming::None);
+        assert!(!parsed.wants_close, "the client connection stays usable");
+        assert!(bodyless_backend_close(
+            b"HTTP/1.1 304 Not Modified\r\nContent-Length: 0\r\n",
+            304,
+            false
+        ));
+        assert!(!bodyless_backend_close(
+            b"HTTP/1.1 304 Not Modified\r\n",
+            304,
+            false
+        ));
+
+        let parsed = parse_response_head(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n",
+            true,
+            HeadLimits::default(),
+        )
+        .expect("HEAD CL is metadata");
+        assert_eq!(parsed.framing, BodyFraming::None);
+        assert!(!parsed.wants_close, "the client connection stays usable");
+        assert!(bodyless_backend_close(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n",
+            200,
+            true
+        ));
+
+        let parsed = parse_response_head(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n",
+            false,
+            HeadLimits::default(),
+        )
+        .expect("200 with CL");
+        assert_eq!(parsed.framing, BodyFraming::ContentLength(2));
+        assert!(!parsed.wants_close, "a normal 200 with CL keeps the client");
+        assert!(!bodyless_backend_close(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n",
+            200,
+            false
+        ));
+
+        let parsed =
+            parse_response_head(b"HTTP/1.1 204 No Content\r\n", false, HeadLimits::default())
+                .expect("legitimate 204");
+        assert!(
+            !parsed.wants_close,
+            "a 204 without framing keeps keep-alive"
+        );
+        assert!(!bodyless_backend_close(
+            b"HTTP/1.1 204 No Content\r\n",
+            204,
+            false
+        ));
+
+        // M-01 compatibility: a 1.0 client reaches this parser with the TE
+        // rewrite enabled, so the head is accepted and the backend is never
+        // pooled. The public parser (1.1 path) still refuses it above.
+        let parsed = parse_response_head_checked(
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n",
+            true,
+            HeadLimits::default(),
+            true,
+        )
+        .expect("1.0 HEAD rewrite");
+        assert_eq!(parsed.framing, BodyFraming::None);
+        assert!(!parsed.wants_close, "the client still gets its response");
+    }
+
+    #[test]
     fn chunk_size_parsing_is_strict() {
         assert_eq!(parse_chunk_size(b"1a\r\n").expect("hex"), 26);
         assert!(parse_chunk_size(b"\r\n").is_err());
         assert!(parse_chunk_size(b"z\r\n").is_err());
         assert!(parse_chunk_size(b"0x1\r\n").is_err());
         assert!(parse_chunk_size(b"1 ;\r\n").is_err());
+    }
+
+    /// EXT-M-03: the Host/SNI comparison ignores only what DNS ignores (case,
+    /// one trailing dot) and the port; anything else is a different name.
+    #[test]
+    fn sni_and_host_match_ignoring_port_case_and_one_trailing_dot() {
+        assert!(host_matches_sni("example.com", "example.com"));
+        assert!(host_matches_sni("example.com", "EXAMPLE.COM:8443"));
+        assert!(host_matches_sni("example.com.", "example.com"));
+        assert!(host_matches_sni("example.com", "example.com."));
+        assert!(!host_matches_sni("a.example.com", "b.example.com"));
+        assert!(!host_matches_sni("example.com", "example.com.evil"));
+        assert!(!host_matches_sni("example.com", "[::1]:443"));
+    }
+
+    // --- EXT-M-02: response hop-by-hop sanitization -----------------------
+
+    #[test]
+    fn response_hop_by_hop_fields_and_nominated_names_are_stripped() {
+        let head = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive, X-Hop\r\nX-Hop: secret\r\nKeep-Alive: timeout=5\r\nProxy-Connection: keep-alive\r\nProxy-Authenticate: Basic\r\nProxy-Authorization: Basic\r\nTE: trailers\r\nTrailer: x-trailer\r\nUpgrade: h2c\r\nX-Keep: yes";
+        let text = String::from_utf8(strip_response_hop_by_hop(head, false)).expect("ascii head");
+        let lower = text.to_ascii_lowercase();
+        for forbidden in [
+            "\r\nconnection:",
+            "\r\nx-hop:",
+            "\r\nkeep-alive:",
+            "\r\nproxy-connection:",
+            "\r\nproxy-authenticate:",
+            "\r\nproxy-authorization:",
+            "\r\nte:",
+            "\r\ntrailer:",
+            "\r\nupgrade:",
+        ] {
+            assert!(
+                !lower.contains(forbidden),
+                "{forbidden:?} survived: {text:?}"
+            );
+        }
+        // The status line, framing and end-to-end headers keep their bytes.
+        assert!(text.starts_with("HTTP/1.1 200 OK\r\n"), "{text:?}");
+        assert!(text.contains("\r\nContent-Length: 2"), "{text:?}");
+        assert!(text.contains("\r\nX-Keep: yes"), "{text:?}");
+    }
+
+    #[test]
+    fn upgrade_switch_keeps_exactly_the_connection_pair() {
+        let head = b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade, X-Hop, keep-alive\r\nX-Hop: secret\r\nKeep-Alive: timeout=5";
+        let text = String::from_utf8(strip_response_hop_by_hop(head, true)).expect("ascii head");
+        let lower = text.to_ascii_lowercase();
+        assert!(lower.contains("\r\nupgrade: websocket"), "{text:?}");
+        assert!(lower.contains("\r\nconnection: upgrade"), "{text:?}");
+        for forbidden in ["keep-alive", "x-hop", "timeout=5"] {
+            assert!(!lower.contains(forbidden), "{forbidden:?}: {text:?}");
+        }
+    }
+
+    // --- EXT-M-04: repeated list fields ----------------------------------
+
+    #[test]
+    fn duplicate_list_fields_are_combined_for_rules_and_forwarding() {
+        let head = b"GET / HTTP/1.1\r\nHost: x\r\nX-Tenant: a\r\nX-Tenant: b\r\nCookie: a=1\r\nCookie: b=2";
+        let request = parse_request_head(head, HeadLimits::default()).expect("parse");
+        let tenant: Vec<(&str, &str)> = request
+            .headers
+            .iter()
+            .filter(|(name, _)| name == "x-tenant")
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        assert_eq!(
+            tenant,
+            vec![("x-tenant", "a, b")],
+            "the rule engine must see one combined value: {:?}",
+            request.headers
+        );
+        let cookie: Vec<(&str, &str)> = request
+            .headers
+            .iter()
+            .filter(|(name, _)| name == "cookie")
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        assert_eq!(
+            cookie,
+            vec![("cookie", "a=1; b=2")],
+            "cookies keep their RFC 6265 separator: {:?}",
+            request.headers
+        );
+
+        // The forwarded head carries exactly the value the rule evaluated.
+        let peer: SocketAddr = "127.0.0.1:4567".parse().expect("peer");
+        let forwarded = String::from_utf8(apply_forwarded(
+            head,
+            peer,
+            ForwardedMode::Off,
+            "http",
+            false,
+        ))
+        .expect("ascii head");
+        let lines: Vec<&str> = forwarded
+            .lines()
+            .filter(|line| line.to_ascii_lowercase().starts_with("x-tenant:"))
+            .collect();
+        assert_eq!(lines, vec!["X-Tenant: a, b"], "{forwarded:?}");
+        assert_eq!(
+            lines[0].split_once(':').expect("colon").1.trim(),
+            tenant[0].1,
+            "the rule value and the forwarded value must be the same"
+        );
+    }
+
+    #[test]
+    fn duplicate_singleton_fields_are_rejected() {
+        let corpus: &[(&str, &str)] = &[
+            (
+                "GET / HTTP/1.1\r\nHost: x\r\nHost: y\r\n",
+                "exactly one host header is required in HTTP/1.1",
+            ),
+            (
+                "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 1\r\nContent-Length: 1\r\n",
+                "duplicated content-length",
+            ),
+            (
+                "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n",
+                "only a single chunked transfer-encoding is accepted",
+            ),
+            (
+                "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\nConnection: close\r\n",
+                "duplicated connection header",
+            ),
+        ];
+        for (head, reason) in corpus {
+            let error = req(head).expect_err(head);
+            assert_eq!(error.status, 400, "case: {head:?}");
+            assert_eq!(error.reason, *reason, "case: {head:?}");
+        }
+    }
+
+    // --- EXT-M-05: non-UTF-8 field values --------------------------------
+
+    #[test]
+    fn non_utf8_request_field_value_is_rejected_explicitly() {
+        let error = parse_request_head(
+            b"GET / HTTP/1.1\r\nHost: x\r\nX-Tenant: \xff\r\n",
+            HeadLimits::default(),
+        )
+        .expect_err("a non-UTF-8 value must not be recoded");
+        assert_eq!(error.status, 400);
+        assert_eq!(error.reason, "non-UTF-8 header value");
+        // The same byte in an upstream response root is not the request
+        // text contract: it stays a 502 at the h1 response boundary only
+        // when the *field name* is invalid. A valid name with obs-text is
+        // metadata for the proxy, so the parser keeps accepting it.
+        let parsed = parse_response_head(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nX-Meta: \xff\r\n",
+            false,
+            HeadLimits::default(),
+        );
+        assert!(parsed.is_ok(), "response metadata stays lossy-tolerant");
+    }
+
+    // --- EXT-M-14: per-header-line bound --------------------------------
+
+    #[test]
+    fn header_line_bound_is_exact_and_leaves_the_request_line_alone() {
+        let name = "x-long: ";
+        let exact_line = format!("{name}{}", "a".repeat(MAX_LINE_BYTES - name.len()));
+        assert_eq!(exact_line.len(), MAX_LINE_BYTES);
+        let at_limit = format!("GET / HTTP/1.1\r\nHost: x\r\n{exact_line}");
+        assert!(
+            parse_request_head(at_limit.as_bytes(), HeadLimits::default()).is_ok(),
+            "a header line at the bound must parse"
+        );
+
+        let over_line = format!("{name}{}", "a".repeat(MAX_LINE_BYTES - name.len() + 1));
+        let over = format!("GET / HTTP/1.1\r\nHost: x\r\n{over_line}");
+        let error = parse_request_head(over.as_bytes(), HeadLimits::default())
+            .expect_err("one byte over the header-line bound");
+        assert_eq!(error.status, 431);
+        assert_eq!(error.reason, "header line too long");
+
+        // The same bound refuses an upstream head as a 502 (the response
+        // contract maps every head limit to bad gateway).
+        let response = format!("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n{over_line}");
+        assert_eq!(
+            parse_response_head(response.as_bytes(), false, HeadLimits::default())
+                .expect_err("upstream line over the bound")
+                .status,
+            502
+        );
+
+        // A long request line is bounded by the head budget, not by the
+        // per-header-line limit (the request line is not a header line).
+        let long_target = format!("/{}", "a".repeat(MAX_LINE_BYTES + 64));
+        let long_request = format!("GET {long_target} HTTP/1.1\r\nHost: x");
+        assert!(
+            parse_request_head(long_request.as_bytes(), HeadLimits::default()).is_ok(),
+            "the request line keeps its own contract"
+        );
     }
 }

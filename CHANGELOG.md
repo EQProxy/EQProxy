@@ -5,6 +5,334 @@ Fixed); versions are `vMAJOR.MINOR.PATCH` git tags.
 
 ## [Unreleased]
 
+## [v0.10.1] — 2026-11-28
+
+### Security
+
+- **EXT-M-03: the TLS SNI and the HTTP `Host` must name the same server.** A
+  listener used to serve whichever virtual host the `Host` named after a
+  client had validated a certificate for a different SNI — domain fronting
+  between listeners. A request whose `Host` (or h2 `:authority`) does not
+  match the SNI the handshake carried is answered **`421 Misdirected
+  Request`** before rules, cache and backend selection; port, case and one
+  trailing dot are ignored, and a client without SNI keeps the previous
+  behaviour. Covered on HTTP/1.1 and HTTP/2; HTTP/3 is experimental and
+  retires in 0.10.8, so its QUIC path is declared a known limit. Decision and
+  migration: [ADR-0053](docs/adr/0053-sni-and-host-must-match.md).
+- **EXT-M-06: a WASM filter no longer blocks the async worker.** The guest is
+  CPU-bound and fuel/epoch bound, but running it inline stalled unrelated
+  requests on the same worker for up to its deadline (measured: a local `400`
+  waited 728 ms behind a 500 ms plugin). `PluginHost::run` now executes on
+  Tokio's blocking pool; each invocation keeps its own `Store`, the request
+  order and `on_error` policy are unchanged, and a panicking host task maps to
+  `Failed` instead of dropping the connection.
+  [ADR-0054](docs/adr/0054-wasm-runs-on-the-blocking-pool.md) supersedes the
+  execution model of ADR-0031 §4.
+- **EXT-M-10: one process-wide stream budget for HTTP/2 and HTTP/3.** The
+  per-connection `SETTINGS_MAX_CONCURRENT_STREAMS` (128) left the product
+  unbounded across sessions. Every accepted h2/h3 stream now reserves a slot
+  from a process ceiling of 1024 and releases it when the exchange ends; over
+  the ceiling the stream is answered `503` explicitly (not dropped, not
+  queued) and the connection and process keep serving.
+- **EXT-M-11: the rate-limiter bucket map has a hard ceiling.** At 65 536
+  tracked IPs it used to prune idle buckets and then insert anyway, growing
+  without bound. It now reclaims only idle buckets; with every bucket active a
+  **new** IP is refused (`429`) instead of evicting an active one, which would
+  reset its window and bypass the limit. `evicted()` and `over_capacity()`
+  expose both counters. Measured: 65 536 buckets, 200 000 refused IPs, RSS
+  +336 KiB.
+- **Supply chain is a gate.** `cargo deny check` (advisories, licenses, bans,
+  sources) and `cargo vet` run in CI and in the release guard; every GitHub
+  Action and the Docker Scout installer are pinned by commit SHA; the
+  candidate image carries a signed build-provenance attestation; and
+  `wasmtime` moves 50.0.1 → **50.0.2**, which clears two RustSec advisories
+  (`RUSTSEC-2026-0573` and the related wasmtime advisory) that made the new
+  `cargo deny` gate fail.
+
+### Fixed
+
+- **EXT-M-01: a cache HIT no longer duplicates the rule/CORS headers.** The
+  stored entry already carries the origin's end-to-end CORS fields and the
+  served response appended the rule policy on top, so a HIT (and a MISS with
+  an origin CORS reply) advertised `Access-Control-Allow-Origin` twice — a
+  CORS failure in every browser. The policy is applied once, replacing the
+  representation's CORS fields and folding `Vary` into one line that keeps the
+  origin's tokens.
+- **EXT-M-02: HTTP/1 responses are sanitized before reaching the client.**
+  `Connection` and every header it nominates, `Proxy-Connection`,
+  `Keep-Alive`, `Proxy-Authenticate`, `Proxy-Authorization`, `TE`, `Trailer`
+  and `Upgrade` no longer cross the proxy in either direction; `Upgrade`
+  survives only in a negotiated `101`, `Transfer-Encoding` stays as framing,
+  and the client-facing `Connection` is the proxy's own.
+- **EXT-M-04: duplicated request fields have one representation.** Repeated
+  list-valued fields are combined into one `name: a, b` before the rules and
+  forwarding (`Cookie` keeps `; `, RFC 6265 §5.4), so a rule evaluates exactly
+  the value the backend receives; a duplicated singleton (`Host`,
+  `Content-Length`, `Transfer-Encoding`, `Connection`) is a `400`.
+- **EXT-M-05: a non-UTF-8 request field value is an explicit `400`,** not a
+  lossy recoding that made the rule's decision and the forwarded bytes
+  disagree. Upstream response values keep their bytes.
+- **EXT-M-13: a cache entry is measured by its real weight before it is
+  assembled.** `max_entry_bytes` used to be compared only with a declared
+  `Content-Length`, so the headers and the 256-byte overhead could push the
+  entry over `max_memory_bytes` and it was stored anyway. The planning step
+  now cuts before assembly, the store refuses an entry heavier than the
+  budget (including a `304` waiter's direct store), the client still receives
+  the whole body, and a chunked body — which this tree already streamed
+  without assembling — keeps streaming.
+- **EXT-M-14: every header line is bounded by `MAX_LINE_BYTES`.** The limit
+  applied to the request line only; one oversized field could consume the
+  whole head budget. A header line over the bound is a `431` before the field
+  is parsed (upstream, the existing contract maps it to `502`).
+- **`config_import`: a duration that cannot fit is reviewed, not wrapped.** The
+  scheduled `Fuzz` run of 2026-11-18 found `attempt to add with overflow` in
+  `convert_duration` (`eqproxy-config/src/import/mod.rs`): `1e400` parses to
+  `f64::INFINITY`, the `as u64` cast saturates to `u64::MAX` and the next part
+  of the same duration overflows. A release build wraps the total — a wrong
+  duration, not a crash — while any overflow-checked build aborts. The
+  accumulator now rejects a part that is not finite or does not fit
+  (`checked_add`) and the existing «duración no reconocida» review classifies
+  the directive. Regression: `a_duration_that_cannot_fit_is_reviewed_not_wrapped`.
+  Landed on `main` in `513f6c9` and on this branch in `f55c432`; the `Fuzz`
+  run on `main` after the fix
+  ([44324110633](https://github.com/EQProxy/EQProxy/actions/runs/44324110633))
+  is green. Finding and red→green evidence:
+  [docs/release-0.10.0.md](docs/release-0.10.0.md#post-tag-finding-fuzz-overflow-in-convert_duration).
+
+### Changed
+
+- **B-08 / P1-9 rest: the importers give every per-server directive its own
+  verdict.** HAProxy `server ...` parameters that were silently dropped or
+  collapsed to the whole backend now either convert per server (`weight`,
+  `maxconn`, `backup`, `source`, uniform `ssl`/`check`, uniform
+  `send-proxy`) or are rejected/reviewed with a specific, actionable reason
+  (divergent TLS or check settings, `send-proxy` on only some servers,
+  `crt`/mTLS without a field, PROXY v2 TLVs, `maxqueue`, `minconn`, agents,
+  state hooks, nginx `max_fails`/`fail_timeout`/`slow_start`/`service` and
+  unknown parameters). The corpus gains no `Degraded` without a reason, and
+  `config import` is covered end to end over a mixed-backend fixture.
+- **CI executes the migration matrix and refuses to queue forever.** The
+  `migration` differential (14 cases × 5 real implementations) runs in CI
+  with real containers; `concurrency` cancels superseded runs; every job has
+  a `timeout-minutes`; the supply-chain and migration jobs run on every push.
+  This closes the process finding of the 16-day queued run `43097461103`
+  (GitHub cancelled it on 2026-11-27) and makes a queued run unable to squat.
+- **The fuzz campaign is a release step, not a post-tag finding.** The
+  checklist requires the `Fuzz` workflow to finish green on the candidate
+  commit **before** the tag is created; the run id is recorded in
+  [docs/release-0.10.1.md](docs/release-0.10.1.md).
+
+### Release engineering
+
+- **Every artifact is compiled on its own architecture.** The release pipeline
+  builds the amd64 binaries and image on `netcup-bench` and the arm64 ones on
+  `oracle-quasar` over dedicated SSH keys; the GitHub runner only aggregates
+  the multi-arch index, scans it with Docker Scout, attests it and promotes the
+  scanned digest. The QEMU steps are gone from `release.yml`, so no compiled
+  byte comes from emulation. A `native-preflight` job fails the release in
+  minutes when either builder is unreachable.
+
+### Notes
+
+- This release closes the `EXT-M` groups of the external audit of 2026-11-10
+  (P1-5…P1-9) except the limits named in [KNOWN_GAPS.md](KNOWN_GAPS.md); the
+  production verdict stays **NOT PRODUCTION READY** for the reasons on
+  [docs/production-verdict.md](docs/production-verdict.md).
+- Migration: a TLS client must send a `Host` that names the SNI it presented
+  (ADR-0053). Imported backends whose servers disagree on TLS, PROXY or check
+  settings are now rejected with the reason instead of being silently
+  collapsed.
+
+## [v0.10.0] — 2026-11-16
+
+### Changed
+
+- **`SHA256SUMS.txt` covers every published asset from this release on.** The
+  release job assembles a flat `dist/` — both Linux binaries, the source
+  tarball, one CycloneDX SBOM per crate and both Docker Scout reports — and
+  writes one checksum line per asset after the three lines earlier releases
+  shipped, so those keep their byte-identical form and the existing install
+  instructions still work. The release fails before it is created when a crate
+  SBOM or an architecture's Scout report is missing, and the checksum step
+  exits non-zero when the file covers fewer assets than are published
+  (`SHA256SUMS.txt covers N of M published assets`). The `v0.10.0` release
+  carries nine lines for ten assets and verifies `9/9 OK`; the `v0.9.5`
+  artifacts are unchanged and their file still lists only the two binaries and
+  the source tarball.
+- **The release is `0.10.0`, not the `0.9.6` patch it started as.** On the
+  prepared tree `cargo-semver-checks` against `v0.9.1` reports one major-class
+  change — the new `ListenerConfig.redirect` field breaks exhaustive struct
+  literals — plus four `#[must_use]` additions in `eqproxy-config` and
+  `eqproxy-net`. Under the pre-1.0 convention the tool applies, the
+  major-class step is the middle digit, so the version moves `0.9.6 -> 0.10.0`
+  and the semver leg passes. Details:
+  [docs/release-0.10.0.md](docs/release-0.10.0.md), ADR-0052.
+
+### Fixed
+
+- **P0-8: HAProxy `hdr(<name>)` and `hdr_dom(<name>)` stay distinct.** The
+  importer emits literal header conditions for `hdr(...)` and the port-free
+  Host matcher for `hdr_dom(host)`; a bare `hdr`/`hdr_dom` token is rejected
+  instead of becoming a Host rule. The real-binary E2E proves that
+  `hdr(host)` keeps the port, `hdr_dom(host)` strips it, and
+  `hdr(X-Tenant) -i` remains a header match. Evidence:
+  [v095-p0-8-p0-9](docs/evidence/v095-p0-8-p0-9.md).
+- **M-01: HTTP/1.0 chunked framing remains fixed and is re-verified.** An
+  HTTP/1.0 request carrying `Transfer-Encoding` is rejected, and a chunked
+  origin response is dechunked, stripped of `Transfer-Encoding`/`Trailer`,
+  close-delimited and marked `Connection: close`. The unit test and both E2E
+  tests were red without the two HTTP/1.0 halves (exit 101) and green after
+  restoring them; the exact output is in
+  [v095-p0-8-p0-9](docs/evidence/v095-p0-8-p0-9.md). The fix is inherited
+  from v0.9.5, which is an ancestor of this tree.
+- **P0-10 / EXT-H-01: a compressed HIT cannot mix two representations.**
+  `cache::store_representation` is the single place that decides
+  `Content-Encoding`, `Content-Length`, `Vary` and the cache key, so a stored
+  entry keeps the origin's bytes and re-derives the negotiated coding on every
+  serve instead of pairing one representation's header with another's body.
+- **P0-12 / EXT-H-03: the PROXY header precedes the TLS handshake.** A backend
+  configured with `proxy_protocol` and backend TLS used to receive the PROXY
+  line **inside** the negotiated stream, so a backend that requires PROXY over
+  TLS rejected the connection. The header is now the first thing on the raw
+  TCP stream; the real-binary E2E records `PROXY TCP4 …` followed by the TLS
+  record and serves `200` through a second `eqproxy` process with
+  `proxy_receive = true`.
+- **P0-11 / EXT-H-02: gRPC runs the WASM filter and the body bound.** The gRPC
+  path in `eqproxy-net/src/http2.rs` skipped `limits.max_body_bytes` and the
+  request filter, so a gRPC client could bypass both. The plugin now runs
+  where every other request runs it (denial → `403` with `grpc-status: 7`, a
+  runtime failure with `on_error = "closed"` → `503` with `grpc-status: 14`),
+  and a body over the bound is refused with `413`/`grpc-status: 8` before the
+  backend is dialed.
+- **P0-13 / EXT-H-04: `proxy_pass https://` keeps TLS to the backend.** The
+  nginx importer converts the scheme instead of degrading it to cleartext, and
+  a directive whose TLS material cannot be derived is reported as **revisar**,
+  never as **convertida**.
+- **P0-14 / EXT-H-05: the backend certificate is verified by name.**
+  `BackendConfig::declared_host` supplies the declared host as the default
+  `[backend.*.tls].server_name`, with the resolved address only as an explicit,
+  documented fallback.
+- **P0-15 / EXT-H-06: `maxconn` is scoped to the listener.** The cap used one
+  process-wide counter, so the busiest listener could refuse traffic on a
+  listener whose own configuration still had slots. Each listener now has its
+  own slot counter (TCP and QUIC) and `eqproxy_connections_active` stays the
+  sum, so the exported series keeps its meaning.
+- **P0-15 on QUIC is verified, not inferred.** A real-binary journey runs a
+  plain-TCP listener with `maxconn = 1` and a QUIC listener with `maxconn = 2`:
+  a served, held TCP connection does not stop two real quinn `h3` handshakes
+  from being admitted, a third handshake is refused with the QUIC
+  `CONNECTION_REFUSED` close code (asserted on the code, not an error string),
+  and the admitted TCP connection keeps answering `200` while the QUIC listener
+  is full. The journey reads no gauge at all: the sum the public
+  `eqproxy_connections_active` exports is proved by
+  `maxconn_is_scoped_to_each_listener` in `eqproxy-core`, so the E2E asserts
+  only what each listener grants, with no poll and no idle timeout. Against the
+  process-wide counter the same journey is red (`CONNECTION_REFUSED` on the
+  QUIC handshake, caused by the TCP listener's connection), not on a timeout.
+- **N-2: a degraded conversion can no longer be reported as `convertido`.**
+  `Severity::Degraded` carries a mandatory, typed `Degradation` reason and is
+  counted in the report's «revisar» column with its own section.
+- **P1-9 / EXT-M-08, EXT-M-09: the import report carries no credential, and
+  the generated TOML is replaced by rename.** A source directive such as
+  `proxy_set_header Authorization "Basic …"` or haproxy `stats auth user:pass`
+  used to reach the report verbatim; the value is now masked, and the
+  directive name stays so the report still says what was converted. The report
+  and the TOML are written through the same rename-based helper `config apply`
+  uses, so a failed import cannot leave a half-written `eqproxy.toml` in place
+  of a complete one, and the certificate the source names is still only named,
+  never copied.
+
+All six `EXT-H` defects reproduced by the external audit are fixed in this
+release, each with a regression that fails without the change. The gRPC, PROXY
+and `maxconn` fixes were verified with the real binary through its public
+interface, not with in-process doubles alone.
+
+### Deprecated
+
+- **HTTP/3 stays experimental and leaves the release contract.** Browsers and
+  `curl` over h3 are unverified and `THREAT_MODEL` T19 is not executed
+  ([ADR-0013](docs/adr/0013-http3-quic.md)). Retirement: **0.10.8**.
+- **The standalone `eqproxy_migrate.py` converter is deprecated.** It is
+  superseded by `eqproxy config import`; retirement: **0.10.8**. It is
+  maintainer-local and never shipped in a release.
+
+### Pending
+
+- **P0-7 is green for `main`, not for the published tag.**
+  `.github/workflows/fuzz.yml` ran green on `main` (`44124253752`) and on this
+  branch (`44119523205`) before the tag; the scheduled run of 2026-11-18 then
+  found the `convert_duration` overflow, fixed on `main` in `513f6c9` (run
+  `44324110633` green) and on this branch in `f55c432`. The tagged `v0.10.0`
+  still carries that defect, so this release does not claim P0-7 as verified
+  for the published artifact.
+- **P1 is not closed.** P1-9 is fixed in this tree; the rest of the group
+  (P1-1, P1-2 and P1-10, with the remote journeys and supply-chain artifacts)
+  remains open in the roadmap and the production verdict.
+- **The post-0.9.5 local changes are not release-cleared.** The `a0ac3fc`
+  tree contains the `Metrics` compatibility, importer-report and cache-auth
+  changes, with local tests recorded in
+  [v095-p1](docs/evidence/v095-p1.md); the P1 group remains open and none of
+  them is claimed as a completed release item in this section.
+
+Release evidence: [docs/release-0.10.0.md](docs/release-0.10.0.md).
+
+## [v0.9.5] — 2026-11-11
+
+### Fixed
+
+- **AUD-01: a `304` cannot pollute a shared cache entry.** A revalidating
+  `304` now applies the same storability policy as a `200`. `Set-Cookie`,
+  `Cache-Control: private`/`no-store`, `Vary: *`, a session `Vary`, or a
+  changed `Vary` invalidate the entry in memory and on disk; only the
+  end-to-end refresh headers are merged. The current request retries
+  unconditionally, a second `304` to that retry is `502`, and the private
+  `Cache::cache_304_invalidations` counter records each revocation. Evidence:
+  [`docs/evidence/v095-aud-01.md`](docs/evidence/v095-aud-01.md).
+- **AUD-02: client cache directives are honored.** `Cache-Control: max-age`,
+  `min-fresh` and `max-stale` are parsed per request and applied without
+  storing the client policy in the shared entry; `max-age=0` forces
+  revalidation. Evidence:
+  [`docs/evidence/v095-p0-2.md`](docs/evidence/v095-p0-2.md).
+- **ADV-01/P0-3: bodyless responses cannot declare body framing.** A
+  `1xx`/`204` with `Content-Length`, or any `1xx`/`204`/`304`/`HEAD` with
+  `Transfer-Encoding`, is refused with `502` instead of leaving a delayed
+  body on a pooled backend. A `304` or `HEAD` with `Content-Length` remains
+  legal metadata, but its backend connection is not reused; the client
+  keep-alive is preserved. The HTTP/1.0 M-01 rewrite still removes the
+  framing and closes the connection. Evidence:
+  [`docs/evidence/v095-p0-3-p0-4.md`](docs/evidence/v095-p0-3-p0-4.md).
+- **ADV-02/P0-4: h2/h3 strip `Connection`-nominated headers; h1 verified
+  E2E.** The h2↔h1 translation removes every header named by repeated
+  `Connection` fields in both directions, and h3 inherits those helpers. The
+  h1 path strips the same names; the real HTTP/1.1 probe sends
+  `Connection: x-evil` + `x-evil` and the origin receives neither, while a
+  normal header survives. `Connection: x-evil, content-length` is refused
+  with `400`, and raw h2c with `Connection` is rejected with
+  `RST_STREAM PROTOCOL_ERROR` before translation.
+- **AUD-03: HTTP trailers are bounded on h1, h2 and h3.** A shared
+  `TrailerBudget` enforces 64 KiB and 128 fields per trailer section in the
+  h1 chunked paths (including compression), the h2 relay and the h3 relay.
+  A request that exceeds it receives `400`; a response whose head is already
+  committed closes the connection instead of fabricating a `502`; h2 resets
+  with `ENHANCE_YOUR_CALM` and h3 with `H3_GENERAL_PROTOCOL_ERROR`; the
+  private `trailer_limit_exceeded` counter records each refusal. A real
+  binary journey with a compressed origin and 100 000 trailers measured
+  RSS `14 048 → 18 704 KiB` (4 656 KiB growth) against a 64 MiB budget;
+  normal 0–2 trailer responses are unchanged. Evidence:
+  [`docs/evidence/v095-p0-5.md`](docs/evidence/v095-p0-5.md).
+- **Reused backend sockets are checked for liveness at pool checkout.** The
+  first HTTP/1.1 request after an h2c exchange could inherit a backend
+  connection the origin had already closed and fail with `502` while reading
+  the response head. The proxy now polls the idle socket at checkout and
+  drops a closed peer before counting it as reused; the S12 preflight returns
+  `200` on the final lab run.
+- **The `rules` fuzz target builds again.** `RequestFacts` gained the `maps`
+  field; the target now supplies `MapRegistry::empty()`, so the committed
+  rule-evaluator fuzz coverage compiles. CI still does not run a fuzz
+  campaign; that remains in AUD-04.
+
+Release evidence: [`docs/evidence/v095-release.md`](docs/evidence/v095-release.md).
+
 ## [v0.9.4] — 2026-11-08
 
 ### Fixed

@@ -2,7 +2,7 @@
 //!
 //! The emitter writes only the fields the schema does not default to, so the
 //! file stays readable; the converter then parses and validates the result
-//! with EQProxy's own parser before handing it over (`import::convert`).
+//! with `EQProxy`'s own parser before handing it over (`import::convert`).
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -10,6 +10,7 @@ use std::fmt::Write as _;
 use super::{Conv, Counts, Severity, Source, toml_key, toml_string};
 
 /// Serialises the accumulated IR as `eqproxy.toml`.
+#[allow(clippy::too_many_lines)]
 pub fn emit_toml(conv: &Conv) -> String {
     let mut out = String::new();
     out.push_str("# Generado por `eqproxy config import`.\n");
@@ -22,6 +23,7 @@ pub fn emit_toml(conv: &Conv) -> String {
             && backend.servers[0].weight == 1
             && !backend.servers[0].backup
             && backend.servers[0].maxconn == 0
+            && backend.servers[0].source.is_none()
         {
             let _ = writeln!(out, "server = {}", toml_string(&backend.servers[0].addr));
         } else if !backend.servers.is_empty() {
@@ -38,6 +40,9 @@ pub fn emit_toml(conv: &Conv) -> String {
                     }
                     if server.maxconn != 0 {
                         fields.push(format!("maxconn = {}", server.maxconn));
+                    }
+                    if let Some(source) = &server.source {
+                        fields.push(format!("source = {}", toml_string(source)));
                     }
                     format!("{{ {} }}", fields.join(", "))
                 })
@@ -110,7 +115,9 @@ pub fn emit_toml(conv: &Conv) -> String {
         let _ = writeln!(out, "\n[listener.{}]", toml_key(name));
         let _ = writeln!(out, "listen = {}", toml_string(&listener.listen));
         let _ = writeln!(out, "mode = {}", toml_string(&listener.mode));
-        let _ = writeln!(out, "backend = {}", toml_string(&listener.backend));
+        if let Some(backend) = &listener.backend {
+            let _ = writeln!(out, "backend = {}", toml_string(backend));
+        }
         if listener.maxconn != 1024 {
             let _ = writeln!(out, "maxconn = {}", listener.maxconn);
         }
@@ -134,6 +141,14 @@ pub fn emit_toml(conv: &Conv) -> String {
             out.push_str("quic = true\n");
         }
 
+        if let Some((status, location)) = &listener.redirect {
+            let _ = writeln!(out, "\n[listener.{}.redirect]", toml_key(name));
+            if let Some(status) = status {
+                let _ = writeln!(out, "status = {status}");
+            }
+            let _ = writeln!(out, "location = {}", toml_string(location));
+        }
+
         if let Some(tls) = &listener.tls {
             let _ = writeln!(out, "\n[listener.{}.tls]", toml_key(name));
             let _ = writeln!(out, "cert = {}", toml_string(&tls.cert));
@@ -149,6 +164,12 @@ pub fn emit_toml(conv: &Conv) -> String {
             }
             if let Some(ca) = &tls.client_ca {
                 let _ = writeln!(out, "client_ca = {}", toml_string(ca));
+            }
+            for cert in &tls.certs {
+                let _ = writeln!(out, "\n[[listener.{}.tls.certs]]", toml_key(name));
+                let _ = writeln!(out, "cert = {}", toml_string(&cert.cert));
+                let _ = writeln!(out, "key = {}", toml_string(&cert.key));
+                let _ = writeln!(out, "names = {}", string_list(&cert.names));
             }
         }
         if listener.compression_gzip {
@@ -213,8 +234,30 @@ pub fn emit_toml(conv: &Conv) -> String {
             if let Some(host) = &rule.host {
                 let _ = writeln!(out, "host = {}", toml_string(host));
             }
+            if let Some(prefix) = &rule.host_prefix {
+                let _ = writeln!(out, "host_prefix = {}", toml_string(prefix));
+            }
             if let Some(regex) = &rule.host_regex {
                 let _ = writeln!(out, "host_regex = {}", toml_string(regex));
+            }
+            if !rule.headers.is_empty() {
+                let rendered: Vec<String> = rule
+                    .headers
+                    .iter()
+                    .map(|header| {
+                        let condition = if header.present {
+                            "present = true".to_owned()
+                        } else if let Some(exact) = &header.exact {
+                            format!("exact = {}", toml_string(exact))
+                        } else if let Some(regex) = &header.regex {
+                            format!("regex = {}", toml_string(regex))
+                        } else {
+                            "present = false".to_owned()
+                        };
+                        format!("{{ name = {}, {condition} }}", toml_string(&header.name))
+                    })
+                    .collect();
+                let _ = writeln!(out, "headers = [{}]", rendered.join(", "));
             }
             if !rule.methods.is_empty() {
                 let _ = writeln!(out, "methods = {}", string_list(&rule.methods));
@@ -308,6 +351,7 @@ fn header_ops(ops: &[super::HeaderOp]) -> String {
 
 /// Renders the Markdown report. `input`/`output` are placeholders that
 /// [`super::report_with_paths`] replaces with the real names.
+#[allow(clippy::too_many_lines)]
 pub fn render(source: Source, conv: &Conv, counts: Counts) -> String {
     let mut out = String::new();
     let _ = writeln!(
@@ -315,25 +359,30 @@ pub fn render(source: Source, conv: &Conv, counts: Counts) -> String {
         "# Informe de conversión {} → EQProxy\n",
         source_label(source)
     );
-    let _ = writeln!(out, "- Entrada: `@input@`");
-    let _ = writeln!(out, "- Salida: `@output@`");
+    let _ = writeln!(out, "- Entrada: @input@");
+    let _ = writeln!(out, "- Salida: @output@");
     let _ = writeln!(
         out,
         "- Listeners generados: **{}** · Backends generados: **{}**",
         conv.listeners.len(),
         conv.backends.len()
     );
+    let degraded = conv.degraded_count();
     let _ = writeln!(
         out,
-        "- Directivas leídas: **{}** · clasificadas: **{}** — convertidas **{}** · con aviso **{}** · rechazadas **{}**",
+        "- Directivas leídas: **{}** · clasificadas: **{}** — convertidas **{}** · con degradación **{}** · con aviso **{}** · rechazadas **{}**",
         conv.walked,
         conv.notes.len(),
         counts.converted,
-        counts.review,
+        degraded,
+        counts.review - degraded,
         counts.rejected
     );
     out.push_str(
         "\n«Nunca se descarta en silencio»: cada directiva del origen aparece abajo. \
+         «Con degradación» son directivas que sí están en el TOML pero con menos \
+         seguridad que la que declaraba el origen; junto con «con aviso» forman la \
+         columna «revisar». \
          El fichero generado se ha parseado y validado con el propio parser de EQProxy \
          (`schema_version = 1`) antes de escribirlo. La conversión es estática: no se ha \
          ejecutado nada de la configuración de origen ni se ha medido tráfico.\n",
@@ -342,12 +391,17 @@ pub fn render(source: Source, conv: &Conv, counts: Counts) -> String {
     let _ = writeln!(out, "\n## Conversión generada\n");
     out.push_str("| listener | escucha | modo | backend | TLS |\n|---|---|---|---|---|\n");
     for (name, listener) in &conv.listeners {
+        let fallback = match (&listener.backend, &listener.redirect) {
+            (Some(backend), None) => format!("`{backend}`"),
+            (None, Some((Some(status), _))) => format!("redirect {status}"),
+            (None, Some((None, _))) => "redirect 301".to_owned(),
+            _ => "—".to_owned(),
+        };
         let _ = writeln!(
             out,
-            "| `{name}` | {} | {} | `{}` | {} |",
+            "| `{name}` | {} | {} | {fallback} | {} |",
             listener.listen,
             listener.mode,
-            listener.backend,
             if listener.tls.is_some() { "sí" } else { "no" }
         );
     }
@@ -410,6 +464,10 @@ pub fn render(source: Source, conv: &Conv, counts: Counts) -> String {
     for (severity, title) in [
         (Severity::Rejected, "❌ no traducible"),
         (Severity::Gap, "⛔ rechazado (sin equivalente en EQProxy)"),
+        (
+            Severity::Degraded,
+            "⚠️ convertido con degradación (revisar)",
+        ),
         (Severity::Review, "⚠️ revisar"),
         (Severity::Info, "ℹ️ informativo"),
         (Severity::Done, "✅ convertido"),
@@ -424,7 +482,9 @@ pub fn render(source: Source, conv: &Conv, counts: Counts) -> String {
             let _ = writeln!(
                 out,
                 "- `{}` — *{}*: {}",
-                note.directive, note.context, note.message
+                single_line(&note.directive),
+                single_line(&note.context),
+                single_line(&note.message)
             );
         }
         out.push('\n');
@@ -445,11 +505,34 @@ pub fn render(source: Source, conv: &Conv, counts: Counts) -> String {
         );
     } else {
         for (message, count) in gaps {
-            let _ = writeln!(out, "- {message} ({count})");
+            let _ = writeln!(out, "- {} ({count})", single_line(message));
         }
         out.push_str(
             "\nCada uno de estos puntos es un cambio de comportamiento frente al proxy de origen. \
              Hasta que se resuelvan (o se acepten por escrito), la configuración **no es equivalente**.\n",
+        );
+    }
+
+    // N-2: a loss of security is a loss too, and it gets its own summary. The
+    // detail section lists it above, but this is the paragraph an operator
+    // reads before switching.
+    let mut losses: BTreeMap<&str, usize> = BTreeMap::new();
+    for note in conv
+        .notes
+        .iter()
+        .filter(|note| note.severity == Severity::Degraded)
+    {
+        *losses.entry(note.message.as_str()).or_insert(0) += 1;
+    }
+    if !losses.is_empty() {
+        out.push_str("\n## Convertido con degradación\n\n");
+        for (message, count) in losses {
+            let _ = writeln!(out, "- {} ({count})", single_line(message));
+        }
+        out.push_str(
+            "\nEstas directivas **sí** están en el TOML, pero sin la garantía que declaraba el \
+             origen. Hasta que se corrijan (o se acepten por escrito), la configuración no es \
+             equivalente en seguridad.\n",
         );
     }
 
@@ -462,6 +545,160 @@ pub fn render(source: Source, conv: &Conv, counts: Counts) -> String {
     out
 }
 
+/// The degraded count declared in the report's summary header.
+///
+/// Only the text before the first `##` section is read: the detail heading
+/// `### … (0)` is a separate number and must never become the signal.
+fn declared_degraded_count(report: &str) -> Option<usize> {
+    let line = report
+        .lines()
+        .take_while(|line| !line.starts_with("## "))
+        .find(|line| line.starts_with("- Directivas leídas:"))?;
+    let (_, tail) = line.split_once("con degradación **")?;
+    let digits: String = tail.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
+/// The summary's degraded count must equal the names the caller will print.
+///
+/// This is the only runtime consistency check: it stays in the summary, never
+/// in the detail section, and runs before the caller can write any file. The
+/// names remain the source of truth; the report supplies only the count it
+/// promises to have listed.
+pub(super) fn check_degraded_names(report: &str, names: &[String]) -> Result<(), String> {
+    let declared = declared_degraded_count(report)
+        .ok_or_else(|| "internal: the summary does not declare its degraded count".to_owned())?;
+    if declared != names.len() {
+        return Err(format!(
+            "internal: the summary declares **{declared}** degraded directive(s) but {} name(s) were extracted",
+            names.len()
+        ));
+    }
+    if names.iter().any(|name| name.trim().is_empty()) {
+        return Err("internal: a degraded directive was extracted without a name".to_owned());
+    }
+    Ok(())
+}
+
+/// The degraded directives, one line each, in classification order.
+///
+/// This is the machine-readable signal `config import` summarizes; it comes
+/// from the same notes the report renders, so it never depends on parsing the
+/// report's Markdown or on a particular report section.
+pub(super) fn degraded_directives(conv: &Conv) -> Vec<String> {
+    conv.notes
+        .iter()
+        .filter(|note| note.severity == Severity::Degraded)
+        .map(|note| single_line(&note.directive))
+        .collect()
+}
+
+/// Keeps one source note on one Markdown line. A directive can contain a
+/// newline (quoted or malformed source text); without this, its second line
+/// would be indistinguishable from another classification bullet.
+fn single_line(text: &str) -> String {
+    let flat: String = text
+        .chars()
+        .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
+        .collect();
+    redact_secrets(&flat)
+}
+
+/// Directive keys whose value is a credential, compared against the bare token
+/// (before `=`, `:` or whitespace).
+///
+/// `pass` and `auth` match only exactly: a suffix rule on `pass` turned
+/// `proxy_pass http://…` into `<redacted>`, which hid the backend instead of a
+/// secret.
+const SECRET_KEYS: [&str; 8] = [
+    "password",
+    "passwd",
+    "secret",
+    "token",
+    "api_key",
+    "apikey",
+    "authorization",
+    "auth",
+];
+
+/// Compound keys that end with a credential name (`client_secret`,
+/// `db_password`, `access_token`).
+const SECRET_SUFFIXES: [&str; 5] = ["password", "secret", "token", "api_key", "apikey"];
+
+fn is_secret_key(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    SECRET_KEYS.contains(&name.as_str()) || SECRET_SUFFIXES.iter().any(|key| name.ends_with(key))
+}
+
+/// Masks the value that follows a credential key, so a conversion report can
+/// be attached to a ticket without leaking the source's password in it.
+///
+/// `key=value` keeps the key (`password=<redacted>`) and a bare key masks the
+/// value tokens after it: up to the closing quote of a quoted value, or up to
+/// the `,` / `;` / `}` that ends the directive. Everything else in the line
+/// stays, so the report still names the directive that was converted.
+fn redact_secrets(text: &str) -> String {
+    let tokens: Vec<&str> = text.split(' ').collect();
+    let mut out = String::with_capacity(text.len());
+    let mut index = 0;
+    while index < tokens.len() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        let token = tokens[index];
+        let bare = token.trim_matches(|c: char| {
+            c == '"' || c == '\'' || c == ';' || c == ',' || c == ')' || c == '}'
+        });
+        let assignment = bare.split_once('=');
+        let pair = assignment.or_else(|| bare.split_once(':'));
+        let name = pair.map_or(bare, |(name, _)| name);
+        if !is_secret_key(name) {
+            out.push_str(token);
+            index += 1;
+            continue;
+        }
+        if let Some((key, separator)) = bare.split_once('=') {
+            let _ = separator;
+            out.push_str(key);
+            out.push_str("=<redacted>");
+            index += 1;
+            continue;
+        }
+        if let Some((key, _)) = bare.split_once(':') {
+            out.push_str(key);
+            out.push_str(":<redacted>");
+            index += 1;
+            continue;
+        }
+        out.push_str(token);
+        index += 1;
+        let Some(value) = tokens.get(index) else {
+            continue;
+        };
+        let quote = value.chars().next().filter(|c| *c == '"' || *c == '\'');
+        let mut closed = match quote {
+            Some(quote) => value.len() > 1 && value.ends_with(quote),
+            None => ends_directive(value),
+        };
+        out.push(' ');
+        out.push_str("<redacted>");
+        index += 1;
+        while !closed {
+            let Some(next) = tokens.get(index) else { break };
+            closed = match quote {
+                Some(quote) => next.ends_with(quote),
+                None => ends_directive(next),
+            };
+            index += 1;
+        }
+    }
+    out
+}
+
+fn ends_directive(token: &str) -> bool {
+    token.ends_with(',') || token.ends_with(';') || token.ends_with('}')
+}
+
 fn source_label(source: Source) -> &'static str {
     match source {
         Source::Nginx => "nginx",
@@ -471,21 +708,64 @@ fn source_label(source: Source) -> &'static str {
     }
 }
 
-/// Replaces the path placeholders of a report with the real file names.
+/// Renders a value as a `CommonMark` inline code span.
+///
+/// A code span cannot contain a backtick run as long as its delimiter, so the
+/// delimiter is one backtick longer than the longest run in the value. CR/LF
+/// become their visible `\r`/`\n` escapes: a path cannot create a new heading
+/// or list item even though the value is interpolated into Markdown. Normal
+/// paths keep the previous single-backtick rendering.
+fn markdown_code_span(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for c in value.chars() {
+        match c {
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            '\t' => escaped.push_str("\\t"),
+            _ => escaped.push(c),
+        }
+    }
+
+    let mut longest_run = 0;
+    let mut run = 0;
+    for c in escaped.chars() {
+        if c == '`' {
+            run += 1;
+            longest_run = longest_run.max(run);
+        } else {
+            run = 0;
+        }
+    }
+    let delimiter = "`".repeat(longest_run + 1);
+    let needs_padding = escaped.starts_with('`')
+        || escaped.ends_with('`')
+        || escaped.starts_with(' ')
+        || escaped.ends_with(' ');
+    if needs_padding {
+        format!("{delimiter} {escaped} {delimiter}")
+    } else {
+        format!("{delimiter}{escaped}{delimiter}")
+    }
+}
+
+/// Replaces the path placeholders of a report with safe Markdown code spans.
 #[must_use]
 pub fn report_with_paths(report: &str, input: &str, output: &str) -> String {
+    let input = markdown_code_span(input);
+    let output = markdown_code_span(output);
     report
-        .replacen("@input@", input, 1)
-        .replacen("@output@", output, 1)
+        .replacen("@input@", &input, 1)
+        .replacen("@output@", &output, 1)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::import::Degradation;
 
     #[test]
     fn paths_are_substituted_once_and_untouched_when_absent() {
-        let report = "- Entrada: `@input@`\n- Salida: `@output@`\n";
+        let report = "- Entrada: @input@\n- Salida: @output@\n";
         let rendered = report_with_paths(report, "a/nginx.conf", "out/eqproxy.toml");
         assert_eq!(
             rendered,
@@ -494,6 +774,163 @@ mod tests {
         assert_eq!(
             report_with_paths("sin marcadores", "x", "y"),
             "sin marcadores"
+        );
+    }
+
+    #[test]
+    fn markdown_metacharacters_stay_inside_one_code_span() {
+        // Backticks would close the old code span and the CR/LF would let the
+        // rest of the path look like a section heading. Two backticks force a
+        // three-backtick delimiter; the newline must remain one line and one
+        // code span.
+        let rendered = report_with_paths(
+            "- Entrada: @input@\n- Salida: @output@\n",
+            "in\n## SECCIÓN FALSA ``\nname.conf",
+            "out\n## SECCIÓN FALSA ``\nname.toml",
+        );
+        assert_eq!(rendered.lines().count(), 2, "{rendered}");
+        assert!(
+            !rendered
+                .lines()
+                .any(|line| line.starts_with("## SECCIÓN FALSA")),
+            "the path must not create a Markdown heading:\n{rendered}"
+        );
+        assert_eq!(
+            rendered.lines().next(),
+            Some(r"- Entrada: ```in\n## SECCIÓN FALSA ``\nname.conf```")
+        );
+        assert_eq!(
+            rendered.lines().nth(1),
+            Some(r"- Salida: ```out\n## SECCIÓN FALSA ``\nname.toml```")
+        );
+    }
+
+    #[test]
+    fn the_summary_names_exactly_the_degraded_directives() {
+        let mut conv = Conv::new();
+        conv.done(1, "proxy_pass https://app", "location /", "regla emitida");
+        conv.degraded(
+            1,
+            "proxy_ssl_certificate /etc/client.pem",
+            "location /",
+            Degradation::ClientCertificate,
+            "el backend no lo presenta",
+        );
+        conv.degraded(
+            1,
+            "proxy_ssl_protocols TLSv1.3",
+            "location /",
+            Degradation::ProtocolPolicy,
+            "se negocia con otra política",
+        );
+        conv.review(1, "gzip on", "http", "por listener");
+        let names = degraded_directives(&conv);
+        assert_eq!(
+            names,
+            vec![
+                "proxy_ssl_certificate /etc/client.pem".to_owned(),
+                "proxy_ssl_protocols TLSv1.3".to_owned()
+            ],
+            "the summary names the degraded directives, not the reviewed ones"
+        );
+        let report = render(Source::Nginx, &conv, conv.classify());
+        assert!(
+            report.contains("con degradación **2**"),
+            "the rendered summary must count both losses:\n{report}"
+        );
+        assert!(
+            report.contains("### ⚠️ convertido con degradación (revisar) (2)"),
+            "the detail header must count the same losses, not a section-local number:\n{report}"
+        );
+        assert!(
+            check_degraded_names(&report, &names).is_ok(),
+            "the summary count and the extracted names must agree:\n{report}"
+        );
+        let error = check_degraded_names(&report, &names[..1])
+            .expect_err("one name for two summary losses must fail");
+        assert!(
+            error.contains("summary declares **2**") && error.contains("1 name(s)"),
+            "the guard must name the summary count and the extraction: {error}"
+        );
+
+        let mut clean = Conv::new();
+        clean.done(1, "proxy_pass http://app", "location /", "regla emitida");
+        assert!(
+            degraded_directives(&clean).is_empty(),
+            "a clean conversion has no degraded directive"
+        );
+        let clean_report = render(Source::Nginx, &clean, clean.classify());
+        assert!(
+            clean_report.contains("con degradación **0**"),
+            "a clean report declares zero in its summary:\n{clean_report}"
+        );
+        assert!(
+            clean_report.contains("### ⚠️ convertido con degradación (revisar) (0)"),
+            "the detail header at (0) must be harmless:\n{clean_report}"
+        );
+        assert!(
+            check_degraded_names(&clean_report, &[]).is_ok(),
+            "a clean report's detail (0) must not be read as a loss:\n{clean_report}"
+        );
+    }
+
+    #[test]
+    fn a_multiline_directive_does_not_create_a_second_bullet() {
+        let mut conv = Conv::new();
+        conv.review(1, "first\n- `second`", "ctx", "message\n- `tail`");
+        let counts = conv.classify();
+        let report = render(Source::Nginx, &conv, counts);
+        assert_eq!(
+            report
+                .lines()
+                .filter(|line| line.starts_with("- `"))
+                .count(),
+            1,
+            "one classified directive must render one bullet:\n{report}"
+        );
+    }
+
+    /// EXT-M-08 (P1-9): a credential in the source never reaches the report.
+    #[test]
+    fn a_secret_is_redacted_and_the_directive_stays_named() {
+        assert_eq!(
+            redact_secrets("server app 10.0.0.1:8080 password=hunter2 check"),
+            "server app 10.0.0.1:8080 password=<redacted> check"
+        );
+        assert_eq!(
+            redact_secrets("stats auth admin:hunter2"),
+            "stats auth <redacted>"
+        );
+        assert_eq!(
+            redact_secrets("proxy_set_header Authorization \"Basic dXNlcjpwdw==\";"),
+            "proxy_set_header Authorization <redacted>"
+        );
+        assert_eq!(
+            redact_secrets("client_secret=abc123"),
+            "client_secret=<redacted>",
+            "a suffix key is still a credential"
+        );
+        assert_eq!(
+            redact_secrets("add_header X-Tenant acme"),
+            "add_header X-Tenant acme",
+            "an ordinary header is untouched"
+        );
+
+        let source = "http {\n  server {\n    listen 8443 ssl;\n    \
+                      ssl_certificate /etc/eqproxy-absent/cert.pem;\n    \
+                      ssl_certificate_key /etc/eqproxy-absent/key.pem;\n    \
+                      location / {\n      proxy_pass http://127.0.0.1:9000;\n      \
+                      proxy_set_header Authorization \"Basic dXNlcjpocHVudGVyMg==\";\n    }\n  }\n}\n";
+        let report = crate::import::convert(Source::Nginx, source)
+            .expect("converts")
+            .report;
+        assert!(
+            !report.contains("dXNlcjpocHVudGVyMg=="),
+            "the report must not carry the source credential:\n{report}"
+        );
+        assert!(
+            report.contains("Authorization <redacted>"),
+            "the directive stays named, only its value is masked:\n{report}"
         );
     }
 }

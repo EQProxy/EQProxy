@@ -3,7 +3,7 @@ resolver = "2"
 members = ["eqproxy-core", "eqproxy-config", "eqproxy-net", "eqproxy-cli"]
 
 [workspace.package]
-version = "0.9.4"
+version = "0.10.1"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 authors = ["The EQProxy Authors"]
@@ -39,3 +39,4 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }

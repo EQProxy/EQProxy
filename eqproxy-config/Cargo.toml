@@ -7,7 +7,7 @@ authors.workspace = true
 description = "EQProxy configuration: typed TOML schema, semantic validation and actionable errors"
 
 [dependencies]
-eqproxy-core = { path = "../eqproxy-core", version = "0.9.4" }
+eqproxy-core = { path = "../eqproxy-core", version = "0.10.1" }
 serde = { workspace = true }
 schemars = { workspace = true }
 serde_json = { workspace = true }
@@ -16,4 +16,10 @@ toml = { workspace = true }
 
 [lints]
 workspace = true
+
+# Severity is #[non_exhaustive] since v0.10.0, so the one-release allowance
+# that covered the break against the pre-attribute v0.9.1 baseline is gone and
+# `enum_marked_non_exhaustive` stays enabled against the v0.10.0 baseline.
+# tests/semver_contract.rs enforces the pairing (ADR-0050).
+[package.metadata.cargo-semver-checks.lints]
 

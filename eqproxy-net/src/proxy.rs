@@ -26,7 +26,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
@@ -311,7 +311,7 @@ pub struct ResolvedAuth {
 /// Session affinity of a backend (B-H8/B-N13/B-I8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AffinityMode {
-    /// Sticky cookie inserted by the proxy (HAProxy `cookie insert`).
+    /// Sticky cookie inserted by the proxy (`HAProxy` `cookie insert`).
     Cookie,
     /// Hash of the client IP (nginx `ip_hash`).
     Source,
@@ -329,8 +329,15 @@ pub struct ResolvedAffinity {
 /// of one rule: `burst` tokens of capacity, refilled `rate` per `per`
 /// window. Buckets are per client IP and in-memory only — no network in
 /// the hot path (Q6); over the limit the caller rejects explicitly.
-/// `ponytail:` plain map + lazy prune by idleness (60s) at 64k tracked
-/// IPs — a real LRU if per-IP limits ever need more.
+///
+/// EXT-M-11: the bucket map has a **hard** ceiling of [`MAX_TRACKED_BUCKETS`]
+/// entries. At the ceiling an idle bucket (no request for
+/// [`BUCKET_IDLE_PRUNE`]) is reclaimed and counted as an eviction; if every
+/// bucket is active, a *new* IP is refused (429) instead of growing the map.
+/// Evicting an active bucket would reset its window and let a client bypass
+/// the limit, so refusal is the only bounded answer. Known IPs keep being
+/// served at the ceiling. `evicted()` and `over_capacity()` expose both
+/// counters so a test or an operator can observe the bound.
 #[derive(Debug)]
 pub struct RateLimiter {
     rate: u32,
@@ -338,7 +345,9 @@ pub struct RateLimiter {
     burst: u32,
     per_second: f64,
     capacity: f64,
-    buckets: std::sync::Mutex<HashMap<IpAddr, TokenBucket>>,
+    buckets: std::sync::Mutex<Buckets>,
+    evicted: AtomicU64,
+    over_capacity: AtomicU64,
 }
 
 #[derive(Debug)]
@@ -347,11 +356,21 @@ struct TokenBucket {
     last: tokio::time::Instant,
 }
 
+/// Bucket map plus the instant of the last idle sweep. Tracking the sweep
+/// keeps a full map from paying an O(tracked) scan on every refused IP: at
+/// the ceiling a flood of new addresses costs one sweep per idle window.
+#[derive(Debug)]
+struct Buckets {
+    map: HashMap<IpAddr, TokenBucket>,
+    last_prune: tokio::time::Instant,
+}
+
 const MAX_TRACKED_BUCKETS: usize = 65_536;
 const BUCKET_IDLE_PRUNE: Duration = Duration::from_secs(60);
 
 impl RateLimiter {
     /// `rate` tokens per `per` window, `burst` capacity.
+    #[must_use]
     pub fn new(rate: u32, per: Duration, burst: u32) -> Self {
         Self {
             rate,
@@ -359,13 +378,23 @@ impl RateLimiter {
             burst,
             per_second: f64::from(rate) / per.as_secs_f64(),
             capacity: f64::from(burst),
-            buckets: std::sync::Mutex::new(HashMap::new()),
+            buckets: std::sync::Mutex::new(Buckets {
+                map: HashMap::new(),
+                last_prune: tokio::time::Instant::now(),
+            }),
+            evicted: AtomicU64::new(0),
+            over_capacity: AtomicU64::new(0),
         }
     }
 
     /// Consumes one token for `ip`; `false` = over the limit (429).
     pub fn try_acquire(&self, ip: IpAddr) -> bool {
-        let now = tokio::time::Instant::now();
+        self.try_acquire_at(ip, tokio::time::Instant::now())
+    }
+
+    /// [`Self::try_acquire`] at an explicit instant, so the ceiling and the
+    /// idle-reclaim path are testable without a paused clock.
+    fn try_acquire_at(&self, ip: IpAddr, now: tokio::time::Instant) -> bool {
         // A panic while the bucket map was held is logged by the panic hook;
         // the map is still consistent (every mutation is a single splice), so
         // recover it instead of turning a poisoned lock into a proxy panic.
@@ -373,10 +402,27 @@ impl RateLimiter {
             .buckets
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if buckets.len() >= MAX_TRACKED_BUCKETS {
-            buckets.retain(|_, bucket| now.duration_since(bucket.last) < BUCKET_IDLE_PRUNE);
+        if !buckets.map.contains_key(&ip) && buckets.map.len() >= MAX_TRACKED_BUCKETS {
+            if now.duration_since(buckets.last_prune) >= BUCKET_IDLE_PRUNE {
+                let before = buckets.map.len();
+                buckets
+                    .map
+                    .retain(|_, bucket| now.duration_since(bucket.last) < BUCKET_IDLE_PRUNE);
+                buckets.last_prune = now;
+                let evicted = before - buckets.map.len();
+                if evicted > 0 {
+                    self.evicted.fetch_add(evicted as u64, Ordering::Relaxed);
+                }
+            }
+            if buckets.map.len() >= MAX_TRACKED_BUCKETS {
+                // No idle bucket to reclaim: refuse the new IP. Evicting an
+                // active bucket would reset its token window and turn the
+                // limit into a bypass under flood.
+                self.over_capacity.fetch_add(1, Ordering::Relaxed);
+                return false;
+            }
         }
-        let bucket = buckets.entry(ip).or_insert(TokenBucket {
+        let bucket = buckets.map.entry(ip).or_insert(TokenBucket {
             tokens: self.capacity,
             last: now,
         });
@@ -389,6 +435,29 @@ impl RateLimiter {
         } else {
             false
         }
+    }
+
+    /// Buckets reclaimed at the ceiling because they were idle (EXT-M-11).
+    #[must_use]
+    pub fn evicted(&self) -> u64 {
+        self.evicted.load(Ordering::Relaxed)
+    }
+
+    /// New client IPs refused because the map was full of active buckets
+    /// (EXT-M-11). Each refusal is an explicit 429, never a silent growth.
+    #[must_use]
+    pub fn over_capacity(&self) -> u64 {
+        self.over_capacity.load(Ordering::Relaxed)
+    }
+
+    /// Current number of tracked buckets, for tests and operator views.
+    #[must_use]
+    pub fn tracked(&self) -> usize {
+        self.buckets
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .map
+            .len()
     }
 
     /// One-line summary for `config explain`.
@@ -466,8 +535,9 @@ pub struct ResolvedHeaders {
     pub mirror: Option<Arc<MirrorPolicy>>,
 }
 
-impl<'a> RouteDecision<'a> {
+impl RouteDecision<'_> {
     /// The matched rule's rate limiter (B-N8), whatever the action.
+    #[must_use]
     pub fn rate_limiter(&self) -> Option<&Arc<RateLimiter>> {
         match self {
             RouteDecision::Proxy { headers, .. }
@@ -479,6 +549,7 @@ impl<'a> RouteDecision<'a> {
     }
 
     /// The matched rule's mirror policy (B-H3), when it has one.
+    #[must_use]
     pub fn mirror(&self) -> Option<&Arc<MirrorPolicy>> {
         match self {
             RouteDecision::Proxy { headers, .. }
@@ -490,6 +561,7 @@ impl<'a> RouteDecision<'a> {
     }
 
     /// The matched rule's authentication gate (B-N9), whatever the action.
+    #[must_use]
     pub fn auth(&self) -> Option<&ResolvedAuth> {
         match self {
             RouteDecision::Proxy { headers, .. }
@@ -530,6 +602,11 @@ impl HashPolicy {
     /// `cookie:NAME` or `header:NAME`. The config gate validates the
     /// same grammar (`eqproxy-config`), so a failure here means the two
     /// halves disagree — an error, never a silent fallback.
+    ///
+    ///# Errors
+    ///
+    ///Returns `Err` naming the field and the accepted forms when the address is
+    ///invalid.
     pub fn parse(raw: &str) -> Result<Self, String> {
         let key = raw.trim();
         let kind = match key {
@@ -675,7 +752,11 @@ impl SplitTargets {
             let hash = mix64(fnv1a(&target.backend.name, key));
             // 53 random-ish bits → (0, 1); weighted rendezvous score
             // `weight / -ln(u)` keeps the share proportional to weight.
-            let u = ((hash >> 11) as f64 + 0.5) / (1_u64 << 53) as f64;
+            // `hash >> 11` has 53 bits, exactly the `f64` mantissa: the cast
+            // is lossless, so the precision lint does not apply here.
+            #[allow(clippy::cast_precision_loss)]
+            let bits = (hash >> 11) as f64;
+            let u = (bits + 0.5) / 9_007_199_254_740_992.0;
             // `u` is at least 2^-53, so `-ln(u)` is at least ~36 and the
             // division can never be zero: the guard is the explicit proof
             // of that, not a behavioural change.
@@ -823,19 +904,33 @@ impl Default for ResolvedLimits {
     }
 }
 
+/// Default redirect of a listener that has no backend (nginx
+/// `server { return 301 …; }`): rendered per request like a rule redirect.
+#[derive(Debug, Clone)]
+pub struct ListenerRedirect {
+    pub status: u16,
+    pub location: String,
+}
+
 /// Resolved listener (already-validated config: parsed addresses, sound refs).
 ///
 /// `#[non_exhaustive]`: adding fields is not a breaking change for
-/// consumers (ADR-0004 semver policy). Built with [`Self::new`].
+/// consumers (ADR-0004 semver policy). Built with [`Self::new`] or
+/// [`Self::redirect`].
 #[non_exhaustive]
 #[derive(Debug, Clone)]
 pub struct ResolvedListener {
     pub name: String,
     pub listen: SocketAddr,
+    /// Backend name, or `redirect` when the fallback is a local 3xx.
     pub backend_name: String,
     /// Default backend (servers + balancing + TLS + PROXY): the fallback
-    /// when no rule matches (and the only backend in `tcp` mode).
-    pub backend: Arc<ResolvedBackend>,
+    /// when no rule matches (and the only backend in `tcp` mode). `None`
+    /// only when [`redirect`](Self::redirect) is set.
+    pub backend: Option<Arc<ResolvedBackend>>,
+    /// Default local redirect, used when no rule matches and there is no
+    /// backend. The two fallbacks are mutually exclusive.
+    pub redirect: Option<ListenerRedirect>,
     /// Ordered routing rules (`http` only, B-H3/B-H4): first match wins.
     pub routes: Vec<ResolvedRoute>,
     pub mode: ProxyMode,
@@ -903,12 +998,78 @@ impl ResolvedListener {
         server_header_timeout: Duration,
     ) -> Self {
         let backend_name = backend_name.into();
+        let mut listener = Self::bare(
+            name,
+            listen,
+            mode,
+            maxconn,
+            connect_timeout,
+            idle_timeout,
+            client_header_timeout,
+            server_header_timeout,
+        );
+        listener.backend_name.clone_from(&backend_name);
+        listener.backend = Some(Arc::new(ResolvedBackend::single(
+            backend_name,
+            server.into(),
+        )));
+        listener
+    }
+
+    /// Builds a listener whose default action is a local 3xx, with no
+    /// backend at all. Immutable configuration is attached with the same
+    /// `with_*` builders as any other listener.
+    #[allow(clippy::too_many_arguments)]
+    #[must_use]
+    pub fn redirect(
+        name: impl Into<String>,
+        listen: SocketAddr,
+        status: u16,
+        location: impl Into<String>,
+        mode: ProxyMode,
+        maxconn: u32,
+        connect_timeout: Duration,
+        idle_timeout: Duration,
+        client_header_timeout: Duration,
+        server_header_timeout: Duration,
+    ) -> Self {
+        let mut listener = Self::bare(
+            name,
+            listen,
+            mode,
+            maxconn,
+            connect_timeout,
+            idle_timeout,
+            client_header_timeout,
+            server_header_timeout,
+        );
+        "redirect".clone_into(&mut listener.backend_name);
+        listener.redirect = Some(ListenerRedirect {
+            status,
+            location: location.into(),
+        });
+        listener
+    }
+
+    /// Shared field initialisation for [`Self::new`] and [`Self::redirect`].
+    #[allow(clippy::too_many_arguments)]
+    fn bare(
+        name: impl Into<String>,
+        listen: SocketAddr,
+        mode: ProxyMode,
+        maxconn: u32,
+        connect_timeout: Duration,
+        idle_timeout: Duration,
+        client_header_timeout: Duration,
+        server_header_timeout: Duration,
+    ) -> Self {
         Self {
             name: name.into(),
             listen,
-            backend: Arc::new(ResolvedBackend::single(backend_name.clone(), server.into())),
+            backend_name: String::new(),
+            backend: None,
+            redirect: None,
             routes: Vec::new(),
-            backend_name,
             mode,
             maxconn,
             connect_timeout,
@@ -972,8 +1133,9 @@ impl ResolvedListener {
     /// Replaces the backend with a full one (multi-server, TLS, PROXY, …).
     #[must_use]
     pub fn with_backend(mut self, backend: Arc<ResolvedBackend>) -> Self {
-        self.backend_name = backend.name.clone();
-        self.backend = backend;
+        self.backend_name.clone_from(&backend.name);
+        self.backend = Some(backend);
+        self.redirect = None;
         self
     }
 
@@ -994,9 +1156,9 @@ impl ResolvedListener {
             .any(|route| route.rule.has_host_condition())
     }
 
-    /// Decision for one request: first matching rule wins, the default
-    /// backend is the fallback (per-request: keep-alive connections may
-    /// route each exchange differently).
+    /// Decision for one request: first matching rule wins; the listener's
+    /// default backend or redirect is the fallback (per-request: keep-alive
+    /// connections may route each exchange differently).
     #[must_use]
     pub fn decide(&self, facts: &eqproxy_core::rules::RequestFacts<'_>) -> RouteDecision<'_> {
         self.decide_routed(facts).0
@@ -1004,17 +1166,41 @@ impl ResolvedListener {
 
     /// [`decide`](Self::decide) plus the **name** of the rule that produced
     /// the decision (CE4): `None` when no rule matched and the listener's
-    /// default backend took the request. The name is borrowed from the
-    /// listener, so attributing an exchange allocates nothing.
+    /// default backend or redirect took the request. The name is borrowed
+    /// from the listener, so attributing an exchange allocates nothing.
     #[must_use]
     pub fn decide_routed(
         &self,
         facts: &eqproxy_core::rules::RequestFacts<'_>,
     ) -> (RouteDecision<'_>, Option<&str>) {
         let Some(route) = self.routes.iter().find(|route| route.rule.matches(facts)) else {
+            if let Some(redirect) = &self.redirect {
+                return (
+                    RouteDecision::Redirect {
+                        status: redirect.status,
+                        location: &redirect.location,
+                        headers: None,
+                    },
+                    None,
+                );
+            }
+            let Some(backend) = &self.backend else {
+                // The configuration gate requires exactly one fallback. This
+                // is unreachable for validated input; fail closed instead of
+                // panicking if a caller builds a listener by hand.
+                return (
+                    RouteDecision::Direct {
+                        status: 500,
+                        content_type: "text/plain",
+                        body: "listener has no fallback",
+                        headers: None,
+                    },
+                    None,
+                );
+            };
             return (
                 RouteDecision::Proxy {
-                    backend: &self.backend,
+                    backend,
                     rewrite: None,
                     headers: None,
                 },
@@ -1071,17 +1257,19 @@ impl ResolvedListener {
     /// Every distinct backend this listener can route to (default +
     /// rule actions of the forwarding kind: `use_backend` and `split`).
     pub fn all_backends(&self) -> impl Iterator<Item = &Arc<ResolvedBackend>> {
-        std::iter::once(&self.backend).chain(self.routes.iter().flat_map(|route| {
-            let mut backends: Vec<&Arc<ResolvedBackend>> = Vec::new();
-            match &route.action {
-                RouteAction::Backend { backend, .. } => backends.push(backend),
-                RouteAction::Split { targets, .. } => {
-                    backends.extend(targets.targets().iter().map(|t| &t.backend));
+        self.backend
+            .iter()
+            .chain(self.routes.iter().flat_map(|route| {
+                let mut backends: Vec<&Arc<ResolvedBackend>> = Vec::new();
+                match &route.action {
+                    RouteAction::Backend { backend, .. } => backends.push(backend),
+                    RouteAction::Split { targets, .. } => {
+                        backends.extend(targets.targets().iter().map(|t| &t.backend));
+                    }
+                    RouteAction::Redirect { .. } | RouteAction::Direct { .. } => {}
                 }
-                RouteAction::Redirect { .. } | RouteAction::Direct { .. } => {}
-            }
-            backends
-        }))
+                backends
+            }))
     }
 
     /// Enables TLS termination on the listener (A11).
@@ -1341,11 +1529,16 @@ struct Entry {
 }
 
 /// One live QUIC endpoint: QUIC endpoint + h3 accept task. Dropping it stops
-/// the task and sends CONNECTION_CLOSE to every live connection.
+/// the task and sends `CONNECTION_CLOSE` to every live connection.
 struct QuicEntry {
     /// A second handle so a stop closes the endpoint immediately instead of
     /// waiting for the accept loop to drop its own clone.
     endpoint: quinn::Endpoint,
+    /// The acceptor whose certificate resolver this endpoint captured when it
+    /// was built. A live QUIC endpoint freezes its rustls config, so a renewal
+    /// must update **this** resolver; the acceptor of the current config
+    /// generation is a different object after the first swap.
+    server_tls: Option<tls::ServerTls>,
     stop: ShutdownHandle,
     task: JoinHandle<()>,
 }
@@ -1462,6 +1655,11 @@ const QUIC_BIND_ATTEMPTS: u32 = 8;
 /// Opens all listeners and starts their accept loops. Fails whole when
 /// any one cannot open (SPEC §7.2): the already-opened ones close and an
 /// error returns — never partially started.
+///
+///# Errors
+///
+///Returns `ProxyError` when a listener cannot be bound or a target cannot
+///be resolved.
 pub async fn bind(
     listeners: Vec<ResolvedListener>,
     metrics: Arc<Metrics>,
@@ -1593,6 +1791,9 @@ fn spawn_quic(
     name: String,
     metrics: Arc<Metrics>,
 ) -> QuicEntry {
+    // Capture the acceptor whose resolver the endpoint was built from. It is
+    // the only one a live endpoint consults, regardless of later generations.
+    let server_tls = current_cfg(&shared).server_tls.clone();
     let (stop, shutdown) = eqproxy_core::shutdown::channel();
     let task = tokio::spawn(crate::http3::serve_endpoint(
         endpoint.clone(),
@@ -1603,6 +1804,7 @@ fn spawn_quic(
     ));
     QuicEntry {
         endpoint,
+        server_tls,
         stop,
         task,
     }
@@ -1651,6 +1853,12 @@ impl BoundProxy {
     /// were accepted with. Known edge: renaming a listener while keeping
     /// its exact address is rejected (the socket is still held); keep the
     /// name to keep the socket.
+    #[allow(clippy::too_many_lines)]
+    ///
+    ///# Errors
+    ///
+    ///Returns `ProxyError` when the new snapshot does not bind or resolve; the
+    ///running configuration keeps serving untouched.
     pub async fn apply(
         &mut self,
         listeners: Vec<ResolvedListener>,
@@ -1694,11 +1902,12 @@ impl BoundProxy {
             let quic = if !cfg.quic {
                 KeptQuic::None
             } else if running.quic {
-                let old = running.server_tls.as_ref().map(tls::ServerTls::fingerprint);
-                let new = cfg.server_tls.as_ref().map(tls::ServerTls::fingerprint);
-                if old == new {
-                    KeptQuic::None
-                } else if running
+                // Always install the candidate in the endpoint's resolver,
+                // even when its material fingerprint matches the acceptor's:
+                // that fingerprint belongs to the generation the acceptor was
+                // built from, not necessarily to the material it serves now
+                // after a renewal. Adopting is an idempotent lock write.
+                if running
                     .server_tls
                     .as_ref()
                     .zip(cfg.server_tls.as_ref())
@@ -1726,7 +1935,7 @@ impl BoundProxy {
             removed: 0,
         };
         let mut keep = vec![false; self.entries.len()];
-        for (cfg, prepared) in prepared {
+        for (mut cfg, prepared) in prepared {
             let name = cfg.name.clone();
             match prepared {
                 PreparedSocket::Kept { index, quic } => {
@@ -1736,14 +1945,25 @@ impl BoundProxy {
                     let stop_quic = current_cfg(&entry.cfg).quic && !cfg.quic;
                     if matches!(quic, KeptQuic::Adopt) {
                         // Install the new chains/keys in the resolver the live
-                        // endpoint reads, before the config the TCP side will
-                        // use replaces this generation: both sides then serve
-                        // the same certificate from the same atomic swap.
+                        // endpoint captured when it was opened. Updating the
+                        // current generation's acceptor would leave QUIC on
+                        // the first generation's resolver forever: after a
+                        // prior swap those are different objects. The new
+                        // config then reuses the endpoint's acceptor, so TCP
+                        // and QUIC keep one resolver and one atomic swap.
                         let running = current_cfg(&entry.cfg);
-                        if let (Some(old), Some(new)) =
-                            (running.server_tls.as_ref(), cfg.server_tls.as_ref())
-                        {
-                            old.adopt_certificates(new);
+                        let new = cfg.server_tls.as_ref();
+                        if let Some(new) = new {
+                            if let Some(live) = entry
+                                .quic
+                                .as_ref()
+                                .and_then(|quic| quic.server_tls.as_ref())
+                            {
+                                live.adopt_certificates(new);
+                                cfg.server_tls = Some(live.clone());
+                            } else if let Some(old) = running.server_tls.as_ref() {
+                                old.adopt_certificates(new);
+                            }
                         }
                     }
                     // The endpoint reads the new config from the shared slot
@@ -1860,6 +2080,11 @@ impl BoundProxy {
     }
 
     /// Serves until the shutdown signal; then drains until `grace`.
+    ///
+    ///# Errors
+    ///
+    ///Returns `ProxyError` when a listener fails to serve or a reload is
+    ///rejected.
     pub async fn serve(self, shutdown: Shutdown, grace: Duration) -> Result<(), ProxyError> {
         // No reload source: the channel stays silent for the whole life
         // of the dataplane.
@@ -1871,6 +2096,11 @@ impl BoundProxy {
     /// swaps that arrive through `reloads` (S-CFG-01). A rejected swap
     /// keeps serving the running config; a closed channel only disables
     /// the reloads.
+    ///
+    ///# Errors
+    ///
+    ///Returns `ProxyError` when a listener fails to serve or a reload is
+    ///rejected.
     pub async fn serve_with_reloads(
         mut self,
         mut shutdown: Shutdown,
@@ -1998,7 +2228,8 @@ async fn accept_loop(
                 // Config in force at accept time (S-CFG-01): established
                 // connections keep it until they drain.
                 let cfg = Arc::clone(&current_cfg(&shared));
-                if !metrics.try_acquire_connection(cfg.maxconn) {
+                // EXT-H-06: the bound is the listener's, not the process's.
+                if !metrics.try_acquire_listener_connection(&cfg.name, cfg.maxconn) {
                     metrics.connections_rejected.fetch_add(1, Ordering::Relaxed);
                     // Explicit refusal: immediate close, no queue.
                     drop(socket);
@@ -2017,18 +2248,98 @@ async fn accept_loop(
 /// RAII guard: releases the connection slot no matter what.
 pub(crate) struct ConnectionGuard {
     metrics: Arc<Metrics>,
+    /// Listener whose slot this connection holds (EXT-H-06).
+    listener: String,
 }
 
 impl ConnectionGuard {
     /// Takes ownership of an already-acquired slot (TCP and QUIC both use it).
-    pub(crate) fn new(metrics: Arc<Metrics>) -> Self {
-        Self { metrics }
+    pub(crate) fn new(metrics: Arc<Metrics>, listener: &str) -> Self {
+        Self {
+            metrics,
+            listener: listener.to_owned(),
+        }
     }
 }
 
 impl Drop for ConnectionGuard {
     fn drop(&mut self) {
-        self.metrics.release_connection();
+        self.metrics.release_listener_connection(&self.listener);
+    }
+}
+
+/// Process-wide ceiling on concurrently active HTTP/2 + HTTP/3 request
+/// streams (EXT-M-10).
+///
+/// The per-connection limits ([`crate::http2::MAX_CONCURRENT_STREAMS`] and
+/// [`crate::http3::MAX_CONCURRENT_STREAMS`]) bound one session; nothing
+/// bounded the number of sessions, so a peer opening N connections could
+/// multiply 128 by N and the process (one task and one bounded pipe per
+/// stream) grew without a ceiling. This is that ceiling: 1024 streams are at
+/// most eight fully-multiplexed 128-stream sessions, which leaves room for
+/// normal traffic while keeping the worst case finite.
+///
+/// It is a fixed constant instead of a configuration field on purpose: 0.10.1
+/// is a patch over v0.10.0 and adding a field would change the public
+/// configuration schema. A stream beyond the budget is refused **explicitly**
+/// (503, see `http2::serve_h2` and `http3::serve_connection`), never dropped
+/// silently; the connection and the process keep serving.
+pub(crate) const MAX_PROCESS_STREAMS: usize = 1024;
+
+/// Internal test hook: lowers [`MAX_PROCESS_STREAMS`] for one process so a
+/// test can reach the ceiling with a handful of streams. Not configuration:
+/// it is read once, at the first stream, and an absent or invalid value keeps
+/// the constant above. The budget is process-wide by design, which is why the
+/// test that uses it runs the proxy in its own process.
+const MAX_PROCESS_STREAMS_ENV: &str = "EQPROXY_MAX_PROCESS_STREAMS";
+
+/// The resolved limit, read once so every stream compares against the same
+/// value (an environment change after startup never moves the ceiling).
+static PROCESS_STREAM_LIMIT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+
+/// Streams holding a budget slot right now (atomic: the request path never
+/// takes a lock, and no lock is held across an `.await`).
+static PROCESS_STREAMS_ACTIVE: AtomicUsize = AtomicUsize::new(0);
+
+fn process_stream_limit() -> usize {
+    *PROCESS_STREAM_LIMIT.get_or_init(|| match std::env::var(MAX_PROCESS_STREAMS_ENV) {
+        Err(_) => MAX_PROCESS_STREAMS,
+        Ok(value) => match value.trim().parse::<usize>() {
+            Ok(limit) if limit > 0 => limit,
+            _ => {
+                eprintln!(
+                    "WARN {MAX_PROCESS_STREAMS_ENV}={value:?} is not a positive integer; \
+                     keeping the {MAX_PROCESS_STREAMS}-stream process budget"
+                );
+                MAX_PROCESS_STREAMS
+            }
+        },
+    })
+}
+
+/// One reserved slot of the process stream budget; the slot returns to the
+/// pool when the stream's exchange ends, whatever ended it (RAII).
+pub(crate) struct ProcessStreamGuard;
+
+/// Reserves one process stream slot, or `None` when the ceiling is reached.
+///
+/// Lock-free: one `try_update` on an atomic, so it is safe to call from the
+/// async accept loops without a blocking critical section.
+pub(crate) fn try_acquire_process_stream() -> Option<ProcessStreamGuard> {
+    let limit = process_stream_limit();
+    PROCESS_STREAMS_ACTIVE
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |active| {
+            (active < limit).then_some(active + 1)
+        })
+        .ok()?;
+    Some(ProcessStreamGuard)
+}
+
+impl Drop for ProcessStreamGuard {
+    fn drop(&mut self) {
+        let _ = PROCESS_STREAMS_ACTIVE.try_update(Ordering::AcqRel, Ordering::Acquire, |active| {
+            Some(active.saturating_sub(1))
+        });
     }
 }
 
@@ -2041,7 +2352,7 @@ impl Drop for ConnectionGuard {
 fn select_server<'a>(
     backend: &'a ResolvedBackend,
     exclude: &[Endpoint],
-    preferred: Option<Endpoint>,
+    preferred: Option<&Endpoint>,
 ) -> Result<(Endpoint, ActiveGuard<'a>), OutboundError> {
     // `preferred = None` is the plain pick (roundrobin / leastconn); with
     // affinity the pin wins and falls forward past down/excluded servers
@@ -2063,7 +2374,7 @@ async fn pick_server<'a>(
     preferred: Option<Endpoint>,
     metrics: &Arc<Metrics>,
 ) -> Result<(Endpoint, ActiveGuard<'a>), OutboundError> {
-    match select_server(backend, tried, preferred.clone()) {
+    match select_server(backend, tried, preferred.as_ref()) {
         Ok(picked) => Ok(picked),
         Err(OutboundError::NoServer) if !tried.is_empty() => {
             // Every candidate already failed this exchange: the class is
@@ -2084,18 +2395,17 @@ async fn pick_server<'a>(
             let result = tokio::time::timeout_at(deadline, async {
                 loop {
                     tokio::time::sleep(Duration::from_millis(50)).await;
-                    if let Ok(picked) = select_server(backend, &[], preferred.clone()) {
+                    if let Ok(picked) = select_server(backend, &[], preferred.as_ref()) {
                         return picked;
                     }
                 }
             })
             .await;
-            match result {
-                Ok(picked) => Ok(picked),
-                Err(_) => {
-                    metrics.queue_timeout.fetch_add(1, Ordering::Relaxed);
-                    Err(OutboundError::QueueTimeout)
-                }
+            if let Ok(picked) = result {
+                Ok(picked)
+            } else {
+                metrics.queue_timeout.fetch_add(1, Ordering::Relaxed);
+                Err(OutboundError::QueueTimeout)
             }
         }
         Err(err) => Err(err),
@@ -2107,7 +2417,7 @@ fn affinity_hash(ip: IpAddr) -> usize {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     ip.hash(&mut hasher);
-    hasher.finish() as usize
+    usize::try_from(hasher.finish()).expect("the value fits in the destination type")
 }
 
 /// Passive health (B12/B-N10): a connect-phase failure feeds the balancer's
@@ -2149,6 +2459,7 @@ struct DialOpts<'a> {
     http: bool,
 }
 
+#[allow(clippy::too_many_lines)]
 async fn dial_with_retries<'a>(
     cfg: &ResolvedListener,
     backend: &'a ResolvedBackend,
@@ -2201,27 +2512,36 @@ async fn dial_with_retries<'a>(
         if !h2
             && opts.use_pool
             && tried.is_empty()
-            && let Some((read, write)) = backend.pool.checkout(&addr, Instant::now())
+            && let Some((mut read, write)) = backend.pool.checkout(&addr, Instant::now())
         {
-            // The pool sizes its idle cap from the concurrency it sees while
-            // a connection is borrowed (never at check-in, which would race a
-            // burst that is still starting up).
-            backend
-                .pool
-                .note_in_flight(&addr, active.in_flight() as usize);
-            metrics
-                .backend_connections_reused
-                .fetch_add(1, Ordering::Relaxed);
-            return Ok((
-                BackendConn {
-                    addr,
-                    read,
-                    write,
-                    reused: true,
-                    poolable: true,
-                },
-                active,
-            ));
+            // A pooled connection can be closed by the origin after the
+            // check-in liveness poll but before the next exchange. Do not
+            // hand a dead socket to the request writer: drop it and dial a
+            // fresh connection instead. This is the h2c → h1 boundary that
+            // used to surface as one spurious 502 on the next request.
+            if crate::http1::peer_gone(&mut read).await {
+                drop((read, write));
+            } else {
+                // The pool sizes its idle cap from the concurrency it sees
+                // while a connection is borrowed (never at check-in, which
+                // would race a burst that is still starting up).
+                backend
+                    .pool
+                    .note_in_flight(&addr, active.in_flight() as usize);
+                metrics
+                    .backend_connections_reused
+                    .fetch_add(1, Ordering::Relaxed);
+                return Ok((
+                    BackendConn {
+                        addr,
+                        read,
+                        write,
+                        reused: true,
+                        poolable: true,
+                    },
+                    active,
+                ));
+            }
         }
 
         // --- Dial the chosen server (or take an h2 stream on a live session) ---
@@ -2276,7 +2596,9 @@ async fn dial_with_retries<'a>(
                 tried.push(addr.clone());
                 // Passive mark (when safe to restart) + exclusion.
                 report_passive(backend, &addr);
-                if tried.len() as u32 > max_attempts {
+                if u32::try_from(tried.len()).expect("value fits in the destination type")
+                    > max_attempts
+                {
                     // Retry budget spent: final error.
                     return Err(OutboundError::Connect);
                 }
@@ -2288,6 +2610,10 @@ async fn dial_with_retries<'a>(
 }
 
 /// Connects to the balancer-chosen backend (TCP/TLS + PROXY send).
+///
+///# Errors
+///
+///Returns `OutboundError` when no server is available or the dial fails.
 pub async fn connect_backend<'a>(
     cfg: &'a ResolvedListener,
     peer: SocketAddr,
@@ -2297,9 +2623,10 @@ pub async fn connect_backend<'a>(
     // TCP has no replay-safety knowledge: conservative non-idempotent,
     // and no pooling (streams have no message boundaries). TCP has no
     // routing rules: always the default backend.
+    let backend = cfg.backend.as_ref().ok_or(OutboundError::NoServer)?;
     let (conn, active) = dial_with_retries(
         cfg,
-        &cfg.backend,
+        backend,
         peer,
         local,
         metrics,
@@ -2334,6 +2661,10 @@ pub struct BackendConn {
 /// balancer-chosen server, with B-H7 retry/queue semantics.
 ///
 /// `ctx` decides retry safety (idempotent unless explicit opt-in).
+///
+///# Errors
+///
+///Returns `OutboundError` when both the pool checkout and the dial fail.
 pub async fn checkout_or_connect<'a>(
     cfg: &ResolvedListener,
     backend: &'a ResolvedBackend,
@@ -2543,8 +2874,8 @@ async fn open_h2_exchange(
         // The peer's GOAWAY arrived between the lookup and the admission, so
         // the session was retired before a stream was opened: nothing reached
         // the origin and the exchange belongs on a fresh session.
-        let (fresh, dialed) = session_for(hub, &dialer, addr).await?;
-        opened |= dialed;
+        let (fresh, new_session) = session_for(hub, &dialer, addr).await?;
+        opened |= new_session;
         stream = stream_on_session(&fresh, dialer, name, idle, limits, pipe_buffer);
     }
     let (read, write) = stream.map_err(|err| {
@@ -2671,7 +3002,9 @@ pub(crate) async fn open_grpc_stream<'a>(
             Err(OutboundError::Connect) => {
                 tried.push(picked.clone());
                 report_passive(backend, &picked);
-                if tried.len() as u32 > max_attempts {
+                if u32::try_from(tried.len()).expect("value fits in the destination type")
+                    > max_attempts
+                {
                     return Err(OutboundError::Connect);
                 }
                 metrics.retry_attempts.fetch_add(1, Ordering::Relaxed);
@@ -2683,7 +3016,9 @@ pub(crate) async fn open_grpc_stream<'a>(
             // The session closed between the lookup and the admission.
             tried.push(picked.clone());
             report_passive(backend, &picked);
-            if tried.len() as u32 > max_attempts {
+            if u32::try_from(tried.len()).expect("value fits in the destination type")
+                > max_attempts
+            {
                 return Err(OutboundError::Connect);
             }
             metrics.retry_attempts.fetch_add(1, Ordering::Relaxed);
@@ -2885,7 +3220,22 @@ async fn dial_transport(
     let Some(target) = addr.tcp_addr() else {
         return Err(OutboundError::Connect);
     };
-    let socket = tcp_connect(target, source, connect_timeout, name, peer, metrics).await?;
+    let mut socket = tcp_connect(target, source, connect_timeout, name, peer, metrics).await?;
+
+    // EXT-H-03 (P0-12): the PROXY header is the **first** thing on the wire,
+    // before any TLS handshake. Writing it into the negotiated stream (the
+    // historical defect) encrypts it, so a backend that requires PROXY over
+    // TLS never sees a header at all and rejects the connection later, with
+    // the proxy reporting the failure as a generic connect error.
+    let proxy_header = match proxy_protocol {
+        ProxyProtocolMode::None => Ok(()),
+        ProxyProtocolMode::V1 => proxy_proto::write_v1(&mut socket, peer, local).await,
+        ProxyProtocolMode::V2 => proxy_proto::write_v2(&mut socket, peer, local).await,
+    };
+    if proxy_header.is_err() {
+        metrics.connect_failures.fetch_add(1, Ordering::Relaxed);
+        return Err(OutboundError::Connect);
+    }
 
     if let Some(client_tls) = backend_tls {
         let server_name = tls::server_name_for(client_tls, target);
@@ -2893,7 +3243,7 @@ async fn dial_transport(
             connect_timeout,
             client_tls.connector.connect(server_name, socket),
         );
-        let mut stream = match handshake.await {
+        let stream = match handshake.await {
             Ok(Ok(stream)) => stream,
             Ok(Err(err)) => {
                 metrics
@@ -2913,27 +3263,8 @@ async fn dial_transport(
                 return Err(OutboundError::Connect);
             }
         };
-        let proxy_header = match proxy_protocol {
-            ProxyProtocolMode::None => Ok(()),
-            ProxyProtocolMode::V1 => proxy_proto::write_v1(&mut stream, peer, local).await,
-            ProxyProtocolMode::V2 => proxy_proto::write_v2(&mut stream, peer, local).await,
-        };
-        if proxy_header.is_err() {
-            metrics.connect_failures.fetch_add(1, Ordering::Relaxed);
-            return Err(OutboundError::Connect);
-        }
         Ok(Transport::Tls(Box::new(stream)))
     } else {
-        let mut socket = socket;
-        let proxy_header = match proxy_protocol {
-            ProxyProtocolMode::None => Ok(()),
-            ProxyProtocolMode::V1 => proxy_proto::write_v1(&mut socket, peer, local).await,
-            ProxyProtocolMode::V2 => proxy_proto::write_v2(&mut socket, peer, local).await,
-        };
-        if proxy_header.is_err() {
-            metrics.connect_failures.fetch_add(1, Ordering::Relaxed);
-            return Err(OutboundError::Connect);
-        }
         Ok(Transport::Plain(socket))
     }
 }
@@ -3013,13 +3344,14 @@ async fn tcp_connect(
     }
 }
 
+#[allow(clippy::too_many_lines)]
 async fn handle_connection(
     mut client: TcpStream,
     peer: SocketAddr,
     cfg: Arc<ResolvedListener>,
     metrics: Arc<Metrics>,
 ) {
-    let _guard = ConnectionGuard::new(Arc::clone(&metrics));
+    let _guard = ConnectionGuard::new(Arc::clone(&metrics), &cfg.name);
     let _ = client.set_nodelay(true);
     let local = client.local_addr().unwrap_or(cfg.listen);
 
@@ -3077,6 +3409,7 @@ async fn handle_connection(
     // the listener speaks afterwards is the negotiated ALPN; a plaintext
     // listener cannot negotiate anything, so it looks for the h2c
     // connection preface instead (RFC 9113 §3.4).
+    let mut client_sni: Option<String> = None;
     let (io, negotiated_h2): (Box<dyn IoStream>, bool) = if let Some(server_tls) = &cfg.server_tls {
         let handshake = tokio::time::timeout(
             cfg.client_header_timeout,
@@ -3110,6 +3443,14 @@ async fn handle_connection(
         // parse the stream here.
         let negotiated_h2 =
             cfg.mode == ProxyMode::Http && stream.get_ref().1.alpn_protocol() == Some(b"h2");
+        // EXT-M-03: the name the client validated in the certificate. It is
+        // compared with the request `Host` before routing; `None` (a client
+        // without SNI) keeps the previous behaviour.
+        client_sni = stream
+            .get_ref()
+            .1
+            .server_name()
+            .map(std::borrow::ToOwned::to_owned);
         (Box::new(stream), negotiated_h2)
     } else if cfg.mode == ProxyMode::Http {
         let negotiated_h2 = http2::is_h2c(&client, cfg.client_header_timeout).await;
@@ -3121,11 +3462,19 @@ async fn handle_connection(
 
     if cfg.mode == ProxyMode::Http {
         if negotiated_h2 {
-            http2::serve_h2(io, peer, local, Arc::clone(&cfg), Arc::clone(&metrics)).await;
+            http2::serve_h2_with_sni(
+                io,
+                peer,
+                local,
+                Arc::clone(&cfg),
+                Arc::clone(&metrics),
+                client_sni,
+            )
+            .await;
             return;
         }
         let (client_read, client_write) = tokio::io::split(io);
-        http1::serve_http(
+        http1::serve_http_with_sni(
             client_read,
             client_write,
             peer,
@@ -3133,6 +3482,7 @@ async fn handle_connection(
             &cfg,
             metrics,
             crate::access::ClientProtocol::Http1,
+            client_sni.as_deref(),
         )
         .await;
         return;
@@ -3266,6 +3616,87 @@ mod tests {
             .block_on(fut)
     }
 
+    /// Test CA, generated by `build-support/gen-test-certs.sh`.
+    const CERT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fixtures/cert.pem"));
+
+    /// EXT-H-03 (P0-12): the PROXY v1 line is the first thing the backend
+    /// reads; the TLS `ClientHello` follows it. Before the fix the header was
+    /// written **after** the handshake, i.e. encrypted, where a backend that
+    /// requires PROXY over TLS can never see it.
+    #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "needs real TCP sockets: miri does not emulate that OS FFI"
+    )]
+    fn proxy_header_precedes_the_tls_handshake() {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime tokio")
+            .block_on(async {
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                    .await
+                    .expect("bind recording backend");
+                let addr = listener.local_addr().expect("recording backend address");
+                let recorder = tokio::spawn(async move {
+                    let (mut socket, _) = listener.accept().await.expect("accept");
+                    let mut seen = Vec::new();
+                    let mut buf = [0u8; 512];
+                    while seen.len() < 64 {
+                        let read = tokio::time::timeout(
+                            Duration::from_secs(2),
+                            tokio::io::AsyncReadExt::read(&mut socket, &mut buf),
+                        )
+                        .await;
+                        match read {
+                            Ok(Ok(0) | Err(_)) | Err(_) => break,
+                            Ok(Ok(n)) => seen.extend_from_slice(&buf[..n]),
+                        }
+                    }
+                    seen
+                });
+                let client_tls = tls::client_config(
+                    Some(CERT),
+                    true,
+                    Some("localhost"),
+                    &[],
+                    crate::tls::TlsVersion::V1_2,
+                )
+                .expect("backend client tls");
+                let metrics = Metrics::default();
+                let spec = DialSpec {
+                    name: "order",
+                    connect: Duration::from_millis(500),
+                    tls: Some(&client_tls),
+                    proxy_protocol: ProxyProtocolMode::V1,
+                    source: None,
+                    metrics: &metrics,
+                };
+                let peer: SocketAddr = "127.0.0.1:1111".parse().expect("peer");
+                let local: SocketAddr = "127.0.0.1:2222".parse().expect("local");
+                // The recorder never answers the handshake: the dial fails, and
+                // that failure is irrelevant to what it already saw on the wire.
+                let dialed = dial_transport(spec, &Endpoint::Tcp(addr), peer, local).await;
+                assert!(
+                    dialed.is_err(),
+                    "a silent backend cannot complete a handshake"
+                );
+                let seen = recorder.await.expect("join recorder");
+                let header = b"PROXY TCP4 127.0.0.1 127.0.0.1 1111 2222\r\n";
+                assert!(
+                    seen.starts_with(header),
+                    "the PROXY v1 line must open the connection, saw: {:?}",
+                    String::from_utf8_lossy(&seen)
+                );
+                let after = &seen[header.len()..];
+                assert!(
+                    after.len() >= 3 && after[0] == 0x16 && after[1] == 0x03,
+                    "the TLS ClientHello must follow the header, saw: {:?}",
+                    String::from_utf8_lossy(&seen)
+                );
+            });
+    }
+
     #[test]
     fn copy_dir_moves_bytes_and_propagates_eof() {
         sin_driver_io(async {
@@ -3287,15 +3718,15 @@ mod tests {
             });
             client.write_all(b"hello").await.expect("write");
             drop(client); // EOF
-            let copied = tokio::time::timeout(Duration::from_secs(2), copier)
+            let finished = tokio::time::timeout(Duration::from_secs(2), copier)
                 .await
                 .expect("the copier must finish")
                 .expect("join")
                 .expect("no error on EOF");
-            assert_eq!(copied, 5);
+            assert_eq!(finished, 5);
             assert_eq!(bytes.load(Ordering::Relaxed), 5);
             assert_eq!(idles.load(Ordering::Relaxed), 0);
-        })
+        });
     }
 
     #[test]
@@ -3315,7 +3746,7 @@ mod tests {
             let err = result.expect_err("must expire on inactivity");
             assert_eq!(err.kind(), io::ErrorKind::TimedOut);
             assert_eq!(idles.load(Ordering::Relaxed), 1);
-        })
+        });
     }
 
     // --- B-I11: weighted traffic split (smooth WRR across targets) ---
@@ -3500,5 +3931,105 @@ mod tests {
         assert_eq!(find_duplicate_addr(&[z1, z2]), None);
         assert_eq!(find_duplicate_addr(&[a]), None);
         assert_eq!(find_duplicate_addr(&[]), None);
+    }
+
+    fn client_ip(index: u32) -> IpAddr {
+        IpAddr::V4(std::net::Ipv4Addr::from(0x0A00_0000 + index))
+    }
+
+    /// EXT-M-11: a flood of client IPs cannot grow the bucket map past the
+    /// ceiling. Red before the fix: 70 000 tracked buckets.
+    #[test]
+    fn rate_limiter_stops_at_the_tracked_bucket_ceiling() {
+        let limiter = RateLimiter::new(1_000_000, Duration::from_secs(1), 1_000_000);
+        let mut accepted = 0u32;
+        let mut refused = 0u32;
+        for i in 0..70_000u32 {
+            if limiter.try_acquire(client_ip(i)) {
+                accepted += 1;
+            } else {
+                refused += 1;
+            }
+        }
+        assert_eq!(limiter.tracked(), MAX_TRACKED_BUCKETS);
+        assert_eq!(accepted as usize, MAX_TRACKED_BUCKETS);
+        assert_eq!(refused as usize, 70_000 - MAX_TRACKED_BUCKETS);
+        assert_eq!(limiter.over_capacity(), u64::from(refused));
+        // A known IP keeps being served at the ceiling: only new ones are
+        // refused, and the refusal is explicit, never a silent growth.
+        assert!(limiter.try_acquire(client_ip(0)));
+    }
+
+    /// EXT-M-11: at the ceiling, idle buckets are reclaimed before a new IP
+    /// can be refused. The explicit instant ages the fill deterministically.
+    #[test]
+    fn rate_limiter_reclaims_idle_buckets_at_the_ceiling() {
+        let cap = u32::try_from(MAX_TRACKED_BUCKETS).expect("ceiling fits in u32");
+        let limiter = RateLimiter::new(1_000_000, Duration::from_secs(1), 1_000_000);
+        for i in 0..cap {
+            assert!(limiter.try_acquire(client_ip(i)));
+        }
+        let later = tokio::time::Instant::now() + BUCKET_IDLE_PRUNE * 2;
+        assert!(limiter.try_acquire_at(client_ip(0x0B00_0000), later));
+        assert_eq!(limiter.evicted(), MAX_TRACKED_BUCKETS as u64);
+        assert_eq!(limiter.tracked(), 1);
+        assert_eq!(limiter.over_capacity(), 0);
+    }
+
+    /// EXT-M-11 resource evidence: once the map is full, another 200 000
+    /// client IPs add no resident memory because they are refused, not
+    /// stored. Run alone (`--ignored --test-threads=1`) so the RSS reading
+    /// belongs to this test; the suite asserts the map bound above.
+    #[test]
+    #[cfg(unix)]
+    #[ignore = "resource evidence: measures the process RSS, run it alone"]
+    fn rate_limiter_bounds_rss_above_the_ceiling() {
+        fn rss_kib() -> u64 {
+            let out = std::process::Command::new("ps")
+                .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+                .output()
+                .expect("ps");
+            String::from_utf8_lossy(&out.stdout)
+                .trim()
+                .parse()
+                .expect("rss in KiB")
+        }
+        let cap = u32::try_from(MAX_TRACKED_BUCKETS).expect("ceiling fits in u32");
+        let limiter = RateLimiter::new(1_000_000, Duration::from_secs(1), 1_000_000);
+        for i in 0..cap {
+            assert!(limiter.try_acquire(client_ip(i)));
+        }
+        let before = rss_kib();
+        for i in cap..cap + 200_000 {
+            assert!(
+                !limiter.try_acquire(client_ip(i)),
+                "new IP refused at the ceiling"
+            );
+        }
+        let after = rss_kib();
+        eprintln!(
+            "rate limiter: {} buckets, 200 000 refused IPs, RSS {before} -> {after} KiB (delta {} KiB)",
+            limiter.tracked(),
+            after.saturating_sub(before)
+        );
+        assert_eq!(limiter.tracked(), MAX_TRACKED_BUCKETS);
+        assert_eq!(limiter.over_capacity(), 200_000);
+        assert!(
+            after.saturating_sub(before) < 8 * 1024,
+            "200 000 refused IPs grew RSS by {} KiB",
+            after.saturating_sub(before)
+        );
+    }
+
+    /// EXT-M-10: the process ceiling must leave room for normal traffic, so it
+    /// covers at least two fully-multiplexed sessions of either protocol (the
+    /// per-connection bound is 128; a ceiling equal to it would throttle the
+    /// second connection even with both sessions healthy).
+    #[test]
+    fn process_stream_budget_covers_several_full_connections() {
+        let h2 = usize::try_from(crate::http2::MAX_CONCURRENT_STREAMS).expect("fits");
+        let h3 = usize::try_from(crate::http3::MAX_CONCURRENT_STREAMS).expect("fits");
+        assert!(MAX_PROCESS_STREAMS >= 2 * h2);
+        assert!(MAX_PROCESS_STREAMS >= 2 * h3);
     }
 }

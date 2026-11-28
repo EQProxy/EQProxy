@@ -1,6 +1,7 @@
-# EQProxy parity matrix — v0.9.1 (reference scope)
+# EQProxy parity matrix — v0.9.5 (reference scope)
 
-- Status: **complete classification** of the reference scope, 2026-11-01.
+- Status: **complete classification** of the reference scope, reviewed
+  2026-11-11 against the v0.9.5 tree.
 - References: HAProxy **3.4.6 LTS** (primary) / 3.0.29, nginx **1.27.1**
   (the data plane shipped in the ingress-nginx controller image) and Envoy
   **API v3, v1.34.2** with a static bootstrap.
@@ -9,6 +10,9 @@
 - Result: **11 E1 · 88 E2 · 21 E3 · 0 unclassified**. The counts are the
   arithmetic of the tables below; every E3 names its ADR and every E1 names
   the differential case that proves it.
+- **2026-11-14 impact addendum:** rows A2, A3, A4, A7, A12, A17, C12, D7, D11,
+  B-N2, B-N6, B-N7, B-N19, B-E4 and B-I10 are annotated in §7. Classes and counts
+  are unchanged; the addendum adds no PASS.
 
 This document is a **scope classification**, not a compatibility announcement:
 «compatibility not announced until demonstrated» (SPEC). The maintainer's
@@ -105,7 +109,7 @@ the honest ceiling until the corpus grows.
 | C9 | Error pages and local responses | E2 | `local_response_serves_the_configured_body`, `direct_response_answers_locally_and_keeps_keep_alive`, `e2e_error_pages.rs` (body/file/status/intercept/errorloc). Difference: pages are per listener, not per rule or `http-request return` location. |
 | C10 | Maps | E2 | `map_condition_consults_hot_data_and_swaps_in_hot`, `run_hot_maps_swap_under_traffic_without_config_reload`. Difference: values used by `equals` matching only; file-driven updates, no API write. |
 | C11 | Compression | E2 | `run_compresses_gzip_and_respects_every_refusal_case`, `run_compresses_brotli_and_prefers_it_over_gzip`, `run_serves_brotli_over_h2c_to_a_real_client`. Difference: gzip and brotli, no zstd; per-rule minimum size and content types. |
-| C12 | In-memory HTTP cache | E2 | `e2e_cache.rs` (miss/hit, Vary, ETag, TTL, coalescing, HEAD, bypass, disk restart). Difference: opt-in per listener; no `stale-while-revalidate`, `stale-if-error`, `only-if-cached` or `If-Modified-Since`. |
+| C12 | In-memory HTTP cache | E2 | `e2e_cache.rs` (miss/hit, Vary, ETag, TTL, coalescing, HEAD, bypass, disk restart, 304 revocation and shared-header contract). Difference: opt-in per listener; client `max-age`/`min-fresh`/`max-stale` are honored; no `stale-while-revalidate`, `stale-if-error`, `only-if-cached` or `If-Modified-Since`. |
 | C13 | WASM request filter | E2 | `e2e_plugins.rs` (header, denial, fuel, deadline, memory, fail-open, reserved headers, h2). Difference: request head only; no response phase, body or cross-request state; no WASI. |
 
 ### D. Operations
@@ -165,7 +169,7 @@ this is the mapping used to classify them without duplicating evidence.
 | B-N4 | Headers and X-Forwarded-For | **E1** | Differential: `h1-xff-append`, `h2-xff-xri-replace`, `h4-xfp`, `h5-set-header`, `h6-del-header`, `h7-add-header`, `h8-response-marker`. Difference: no full nginx variable language. |
 | B-N5 | `rewrite`, `return`, `if`, `try_files` | E2 | `rewrite_action_rewrites_target_and_host_for_the_backend`, `redirect_action_answers_locally_with_rendered_location`, `direct_response_answers_locally_and_keeps_keep_alive`. Difference: no `if` blocks or `try_files`; rewrite/return are rule actions. |
 | B-N6 | Compression | E2 | `run_compresses_gzip_and_respects_every_refusal_case`, `run_compresses_brotli_and_prefers_it_over_gzip`, `run_serves_brotli_over_h2c_to_a_real_client`. Difference: gzip and brotli, no zstd; per-rule types and minimum size. |
-| B-N7 | `proxy_cache` | E2 | `e2e_cache.rs` (13 E2E). Difference: opt-in per listener, semantic parity not directive-compatible; no stale directives. |
+| B-N7 | `proxy_cache` | E2 | `e2e_cache.rs` (cache journeys including 304 revocation and shared-header contract). Difference: opt-in per listener, semantic parity not directive-compatible; client cache directives are honored; no stale directives. |
 | B-N8 | Rate limiting and limits | E2 | `rate_limit_rejects_over_the_limit_explicitly`, `e2e_limits.rs` (headers, body cap, chunked, h2). Difference: fixed-window per rule, no token bucket or `limit_conn`. |
 | B-N9 | Authentication | E2 | `auth_basic_rejects_missing_or_wrong_credentials_explicitly`, `auth_subrequest_allows_on_2xx_and_fails_closed`, mTLS test. Difference: no `satisfy`/`auth_request` directive spelling; subrequest is the documented equivalent. |
 | B-N10 | Passive vs active health | E2 | Active TCP/HTTP checks; passive `fall`/`rise`. Difference: no `max_fails`/`fail_timeout` per upstream. |
@@ -178,7 +182,7 @@ this is the mapping used to classify them without duplicating evidence.
 | B-N17 | FastCGI/uwsgi/scgi/gRPC | **E3** | ADR-0032/ADR-0038. Alternative: gRPC is proxied as h2; FastCGI/uwsgi/scgi are not gateways. |
 | B-N18 | `resolver` | E2 | `e2e_dns.rs` (hot re-resolution, hung DNS 503). Difference: a hostname in `server`; no nginx `resolver`/variable syntax. |
 | B-N19 | Buffer and body limits | E2 | `e2e_limits.rs` (`max_headers`, `max_body_bytes`, declared/chunked/h2 caps, 413). Difference: no `proxy_buffering` strategy; limits are listener settings. |
-| B-N20 | Minor gaps (static, variables, stream) | **E3** | ADR-0047: static file serving, `geo`/`split_clients`/`set`/`perl_set`/`js_set` variables, `ssl_preread` and `zone` are out of scope. E2 exceptions: `map` is covered by `[maps]` (C10), `include` is manual, `slow_start`/`max_conns` have equivalents, safe retries replace `proxy_next_upstream`, WebSockets work in HTTP mode. |
+| B-N20 | Minor gaps (static, variables, stream) | **E3** | ADR-0047: static file serving, `geo`/`split_clients`/`set`/`perl_set`/`js_set` variables, `ssl_preread` and `zone` are out of scope. E2 exceptions: `map` is covered by `[maps]` (C10), `include` is expanded with `--include-root` (deterministic glob order, cycle and size limits; manual without the flag), `slow_start`/`max_conns` have equivalents, safe retries replace `proxy_next_upstream`, WebSockets work in HTTP mode. |
 
 ## 3. ingress-nginx
 
@@ -261,3 +265,31 @@ timings, connection reuse, TLS parameters or error-page bytes.
   and on the external review (box 18, 0.9.3).
 - The matrix is source-level evidence: it does not benchmark, and it does not
   replace the Docker/multi-architecture journeys.
+
+## 7. CodeGraph impact review — 2026-11-14
+
+The review in [v095-codegraph-impact](evidence/v095-codegraph-impact.md) was
+run on the uncommitted tree at `ae85cf9`, after the v0.9.5 classification. It
+does not change any class, count or historical test citation below. Statuses
+here are **SOURCE-VERIFIED** (caller/path checked with `rg`) or **NOT EXECUTED**
+(no new test or E2E in this review); neither is a PASS.
+
+Affected rows: **A2, A3, A4, A7** (`serve_http`), **A4, D7** (`spawn_quic`),
+**C12, B-N7, B-E4** (`store_representation`), **A12** (`declared_host`), **A17, D11,
+B-N2, B-N6, B-N7, B-N19** (listener knobs), and **B-I10, D11** (ingress HSTS
+classification). B-I1 and B-E2 are secondary references for the h2/h3
+`serve_http` path.
+
+| Affected rows | Symbol / risk | Verified source fact | Review status |
+|---|---|---|---|
+| A2, A3, A4, A7; B-I1/B-E2 secondary | `serve_http` | Shared HTTP/1.1 handler at `http1.rs:4345`; production callers `http2::exchange`, `http3::exchange`, `ws::serve` and `proxy::handle_connection`. The pre-fix baseline answer said the node was absent; `rg` and the store probe refute it. | **SOURCE-VERIFIED**; no new E2E: **NOT EXECUTED**. The false absence is a baseline tool failure, not a PASS or a current-behaviour claim. |
+| A4, D7 | `spawn_quic` | Startup `bind` → `make_entry` and live reload `apply` (`KeptQuic::Adopt`) at `proxy.rs:1595`; caller set matches `rg`. | **SOURCE-VERIFIED**; no new reload E2E: **NOT EXECUTED**. |
+| C12, B-N7, B-E4 | `store_representation` | One production consumer, `ResponseAssembly::run` (`http1.rs:4183`); `StoredRepresentation` follows the same cache write path. | **SOURCE-VERIFIED**; no new cache E2E: **NOT EXECUTED**. |
+| A12 | `declared_host` | Consumed only by `resolve_with` (`main.rs:2985`); it selects backend TLS SNI, not listener routing (A13). The production `tls::client_config` call at `main.rs:2986` is missing from the graph. | **SOURCE-VERIFIED**; graph caller set incomplete; no new TLS E2E: **NOT EXECUTED**. |
+| A17, D11, B-N2, B-N6, B-N7, B-N19 | Listener knobs | `report_secondary_listener_knob` has **9** call sites (`nginx.rs:1817`–`:2084`), not the 5 the answer reported: `proxy_cache`, `client_header_timeout`, `keepalive_timeout`, `proxy_connect_timeout`, `proxy_read_timeout`, `client_max_body_size`, `gzip`, `gzip_comp_level`, `gzip_min_length`. `multi_vhost` and `check_listener_addresses` caller sets are correct. | **SOURCE-VERIFIED**; no new import E2E: **NOT EXECUTED**. |
+| B-I10, D11 | Ingress HSTS classification | `ingress::annotation` (`:519`) and `global_config` (`:844`) have caller `convert` (`:183`/`:317`); the HSTS branch now reports `review` instead of `done` when no `Strict-Transport-Security` header exists. Envoy `listener` and HAProxy `frontend` only add the mechanical `certs: Vec::new()` field. | **SOURCE-VERIFIED**; import-report classification only; no new E2E: **NOT EXECUTED**. |
+| all rows | Coverage boundary | 92/110 changed-symbol entries, the four changed test files and the untracked test-only `security.rs` were not evaluated. | **NOT EXECUTED**; this addendum adds no row evidence and no PASS. |
+
+The existing E1/E2/E3 classes and test citations remain the evidence recorded in
+the tables above. `SOURCE-VERIFIED` here means only the caller/path was checked
+in the source; this review did not run the tests those rows cite.

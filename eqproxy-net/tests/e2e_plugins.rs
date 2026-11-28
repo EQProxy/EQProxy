@@ -223,7 +223,7 @@ async fn plugin_denial_never_dials_the_backend() {
         0,
         "a plugin denial must not open a backend connection"
     );
-    assert!(origin.heads().is_empty());
+    assert_eq!(origin.heads(), [] as [std::string::String; 0]);
     assert_eq!(metrics.snapshot().plugin_requests, 1);
     assert_eq!(metrics.snapshot().plugin_denied, 1);
 
@@ -394,6 +394,58 @@ async fn plugin_denial_is_enforced_on_http2_streams() {
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert_eq!(origin.dials(), 0);
     assert_eq!(metrics.snapshot().plugin_denied, 1);
+
+    stop.trigger();
+    let _ = tokio::time::timeout(WAIT, serve).await;
+}
+
+/// EXT-M-06: while a plugin runs with a 500 ms deadline, a request that needs
+/// no plugin (a malformed head answered locally with `400`) must not wait for
+/// it. The probe runs on an OS thread, so a blocked reactor cannot hide the
+/// stall; inline execution makes the probe wait for the deadline, the blocking
+/// pool does not.
+#[tokio::test]
+async fn a_cpu_bound_plugin_does_not_block_the_async_worker() {
+    let origin = start_origin().await;
+    let host = plugin(
+        "spin.wasm",
+        u64::MAX,
+        Duration::from_millis(500),
+        16 << 20,
+        FailurePolicy::Open,
+    );
+    let (addr, metrics, stop, serve) = start_proxy(origin.addr, host).await;
+
+    let probe = std::thread::spawn(move || {
+        use std::io::{Read as _, Write as _};
+        // Let the runtime enter the plugin before the probe is measured.
+        std::thread::sleep(Duration::from_millis(50));
+        let started = std::time::Instant::now();
+        let mut stream = std::net::TcpStream::connect(addr).expect("probe connect");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .expect("probe timeout");
+        stream
+            .write_all(b"NOT A REQUEST\r\n\r\n")
+            .expect("probe write");
+        let mut got = Vec::new();
+        stream.read_to_end(&mut got).expect("probe read");
+        (started.elapsed(), got)
+    });
+
+    let response = request_close(addr, "GET", "/slow").await;
+    let (latency, probe_got) = probe.join().expect("probe thread");
+    assert_eq!(status(&response), 200, "{}", head(&response));
+    assert_eq!(metrics.snapshot().plugin_errors, 1);
+    assert!(
+        String::from_utf8_lossy(&probe_got).starts_with("HTTP/1.1 400"),
+        "the local answer must still be a 400: {}",
+        String::from_utf8_lossy(&probe_got)
+    );
+    assert!(
+        latency < Duration::from_millis(150),
+        "a local 400 waited {latency:?} for a 500 ms plugin: the guest is blocking the worker"
+    );
 
     stop.trigger();
     let _ = tokio::time::timeout(WAIT, serve).await;

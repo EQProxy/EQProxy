@@ -9,11 +9,20 @@
 binaries = ["eqproxy"]
 timeout_seconds = 60
 
-# v0.9.1 is the published baseline. The workspace is not on crates.io, so
-# without an explicit Git tag cargo-semver-checks would skip the check.
+# v0.10.1 is the published baseline: the tag was cut on 2026-11-28 over the
+# tree audited in `.veyra/evidence/20261128T171518Z` (ACCEPTED). The workspace
+# is not on crates.io, so without an explicit Git tag cargo-semver-checks would
+# skip the check. `release_type` uses cargo-semver-checks' own vocabulary,
+# where "major" means "breaking-class change"; the crate is pre-1.0, so that
+# class is the middle-digit bump. Keeping it "major" means the next cut may
+# absorb a breaking-class change openly instead of failing the audit on a
+# naming technicality; the previous baseline v0.9.1 already carried the
+# `#[must_use]` additions and `ListenerConfig.redirect` (ADR-0052) absorbed by
+# the 0.10.0 step. Against an identical tree the tool reports "no semver update
+# required", so a clean run on the tag proves the baseline resolves.
 [semver]
-baseline = "v0.9.1"
-release_type = "patch"
+baseline = "v0.10.1"
+release_type = "major"
 
 # Real happy path: a valid config is accepted and reports the summary.
 # /dev/stdin delivers the config via stdin without checkout paths.

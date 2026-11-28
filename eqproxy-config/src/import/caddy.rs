@@ -517,6 +517,306 @@ fn classify_global(
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// Matchers and rules (C-07)
+// ---------------------------------------------------------------------------
+
+/// One resolved Caddy matcher: conditions are `AND`ed, and a list inside one
+/// condition is `OR`ed (Caddy's semantics).
+#[derive(Debug, Default, Clone)]
+struct Matcher {
+    hosts: Vec<String>,
+    paths: Vec<String>,
+    prefixes: Vec<String>,
+    methods: Vec<String>,
+    headers: Vec<super::HeaderCondition>,
+}
+
+impl Matcher {
+    fn is_empty(&self) -> bool {
+        self.hosts.is_empty()
+            && self.paths.is_empty()
+            && self.prefixes.is_empty()
+            && self.methods.is_empty()
+            && self.headers.is_empty()
+    }
+
+    /// Human description for the report.
+    fn describe(&self) -> String {
+        let mut parts = Vec::new();
+        if !self.hosts.is_empty() {
+            parts.push(format!("host={}", self.hosts.join(",")));
+        }
+        if !self.paths.is_empty() {
+            parts.push(format!("path={}", self.paths.join(",")));
+        }
+        if !self.prefixes.is_empty() {
+            parts.push(format!("path_prefix={}", self.prefixes.join(",")));
+        }
+        if !self.methods.is_empty() {
+            parts.push(format!("method={}", self.methods.join(",")));
+        }
+        if !self.headers.is_empty() {
+            parts.push(format!("headers={}", self.headers.len()));
+        }
+        if parts.is_empty() {
+            "sin matcher (catch-all)".to_owned()
+        } else {
+            parts.join(" ")
+        }
+    }
+}
+
+#[derive(Debug)]
+struct RulePlan {
+    rule: super::Rule,
+    backend: String,
+}
+
+fn collect_matchers(
+    conv: &mut Conv,
+    site: &Site,
+    context: &str,
+) -> Result<std::collections::BTreeMap<String, Matcher>, ImportError> {
+    let mut matchers = std::collections::BTreeMap::new();
+    for directive in &site.directives {
+        if !directive.name.starts_with('@') {
+            continue;
+        }
+        let before = conv.notes.len();
+        match parse_matcher(directive) {
+            Ok(matcher) if !matcher.is_empty() => {
+                if matcher.hosts.iter().any(|host| host.starts_with("*.")) {
+                    conv.review(
+                        1,
+                        format!("{} host", directive.name),
+                        context,
+                        "Caddy empareja el host por sufijo con `*.dominio`; EQProxy no tiene ese campo y emite host_regex: revisa la precedencia (C-07)",
+                    );
+                }
+                matchers.insert(directive.name.clone(), matcher.clone());
+                conv.done(
+                    1,
+                    directive.name.clone(),
+                    context,
+                    format!("matcher resuelto: {}", matcher.describe()),
+                );
+            }
+            Ok(_) => {
+                conv.reject(
+                    1,
+                    directive.name.clone(),
+                    context,
+                    "matcher vacío: Caddy tampoco lo acepta",
+                );
+            }
+            Err(reason) => {
+                conv.reject(1, directive.name.clone(), context, reason);
+            }
+        }
+        conv.touch(&directive.name, context, before)?;
+    }
+    Ok(matchers)
+}
+
+/// Parses a named matcher: `@name { host … path … }` or `@name path /api/*`.
+fn parse_matcher(directive: &Directive) -> Result<Matcher, String> {
+    let mut matcher = Matcher::default();
+    if let Some(block) = &directive.block {
+        for condition in block {
+            apply_condition(&mut matcher, &condition.name, &condition.args)?;
+        }
+    } else {
+        let Some(condition) = directive.args.first() else {
+            return Err("matcher sin condiciones".to_owned());
+        };
+        apply_condition(&mut matcher, condition, &directive.args[1..])?;
+    }
+    Ok(matcher)
+}
+
+fn apply_condition(matcher: &mut Matcher, name: &str, args: &[String]) -> Result<(), String> {
+    match name {
+        "host" => {
+            if args.is_empty() {
+                return Err("host sin argumentos".to_owned());
+            }
+            matcher.hosts.extend(args.iter().cloned());
+            Ok(())
+        }
+        "path" => {
+            if args.is_empty() {
+                return Err("path sin argumentos".to_owned());
+            }
+            for arg in args {
+                if let Some(prefix) = arg.strip_suffix('*') {
+                    matcher.prefixes.push(prefix.to_owned());
+                } else {
+                    matcher.paths.push(arg.clone());
+                }
+            }
+            Ok(())
+        }
+        "path_regexp" => Err(
+            "Caddy `path_regexp` no tiene campo equivalente en el esquema v1 (path/path_prefix): se rechaza en vez de aproximarlo"
+                .to_owned(),
+        ),
+        "method" => {
+            if args.is_empty() {
+                return Err("method sin argumentos".to_owned());
+            }
+            matcher
+                .methods
+                .extend(args.iter().map(|method| method.to_ascii_uppercase()));
+            Ok(())
+        }
+        "header" => match args {
+            [name] if !name.starts_with('!') => {
+                matcher.headers.push(super::HeaderCondition {
+                    name: name.clone(),
+                    present: true,
+                    ..super::HeaderCondition::default()
+                });
+                Ok(())
+            }
+            [name, value] if !name.starts_with('!') && !value.starts_with('~') => {
+                matcher.headers.push(super::HeaderCondition {
+                    name: name.clone(),
+                    exact: Some(value.clone()),
+                    ..super::HeaderCondition::default()
+                });
+                Ok(())
+            }
+            _ => Err(
+                "matcher `header` con ausencia (!Name) o regex (~) no se traduce en C-07".to_owned(),
+            ),
+        },
+        "not" | "expression" | "query" | "remote_ip" | "client_ip" | "protocol" | "file"
+        | "path_fastcgi" => Err(format!(
+            "matcher «{name}» sin equivalente en el esquema v1: se rechaza con motivo (C-07)"
+        )),
+        other => Err(format!("matcher «{other}» fuera del alcance (C-07)")),
+    }
+}
+
+/// Resolves the matcher argument of a directive: `@name` or an inline path.
+fn resolve_reference(
+    matchers: &std::collections::BTreeMap<String, Matcher>,
+    argument: &str,
+) -> Result<Matcher, String> {
+    if let Some(name) = argument.strip_prefix('@') {
+        matchers.get(&format!("@{name}")).cloned().ok_or_else(|| {
+            format!("la referencia @{name} no existe: Caddy fallaría al adaptar la configuración")
+        })
+    } else if let Some(prefix) = argument.strip_suffix('*') {
+        Ok(Matcher {
+            prefixes: vec![prefix.to_owned()],
+            ..Matcher::default()
+        })
+    } else {
+        Ok(Matcher {
+            paths: vec![argument.to_owned()],
+            ..Matcher::default()
+        })
+    }
+}
+
+/// Splits `reverse_proxy [matcher] upstream…` into the matcher and the rest.
+fn split_matcher(args: &[String]) -> (Option<&str>, &[String]) {
+    match args.first().map(String::as_str) {
+        Some(first) if first.starts_with('@') || first.starts_with('/') => {
+            (Some(first), &args[1..])
+        }
+        _ => (None, args),
+    }
+}
+
+fn matcher_rules(
+    matcher: &Matcher,
+    backend: &str,
+    rewrite: Option<&str>,
+    base_name: &str,
+) -> Vec<RulePlan> {
+    let hosts: Vec<Option<&str>> = if matcher.hosts.is_empty() {
+        vec![None]
+    } else {
+        matcher
+            .hosts
+            .iter()
+            .map(|host| Some(host.as_str()))
+            .collect()
+    };
+    let paths: Vec<Option<(&str, bool)>> = {
+        let mut paths: Vec<Option<(&str, bool)>> = matcher
+            .prefixes
+            .iter()
+            .map(|prefix| Some((prefix.as_str(), true)))
+            .collect();
+        paths.extend(
+            matcher
+                .paths
+                .iter()
+                .map(|path| Some((path.as_str(), false))),
+        );
+        if paths.is_empty() {
+            paths.push(None);
+        }
+        paths
+    };
+    let mut rules = Vec::new();
+    let mut index = 0usize;
+    for host in &hosts {
+        for path in &paths {
+            let mut rule = super::Rule {
+                name: format!("{base_name}_{index}"),
+                use_backend: Some(backend.to_owned()),
+                methods: matcher.methods.clone(),
+                headers: matcher.headers.clone(),
+                ..super::Rule::default()
+            };
+            if let Some(host) = host {
+                if let Some(suffix) = host.strip_prefix("*.") {
+                    let escaped = suffix.replace('.', "\\.");
+                    rule.host_regex = Some(format!("^[^.]+\\.{escaped}$"));
+                } else {
+                    rule.host = Some((*host).to_owned());
+                }
+            }
+            if let Some((path, is_prefix)) = path {
+                if *is_prefix {
+                    rule.path_prefix = Some((*path).to_owned());
+                    rule.rewrite_prefix = rewrite.map(str::to_owned);
+                } else {
+                    rule.path = Some((*path).to_owned());
+                }
+            }
+            rules.push(RulePlan {
+                rule,
+                backend: backend.to_owned(),
+            });
+            index += 1;
+        }
+    }
+    rules
+}
+
+/// Caddy evaluates site directives in its own order, not in file order. The
+/// rank covers the directives this slice understands; `route` preserves the
+/// written order of its children.
+fn directive_rank(name: &str) -> u8 {
+    match name {
+        "handle" => 10,
+        "handle_path" => 11,
+        "route" => 20,
+        "reverse_proxy" => 30,
+        "encode" => 40,
+        "tls" => 50,
+        "log" => 60,
+        "bind" => 70,
+        _ => 100,
+    }
+}
+
 #[allow(clippy::too_many_lines)]
 fn convert_site(conv: &mut Conv, site: &Site, auto_https_off: bool) -> Result<(), ImportError> {
     let context = format!("site {} (línea {})", site.addresses.join(" "), site.line);
@@ -534,29 +834,67 @@ fn convert_site(conv: &mut Conv, site: &Site, auto_https_off: bool) -> Result<()
         return Ok(());
     };
 
-    let mut backend_name: Option<String> = None;
+    let matchers = collect_matchers(conv, site, &context)?;
+    let mut order: Vec<usize> = site
+        .directives
+        .iter()
+        .enumerate()
+        .filter(|(_, directive)| !directive.name.starts_with('@'))
+        .map(|(index, _)| index)
+        .collect();
+    // Caddy's effective order, stable so equal ranks keep the written order.
+    order.sort_by_key(|&index| (directive_rank(&site.directives[index].name), index));
+
+    let mut default_backend: Option<String> = None;
+    let mut plans: Vec<RulePlan> = Vec::new();
     let mut compression_gzip = false;
     let mut tls_review = false;
-    for directive in &site.directives {
+    for index in order {
+        let directive = &site.directives[index];
         let before = conv.notes.len();
         match directive.name.as_str() {
             "reverse_proxy" => {
-                let Some((name, backend)) = convert_reverse_proxy(conv, directive, &context)?
-                else {
-                    return Ok(());
-                };
-                if backend_name.is_some() {
-                    conv.reject(
-                        1,
-                        format!("reverse_proxy {}", directive.args.join(" ")),
-                        &context,
-                        "un segundo reverse_proxy en el sitio necesita reglas/matchers (C-07); no se emite a medias",
-                    );
-                } else {
-                    let name = conv.free_backend_name(&name);
-                    conv.add_backend(name.clone(), backend);
-                    backend_name = Some(name);
-                }
+                convert_proxy_entry(
+                    conv,
+                    directive,
+                    &matchers,
+                    &context,
+                    None,
+                    &mut default_backend,
+                    &mut plans,
+                )?;
+            }
+            "handle" => {
+                convert_group(
+                    conv,
+                    directive,
+                    &matchers,
+                    &context,
+                    false,
+                    &mut default_backend,
+                    &mut plans,
+                )?;
+            }
+            "handle_path" => {
+                convert_group(
+                    conv,
+                    directive,
+                    &matchers,
+                    &context,
+                    true,
+                    &mut default_backend,
+                    &mut plans,
+                )?;
+            }
+            "route" => {
+                convert_route(
+                    conv,
+                    directive,
+                    &matchers,
+                    &context,
+                    &mut default_backend,
+                    &mut plans,
+                )?;
             }
             "encode" => {
                 if directive.args.iter().any(|arg| arg == "gzip") {
@@ -594,23 +932,40 @@ fn convert_site(conv: &mut Conv, site: &Site, auto_https_off: bool) -> Result<()
             other => {
                 conv.reject(
                     1,
-                    format!("{other} {}", directive.args.join(" ")).trim_end().to_owned(),
+                    format!("{other} {}", directive.args.join(" "))
+                        .trim_end()
+                        .to_owned(),
                     &context,
-                    format!("«{other}» no tiene equivalente en esta rebanada del importador Caddy; consulta C-07/C-08/C-09/C-10/C-12"),
+                    format!(
+                        "«{other}» no tiene equivalente en esta rebanada del importador Caddy; consulta C-08/C-09/C-10/C-11/C-12"
+                    ),
                 );
             }
         }
         conv.touch(&directive.name, &context, before)?;
     }
 
-    let Some(backend) = backend_name else {
-        conv.reject(
+    let backend = if let Some(backend) = default_backend {
+        backend
+    } else {
+        let Some(last) = plans.last().map(|plan| plan.backend.clone()) else {
+            conv.reject(
+                1,
+                site.addresses[0].clone(),
+                &context,
+                "el sitio no declara reverse_proxy y EQProxy no sirve ficheros: no se emite listener",
+            );
+            return Ok(());
+        };
+        conv.review(
             1,
             site.addresses[0].clone(),
             &context,
-            "el sitio no declara reverse_proxy y EQProxy no sirve ficheros: no se emite listener",
+            format!(
+                "el sitio no tiene un reverse_proxy catch-all: Caddy responde 404 a lo que no empareja y EQProxy reenvía a «{last}»; revisa el fallback"
+            ),
         );
-        return Ok(());
+        last
     };
     if tls_review {
         conv.review(
@@ -623,7 +978,242 @@ fn convert_site(conv: &mut Conv, site: &Site, auto_https_off: bool) -> Result<()
     let name = conv.free_listener_name(&format!("caddy_{}", listen.name_hint));
     let mut listener = Listener::new(listen.addr, "http", backend);
     listener.compression_gzip = compression_gzip;
+    listener.rules = plans.into_iter().map(|plan| plan.rule).collect();
     conv.add_listener(name, listener);
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn convert_proxy_entry(
+    conv: &mut Conv,
+    directive: &Directive,
+    matchers: &std::collections::BTreeMap<String, Matcher>,
+    context: &str,
+    forced: Option<(&Matcher, Option<String>)>,
+    default_backend: &mut Option<String>,
+    plans: &mut Vec<RulePlan>,
+) -> Result<(), ImportError> {
+    let (reference, rest) = split_matcher(&directive.args);
+    let (matcher, rewrite, args) = match forced {
+        Some((matcher, rewrite)) => {
+            if reference.is_some() {
+                conv.reject(
+                    1,
+                    directive.name.clone(),
+                    context,
+                    "un reverse_proxy dentro de un grupo no puede llevar otro matcher (C-07)",
+                );
+                return Ok(());
+            }
+            (Some(matcher.clone()), rewrite, directive.args.clone())
+        }
+        None => match reference {
+            Some(reference) => match resolve_reference(matchers, reference) {
+                Ok(matcher) => (Some(matcher), None, rest.to_vec()),
+                Err(reason) => {
+                    conv.reject(1, directive.name.clone(), context, reason);
+                    return Ok(());
+                }
+            },
+            None => (None, None, directive.args.clone()),
+        },
+    };
+    let proxy = Directive {
+        name: directive.name.clone(),
+        args,
+        block: directive.block.clone(),
+        line: directive.line,
+    };
+    let Some((hint, backend)) = convert_reverse_proxy(conv, &proxy, context)? else {
+        return Ok(());
+    };
+    let backend_name = conv.free_backend_name(&hint);
+    conv.add_backend(backend_name.clone(), backend);
+    match matcher {
+        Some(matcher) => {
+            let base = format!(
+                "{}_rule",
+                super::sanitize_name(&context.replace([' ', '.', ':', ','], "_"))
+            );
+            plans.extend(matcher_rules(
+                &matcher,
+                &backend_name,
+                rewrite.as_deref(),
+                &base,
+            ));
+        }
+        None => {
+            if default_backend.is_some() {
+                conv.reject(
+                    1,
+                    format!("reverse_proxy {}", proxy.args.join(" ")),
+                    context,
+                    "un segundo reverse_proxy catch-all necesita matchers: no se emite en silencio (C-07)",
+                );
+            } else {
+                *default_backend = Some(backend_name);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn convert_group(
+    conv: &mut Conv,
+    directive: &Directive,
+    matchers: &std::collections::BTreeMap<String, Matcher>,
+    context: &str,
+    strip_prefix: bool,
+    default_backend: &mut Option<String>,
+    plans: &mut Vec<RulePlan>,
+) -> Result<(), ImportError> {
+    let Some(block) = &directive.block else {
+        conv.reject(
+            1,
+            directive.name.clone(),
+            context,
+            "handle requiere un bloque con directivas",
+        );
+        return Ok(());
+    };
+    let Some(reference) = directive.args.first() else {
+        conv.reject(
+            1,
+            directive.name.clone(),
+            context,
+            "handle sin matcher agrupa el resto del sitio y no se emite a medias (C-07)",
+        );
+        return Ok(());
+    };
+    let matcher = match resolve_reference(matchers, reference) {
+        Ok(matcher) => matcher,
+        Err(reason) => {
+            conv.reject(1, directive.name.clone(), context, reason);
+            return Ok(());
+        }
+    };
+    let rewrite = if strip_prefix {
+        if matcher.prefixes.len() != 1 || !matcher.paths.is_empty() {
+            conv.reject(
+                1,
+                directive.name.clone(),
+                context,
+                "handle_path necesita exactamente un matcher de prefijo (`/api/*`) para saber qué quitar (C-07)",
+            );
+            return Ok(());
+        }
+        // Caddy strips the literal prefix and keeps the request rooted:
+        // `/strip/hello` becomes `/hello`, not `hello`. Replacing a prefix
+        // that ends in `/` with `/` preserves that leading slash.
+        Some(if matcher.prefixes[0].ends_with('/') {
+            "/".to_owned()
+        } else {
+            String::new()
+        })
+    } else {
+        None
+    };
+    let proxies: Vec<&Directive> = block
+        .iter()
+        .filter(|child| child.name == "reverse_proxy")
+        .collect();
+    if proxies.len() != 1 {
+        conv.reject(
+            1,
+            directive.name.clone(),
+            context,
+            "esta rebanada de C-07 solo convierte un reverse_proxy dentro del grupo; el resto de directivas se rechazan",
+        );
+        return Ok(());
+    }
+    for child in block {
+        let before = conv.notes.len();
+        if child.name == "reverse_proxy" {
+            convert_proxy_entry(
+                conv,
+                child,
+                matchers,
+                context,
+                Some((&matcher, rewrite.clone())),
+                default_backend,
+                plans,
+            )?;
+        } else {
+            conv.reject(
+                1,
+                format!("{} {}", child.name, child.args.join(" "))
+                    .trim_end()
+                    .to_owned(),
+                context,
+                format!(
+                    "«{}» dentro de un grupo necesita C-08/C-09/C-10",
+                    child.name
+                ),
+            );
+        }
+        conv.touch(&child.name, context, before)?;
+    }
+    conv.done(
+        1,
+        format!("{}{}", directive.name, reference),
+        context,
+        format!(
+            "grupo con matcher {}; regla emitida en el orden efectivo de Caddy",
+            matcher.describe()
+        ),
+    );
+    Ok(())
+}
+
+fn convert_route(
+    conv: &mut Conv,
+    directive: &Directive,
+    matchers: &std::collections::BTreeMap<String, Matcher>,
+    context: &str,
+    default_backend: &mut Option<String>,
+    plans: &mut Vec<RulePlan>,
+) -> Result<(), ImportError> {
+    let Some(block) = &directive.block else {
+        conv.reject(1, "route", context, "route requiere un bloque");
+        return Ok(());
+    };
+    for child in block {
+        let before = conv.notes.len();
+        match child.name.as_str() {
+            "reverse_proxy" => {
+                convert_proxy_entry(conv, child, matchers, context, None, default_backend, plans)?;
+            }
+            "handle" | "handle_path" => {
+                convert_group(
+                    conv,
+                    child,
+                    matchers,
+                    context,
+                    child.name == "handle_path",
+                    default_backend,
+                    plans,
+                )?;
+            }
+            other => {
+                conv.reject(
+                    1,
+                    format!("{other} {}", child.args.join(" "))
+                        .trim_end()
+                        .to_owned(),
+                    context,
+                    format!("«{other}» dentro de route necesita C-08/C-09"),
+                );
+            }
+        }
+        conv.touch(&child.name, context, before)?;
+    }
+    conv.done(
+        1,
+        "route",
+        context,
+        "contenido convertido en el orden escrito, sin reordenar",
+    );
     Ok(())
 }
 
@@ -1085,6 +1675,85 @@ mod tests {
                 .expect("convert");
         assert!(outcome.toml.contains("listen = \"0.0.0.0:8443\""));
         assert!(outcome.report.to_ascii_lowercase().contains("https"));
+        assert!(outcome.counts.review >= 1);
+    }
+
+    #[test]
+    fn named_matcher_becomes_a_rule_and_catch_all_stays_default() {
+        let outcome = convert_text(
+            ":8080 {\n @api {\n  path /api/*\n  method GET POST\n }\n reverse_proxy @api 127.0.0.1:9001\n reverse_proxy 127.0.0.1:9002\n}\n",
+        )
+        .expect("convert");
+        assert!(
+            outcome
+                .toml
+                .contains("[[listener.caddy_0_0_0_0_8080.rules]]")
+        );
+        assert!(outcome.toml.contains("path_prefix = \"/api/\""));
+        assert!(outcome.toml.contains("methods = [\"GET\", \"POST\"]"));
+        assert!(
+            outcome
+                .toml
+                .contains("use_backend = \"caddy_127_0_0_1_9001\"")
+        );
+        assert!(outcome.toml.contains("backend = \"caddy_127_0_0_1_9002\""));
+        assert_eq!(outcome.counts.rejected, 0);
+    }
+
+    #[test]
+    fn handle_path_strips_the_matched_prefix() {
+        let outcome = convert_text(
+            ":8080 {\n handle_path /strip/* {\n  reverse_proxy 127.0.0.1:9001\n }\n}\n",
+        )
+        .expect("convert");
+        assert!(outcome.toml.contains("path_prefix = \"/strip/\""));
+        assert!(outcome.toml.contains("path_prefix_rewrite = \"/\""));
+        assert!(outcome.report.contains("catch-all"), "{}", outcome.report);
+    }
+
+    #[test]
+    fn route_keeps_the_written_order() {
+        let outcome = convert_text(
+            ":8080 {\n @a path /a\n @b path /b\n route {\n  reverse_proxy @b 127.0.0.1:9002\n  reverse_proxy @a 127.0.0.1:9001\n }\n}\n",
+        )
+        .expect("convert");
+        let rules = &outcome.toml[outcome.toml.find("[[listener").expect("rules")..];
+        let first_b = rules
+            .find("use_backend = \"caddy_127_0_0_1_9002\"")
+            .expect("b");
+        let first_a = rules
+            .find("use_backend = \"caddy_127_0_0_1_9001\"")
+            .expect("a");
+        assert!(
+            first_b < first_a,
+            "route must keep the written order: {}",
+            outcome.toml
+        );
+    }
+
+    #[test]
+    fn handle_without_matcher_and_unknown_reference_are_refused() {
+        let outcome = convert_text(
+            ":8080 {\n reverse_proxy 127.0.0.1:9000\n handle {\n  reverse_proxy 127.0.0.1:9001\n }\n}\n",
+        )
+        .expect("convert");
+        assert!(outcome.report.contains("handle sin matcher"));
+        assert!(outcome.counts.rejected >= 1);
+        let outcome = convert_text(
+            ":8080 {\n reverse_proxy 127.0.0.1:9000\n reverse_proxy @nope 127.0.0.1:9001\n}\n",
+        )
+        .expect("convert");
+        assert!(outcome.report.contains("@nope"));
+        assert!(outcome.counts.rejected >= 1);
+    }
+
+    #[test]
+    fn wildcard_host_is_reviewed_as_a_regex() {
+        let outcome = convert_text(
+            ":8080 {\n @app host *.example.com\n reverse_proxy @app 127.0.0.1:9000\n}\n",
+        )
+        .expect("convert");
+        assert!(outcome.toml.contains("host_regex"));
         assert!(outcome.counts.review >= 1);
     }
 

@@ -82,3 +82,47 @@ exit code 2
   (`C-12`).
 - These are declared in the report as refusals and in the roadmap as pending
   tasks, never presented as converted.
+
+## 5. C-07: matchers, groups and effective order
+
+Unit tests (`cargo test -p eqproxy-config --lib import::caddy`, 13 tests) cover
+the named matcher (`host`/`path`/`method`/`header`) becoming a rule while a
+catch-all `reverse_proxy` stays the listener default, `handle_path` stripping
+the prefix, `route` keeping the written order, `handle` without a matcher and
+an unknown `@reference` being refused, and a wildcard host being emitted as
+`host_regex` with a review.
+
+End-to-end with the real binary, two real origins and live traffic:
+
+```console
+$ cat /tmp/caddy-rules/Caddyfile
+:18080 {
+	@api path /api/*
+	reverse_proxy @api 127.0.0.1:18091
+	reverse_proxy 127.0.0.1:18092
+}
+$ ./target/debug/eqproxy config import --input …/Caddyfile --output … --report …
+import: … (caddy) → …: 4 converted, 0 degraded, 0 with notes, 0 rejected
+$ ./target/debug/eqproxy config validate --config …/eqproxy.toml
+config OK: 1 listener(s), 2 backend(s)
+$ curl -s http://127.0.0.1:18080/api/items     # → api-backend
+$ curl -s http://127.0.0.1:18080/other         # → web-backend
+```
+
+`handle_path` keeps the request rooted, verified against an origin that echoes
+the path it receives:
+
+```console
+$ curl -s http://127.0.0.1:18082/strip/hello
+/hello
+```
+
+The generated rule is `path_prefix = "/strip/"` with
+`rewrite = { path_prefix_rewrite = "/" }`; the first attempt used `""` and the
+live origin showed `hello`, which is exactly the difference against Caddy that
+this E2E exists to catch.
+
+Not executed: the same routing compared against a real Caddy instance
+(`C-13`), `path_regexp`/`query`/`expression`/`not` matchers (refused with
+reason), `handle` groups containing directives other than `reverse_proxy`
+(refused), and multi-address sites (refused).

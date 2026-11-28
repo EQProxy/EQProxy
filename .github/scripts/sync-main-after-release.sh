@@ -63,16 +63,8 @@ fi
 # 2. Merge on a throwaway local branch. A conflict is a hard stop: this script
 #    never guesses a resolution, because a release must not publish an
 #    unreviewed merge.
-git checkout --quiet -B sync-main "origin/$default"
-log "origin/$default = $(git rev-parse --short "origin/$default"), origin/$branch = $(git rev-parse --short "origin/$branch")"
-if ! git merge --no-ff --no-commit "origin/$branch" >/tmp/sync-merge.log 2>&1; then
-    printf 'merge of origin/%s into origin/%s failed:\n' "$branch" "$default" >&2
-    cat /tmp/sync-merge.log >&2 || true
-    git diff --name-only --diff-filter=U >&2 || true
-    git merge --abort >/dev/null 2>&1 || true
-    fail "resolve the conflict by hand and re-run the sync"
-fi
-
+#    The identity must be set before `git merge`: even with --no-commit git
+#    requires a committer, and the runners have none configured.
 tagger_name="$(git for-each-ref "refs/tags/$tag" --format='%(taggername)')"
 tagger_email="$(git for-each-ref "refs/tags/$tag" --format='%(taggeremail)' | tr -d '<>')"
 GIT_AUTHOR_NAME="${tagger_name:-EQProxy release automation}"
@@ -80,6 +72,20 @@ GIT_AUTHOR_EMAIL="${tagger_email:-noreply@eqproxy.dev}"
 GIT_COMMITTER_NAME="github-actions[bot]"
 GIT_COMMITTER_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
 export GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
+
+git checkout --quiet -B sync-main "origin/$default"
+log "origin/$default = $(git rev-parse --short "origin/$default"), origin/$branch = $(git rev-parse --short "origin/$branch")"
+if ! git merge --no-ff --no-commit "origin/$branch" >/tmp/sync-merge.log 2>&1; then
+    printf 'merge of origin/%s into origin/%s failed:\n' "$branch" "$default" >&2
+    cat /tmp/sync-merge.log >&2 || true
+    unmerged="$(git diff --name-only --diff-filter=U)"
+    git merge --abort >/dev/null 2>&1 || true
+    if [ -n "$unmerged" ]; then
+        printf 'conflicting files:\n%s\n' "$unmerged" >&2
+        fail "resolve the conflict by hand and re-run the sync"
+    fi
+    fail "the merge did not start (see the log above); fix the cause and re-run"
+fi
 
 git commit --quiet -m "merge: sincroniza main con la release v$version" \
     -m "Publicada desde $branch en $sha. El commit lo firma quien cortó el tag; lo integra el flujo de release."

@@ -64,10 +64,12 @@ fi
 #    never guesses a resolution, because a release must not publish an
 #    unreviewed merge.
 git checkout --quiet -B sync-main "origin/$default"
+log "origin/$default = $(git rev-parse --short "origin/$default"), origin/$branch = $(git rev-parse --short "origin/$branch")"
 if ! git merge --no-ff --no-commit "origin/$branch" >/tmp/sync-merge.log 2>&1; then
-    printf 'CONFLICT merging origin/%s into origin/%s:\n' "$branch" "$default" >&2
+    printf 'merge of origin/%s into origin/%s failed:\n' "$branch" "$default" >&2
+    cat /tmp/sync-merge.log >&2 || true
     git diff --name-only --diff-filter=U >&2 || true
-    git merge --abort || true
+    git merge --abort >/dev/null 2>&1 || true
     fail "resolve the conflict by hand and re-run the sync"
 fi
 

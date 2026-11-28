@@ -1,4 +1,4 @@
-//! HAProxy → EQProxy.
+//! `HAProxy` → `EQProxy`.
 //!
 //! Reads the section grammar (`global`, `defaults`, `frontend`, `backend`,
 //! `listen`, …), the `server`/`default-server` parameter list and the timeout
@@ -15,7 +15,7 @@ use super::{
     Conv, HeaderOp, ImportError, Listener, ListenerTls, Rule, convert_duration, normalize_addr,
 };
 
-/// Directives EQProxy covers in a field the converter does not fill in.
+/// Directives `EQProxy` covers in a field the converter does not fill in.
 fn supported_manually(name: &str) -> Option<&'static str> {
     Some(match name {
         "stats" => "[admin].unix_socket + token_file (plano de administración con bearer token)",
@@ -244,7 +244,21 @@ fn server_params(args: &[String], into: &mut BTreeMap<String, String>) {
         "pool-maxconn",
         "pool-purge-delay",
         "resolve-prefer",
+        "resolve-net",
+        "init-addr",
         "log-bufsize",
+        "ssl-min-ver",
+        "ssl-max-ver",
+        "check-alpn",
+        "agent-addr",
+        "agent-send",
+        "redir",
+        "id",
+        "cookie",
+        "shard",
+        "guid",
+        "set-proxy-v2-tlv-fmt",
+        "ws",
     ];
     let mut index = 0;
     while index < args.len() {
@@ -273,6 +287,186 @@ fn server_params(args: &[String], into: &mut BTreeMap<String, String>) {
     }
 }
 
+/// Outcome of a per-server parameter `EQProxy` has no field for.
+///
+/// A closed type instead of a raw `Severity` so the table cannot claim a
+/// conversion it does not make, and cannot file a degradation without
+/// naming the lost property.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    /// Walked, no translation needed (metadata, or a no-op default).
+    Info,
+    /// Converted approximately: the value lands elsewhere or is ignored.
+    Review,
+    /// No equivalent in the schema today.
+    Rejected,
+}
+
+impl Verdict {
+    fn record(self, conv: &mut Conv, directive: &str, context: &str, message: &str) {
+        match self {
+            Self::Info => conv.info(1, directive, context, message),
+            Self::Review => conv.review(1, directive, context, message),
+            Self::Rejected => conv.gap(1, directive, context, message),
+        }
+    }
+}
+
+/// Verdict of one `server`-line parameter that has no dedicated mapping.
+///
+/// The table is the B-08 contract: a `server` parameter either reaches a
+/// field (handled in `server_line`) or is named here with its own reason —
+/// never a generic «review it by hand», and never dropped in silence.
+#[allow(clippy::too_many_lines)]
+fn server_param_verdict(key: &str) -> Option<(Verdict, &'static str)> {
+    Some(match key {
+        "tfo" => (
+            Verdict::Rejected,
+            "TCP Fast Open: no hay campo por servidor; la apertura la decide el sistema",
+        ),
+        "check-ssl" => (
+            Verdict::Rejected,
+            "chequeo de salud sobre TLS: [backend.*.health_check] sondea en TCP o HTTP en claro",
+        ),
+        "check-sni" => (
+            Verdict::Rejected,
+            "SNI del chequeo: health_check no envía SNI; use type = \"http\" con http_host",
+        ),
+        "check-alpn" => (
+            Verdict::Rejected,
+            "ALPN del chequeo: health_check no negocia ALPN",
+        ),
+        "check-send-proxy" => (
+            Verdict::Rejected,
+            "PROXY protocol en el chequeo: health_check no lo emite",
+        ),
+        "minconn" => (
+            Verdict::Rejected,
+            "mínimo de conexiones por servidor: el esquema solo tiene maxconn (tope), no un mínimo",
+        ),
+        "maxqueue" => (
+            Verdict::Review,
+            "[backend.*].maxqueue es del backend entero, no por servidor: si todos comparten el tope, transcríbalo",
+        ),
+        "observe" => (
+            Verdict::Rejected,
+            "modo de observación del chequeo (layer4/layer7): sin equivalente",
+        ),
+        "error-limit" => (
+            Verdict::Rejected,
+            "límite de errores de observación: sin equivalente (el chequeo activo usa fall/rise)",
+        ),
+        "on-marked-down" | "on-marked-up" | "on-error" => (
+            Verdict::Rejected,
+            "acción de estado del servidor: EQProxy no ejecuta ganchos por servidor",
+        ),
+        "agent-check" | "agent-port" | "agent-inter" | "agent-addr" | "agent-send"
+        | "no-agent-check" => (
+            Verdict::Rejected,
+            "chequeo por agente externo: solo hay chequeo TCP/HTTP activo y detección pasiva",
+        ),
+        "fastinter" => (
+            Verdict::Review,
+            "intervalo rápido: EQProxy usa un solo health_check.interval (el de «inter»)",
+        ),
+        "downinter" => (
+            Verdict::Review,
+            "intervalo de servidor caído: EQProxy usa un solo health_check.interval (el de «inter»)",
+        ),
+        "non-stick" => (
+            Verdict::Rejected,
+            "excluir este servidor de la persistencia: sin equivalente",
+        ),
+        "redir" => (
+            Verdict::Rejected,
+            "redirección de este servidor: use una regla redirect del listener",
+        ),
+        "id" => (
+            Verdict::Info,
+            "identificador de servidor de HAProxy: metadato sin efecto en eqproxy.toml",
+        ),
+        "cookie" => (
+            Verdict::Review,
+            "valor de cookie por servidor: [backend.*.affinity].cookie solo nombra la cookie; EQProxy genera el valor y los clientes con el valor antiguo pierden la persistencia",
+        ),
+        "port" => (
+            Verdict::Rejected,
+            "puerto forzado por «port»: escriba el puerto en la dirección del servidor (EQProxy usa addr)",
+        ),
+        "proto" => (
+            Verdict::Review,
+            "[backend.*.tls].alpn = [\"h2\"] si el origen negocia h2 (solo con «ssl»)",
+        ),
+        "interface" => (
+            Verdict::Rejected,
+            "interfaz de salida: por servidor solo hay dirección de origen (source), no interfaz",
+        ),
+        "namespace" => (
+            Verdict::Rejected,
+            "network namespace de salida: sin soporte",
+        ),
+        "resolve-prefer" => (
+            Verdict::Rejected,
+            "preferencia de familia al resolver: EQProxy re-resuelve en caliente sin fijar familia",
+        ),
+        "resolve-net" => (
+            Verdict::Rejected,
+            "red de resolución: EQProxy re-resuelve en caliente sin red propia",
+        ),
+        "init-addr" => (
+            Verdict::Review,
+            "método de arranque de la resolución: EQProxy sirve desde el primer momento y resuelve en segundo plano",
+        ),
+        "shard" => (
+            Verdict::Rejected,
+            "shard de servidores: sin equivalente en el esquema",
+        ),
+        "guid" => (
+            Verdict::Info,
+            "GUID de servidor de HAProxy: metadato sin efecto",
+        ),
+        "send-proxy-v2" => (
+            Verdict::Rejected,
+            "PROXY protocol v2: EQProxy solo emite v1",
+        ),
+        "send-proxy-v2-ssl" | "send-proxy-v2-ssl-cn" => (
+            Verdict::Rejected,
+            "PROXY protocol v2 con TLV de TLS: EQProxy solo emite v1 sin TLVs",
+        ),
+        "ssl-reuse" | "no-ssl-reuse" => (
+            Verdict::Review,
+            "reutilización de sesión TLS: la fija el pool (64 conexiones idle, 60 s)",
+        ),
+        "pool-maxconn" | "pool-purge-delay" | "pool" => (
+            Verdict::Review,
+            "pool de conexiones por servidor: EQProxy fija 64 idle y 60 s",
+        ),
+        "ws" => (
+            Verdict::Info,
+            "«ws»: EQProxy reenvía el Upgrade de WebSocket tal cual",
+        ),
+        "ssl" | "verify" | "ca-file" | "sni" | "alpn" | "crt" | "ssl-min-ver" | "ssl-max-ver"
+        | "check" | "no-check" | "weight" | "maxconn" | "backup" | "no-backup" | "down"
+        | "disabled" | "send-proxy" | "source" | "inter" | "fall" | "rise" | "slowstart" => {
+            return None;
+        }
+        _other => (
+            Verdict::Rejected,
+            "parámetro de HAProxy sin campo por servidor en el esquema: ajústelo a mano en [backend.*] o separe este destino en otro backend",
+        ),
+    })
+}
+
+/// One walked `server` line: what the backend-level fields must resolve once
+/// every line is known (PROXY protocol, TLS identity, health check).
+#[derive(Debug, Clone)]
+struct SeenServer {
+    name: String,
+    ssl: bool,
+    send_proxy: bool,
+    check: bool,
+}
+
 #[derive(Default)]
 struct Defaults {
     mode: Option<String>,
@@ -287,13 +481,14 @@ struct Defaults {
 }
 
 /// Replaces any page covering one of `page`'s codes, so a later `errorfile`
-/// or `errorloc` for the same status wins (HAProxy's last declaration does)
+/// or `errorloc` for the same status wins (`HAProxy`'s last declaration does)
 /// instead of emitting two pages for one code, which validation refuses.
 fn upsert_error_page(pages: &mut Vec<super::ErrorPageIr>, page: super::ErrorPageIr) {
     pages.retain(|existing| !existing.codes.iter().any(|code| page.codes.contains(code)));
     pages.push(page);
 }
 
+#[allow(clippy::too_many_lines)]
 pub(super) fn convert(conv: &mut Conv, text: &str) -> Result<(), ImportError> {
     let sections = sections(text);
     let mut defaults = Defaults::default();
@@ -444,7 +639,7 @@ pub(super) fn convert(conv: &mut Conv, text: &str) -> Result<(), ImportError> {
                     }
                 }
                 "option" => {
-                    let option = args.get(1).map(String::as_str).unwrap_or_default();
+                    let option = args.get(1).map_or("", String::as_str);
                     if option == "forwardfor" {
                         defaults.forwardfor = true;
                         conv.done(
@@ -540,6 +735,7 @@ fn backend_named(
     backend_body(conv, section, defaults, true)
 }
 
+#[allow(clippy::too_many_lines)]
 fn backend_body(
     conv: &mut Conv,
     section: &Section,
@@ -570,6 +766,13 @@ fn backend_body(
         ..super::Backend::default()
     };
     let mut checked = false;
+    // `proxy_protocol`, `[backend.*.tls]` and `[backend.*.health_check]` are
+    // backend-level fields: what a subset of the servers declares has to be
+    // resolved after every line is known, never silently collapsed.
+    let mut checked_by_server = false;
+    let mut tls_owner: Option<String> = None;
+    let mut check_owner: Option<(String, String, u32, u32)> = None;
+    let mut seen: Vec<SeenServer> = Vec::new();
     let mut default_server: BTreeMap<String, String> = BTreeMap::new();
 
     for args in &section.lines {
@@ -596,7 +799,7 @@ fn backend_body(
                     .cloned()
                     .unwrap_or_else(|| "roundrobin".to_owned());
                 if algorithm == "roundrobin" || algorithm == "leastconn" {
-                    backend.balance = algorithm.clone();
+                    backend.balance.clone_from(&algorithm);
                     conv.done(1, &text, &context, format!("balance = \"{algorithm}\""));
                 } else if algorithm == "source" {
                     backend.affinity = Some(super::Affinity {
@@ -628,22 +831,60 @@ fn backend_body(
                     &mut backend,
                     &default_server,
                     &mut checked,
+                    &mut checked_by_server,
+                    &mut tls_owner,
+                    &mut check_owner,
+                    &mut seen,
                 );
             }
             "default-server" => {
-                server_params(&args[1..], &mut default_server);
-                conv.review(
-                    1,
-                    &text,
-                    &context,
-                    "default-server: los parámetros se aplican a las líneas server siguientes",
-                );
+                let mut declared: BTreeMap<String, String> = BTreeMap::new();
+                server_params(&args[1..], &mut declared);
+                for (key, value) in &declared {
+                    let rendered = if value == "yes" {
+                        key.clone()
+                    } else {
+                        format!("{key} {value}")
+                    };
+                    let rendered = format!("default-server {rendered}");
+                    match key.as_str() {
+                        "weight" | "maxconn" | "backup" | "check" | "inter" | "fall" | "rise"
+                        | "ssl" | "verify" | "ca-file" | "sni" | "alpn" | "ssl-min-ver"
+                        | "ssl-max-ver" | "send-proxy" | "source" | "slowstart" => conv.review(
+                            1,
+                            &rendered,
+                            &context,
+                            format!(
+                                "default-server: «{key}» se hereda en cada línea server y se clasifica allí"
+                            ),
+                        ),
+                        other => match server_param_verdict(other) {
+                            Some((verdict, reason)) => {
+                                verdict.record(conv, &rendered, &context, reason);
+                            }
+                            None => conv.gap(
+                                1,
+                                &rendered,
+                                &context,
+                                "parámetro de default-server sin clasificar: repórtelo",
+                            ),
+                        },
+                    }
+                }
+                if declared.is_empty() {
+                    conv.review(
+                        1,
+                        &text,
+                        &context,
+                        "default-server sin parámetros: no altera ninguna línea server",
+                    );
+                }
+                default_server = declared;
             }
             "option" => {
                 let option = args
                     .get(1)
-                    .map(|v| v.to_ascii_lowercase())
-                    .unwrap_or_default();
+                    .map_or_else(Default::default, |v| v.to_ascii_lowercase());
                 if option == "httpchk" {
                     let mut health = backend
                         .health_check
@@ -802,6 +1043,19 @@ fn backend_body(
         conv.touch(&text, &context, before)?;
     }
 
+    resolve_proxy_protocol(conv, &context, &mut backend, &seen);
+    warn_backend_wide_tls(conv, &context, &backend, &seen);
+    if checked_by_server {
+        for server in seen.iter().filter(|server| !server.check) {
+            conv.review(
+                1,
+                format!("server {} sin check", server.name),
+                &context,
+                "health_check es por backend: también se sondea este servidor, que no declara «check»; si no debe sondearse, separe el destino",
+            );
+        }
+    }
+
     if checked && backend.health_check.is_none() {
         backend.health_check = Some(Conv::default_health_check());
     }
@@ -827,6 +1081,13 @@ fn backend_body(
 }
 
 /// One `server name address [params]` line.
+///
+/// Every parameter is classified: the ones the schema holds per server
+/// (`weight`, `maxconn`, `backup`, `source`) are converted; the ones that land
+/// on a backend-level field (`ssl`, `check`, `send-proxy`) are resolved
+/// against the other servers of the backend; the rest get their own reason
+/// from [`server_param_verdict`]. Nothing is dropped in silence.
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 fn server_line(
     conv: &mut Conv,
     args: &[String],
@@ -834,6 +1095,10 @@ fn server_line(
     backend: &mut super::Backend,
     defaults: &BTreeMap<String, String>,
     checked: &mut bool,
+    checked_by_server: &mut bool,
+    tls_owner: &mut Option<String>,
+    check_owner: &mut Option<(String, String, u32, u32)>,
+    seen: &mut Vec<SeenServer>,
 ) {
     if args.len() < 3 {
         conv.review(
@@ -846,21 +1111,67 @@ fn server_line(
     }
     let name = args[1].clone();
     let raw = args[2].clone();
+    // Parameters declared on this line, kept apart from `default-server`'s so
+    // an inherited one is classified once (at its `default-server` line)
+    // instead of once per server, and so an unsupported default cannot hide.
+    let mut own: BTreeMap<String, String> = BTreeMap::new();
+    server_params(&args[3..], &mut own);
     let mut params = defaults.clone();
-    server_params(&args[3..], &mut params);
+    params.extend(own.iter().map(|(key, value)| (key.clone(), value.clone())));
     let Some(addr) = normalize_addr(conv, &raw, None, &format!("server {name}"), context, true)
     else {
         return;
     };
-    // The address itself is the unit this line contributes: a plain
-    // `server name addr` line has no other classification, and a Unix target
-    // (ADR-0043) is a conversion, not a gap.
     conv.done(
         1,
         format!("server {name} {raw}"),
         context,
         format!("servidor {addr}"),
     );
+    let ssl_on = params.contains_key("ssl");
+    let check_on = params.get("check").is_some_and(|value| value != "no");
+
+    // `source` (ADR-0043) is a per-server field: a literal IP, never a name.
+    let source = params.get("source").and_then(|value| {
+        let (ip, port) = split_source(value);
+        let directive = format!("server {name} source {value}");
+        if let Err(why) = ip.parse::<std::net::IpAddr>() {
+            conv.gap(
+                1,
+                &directive,
+                context,
+                format!("«{why}»: el esquema no resuelve nombres para la dirección de origen"),
+            );
+            return None;
+        }
+        if addr.starts_with("unix:") {
+            conv.gap(
+                1,
+                &directive,
+                context,
+                "«source» no aplica a un destino Unix: no hay socket TCP que enlazar (ADR-0043)",
+            );
+            return None;
+        }
+        match port {
+            Some(port) => conv.review(
+                1,
+                &directive,
+                context,
+                format!("source = \"{ip}\" (EQProxy fija la IP de origen, no el puerto {port})"),
+            ),
+            None => conv.done(
+                1,
+                &directive,
+                context,
+                format!(
+                    "source = \"{ip}\" (dirección de origen del socket de salida, por servidor)"
+                ),
+            ),
+        }
+        Some(ip)
+    });
+
     let mut weight = 1u32;
     if let Some(value) = params.get("weight") {
         match value.parse::<u32>() {
@@ -882,13 +1193,24 @@ fn server_line(
             ),
         }
     }
-    if params.contains_key("down") || params.contains_key("disabled") {
+    // `down` and `disabled` are different states in HAProxy; both drain the
+    // server here, and each one says so with its own wording.
+    if params.contains_key("down") {
         weight = 0;
         conv.review(
             1,
-            format!("server {name}"),
+            format!("server {name} down"),
             context,
-            "«down/disabled» ≈ weight = 0 (drenado: nunca seleccionado, sí chequeado)",
+            "«down» ≈ weight = 0: fuera de servicio, EQProxy lo sigue chequeando",
+        );
+    }
+    if params.contains_key("disabled") {
+        weight = 0;
+        conv.review(
+            1,
+            format!("server {name} disabled"),
+            context,
+            "«disabled» ≈ weight = 0: nace fuera de rotación; HAProxy exige reactivarlo a mano y EQProxy lo recupera con el chequeo",
         );
     }
     let backup = params.contains_key("backup");
@@ -900,89 +1222,212 @@ fn server_line(
             "backup = true (solo se usa cuando ningún primario es elegible)",
         );
     }
-    if params.contains_key("send-proxy-v2") {
-        conv.reject(
-            1,
-            format!("server {name} send-proxy-v2"),
-            context,
-            "PROXY protocol v2: EQProxy solo emite v1",
-        );
-    } else if params.contains_key("send-proxy") {
-        backend.proxy_protocol_v1 = true;
-        conv.done(
-            1,
-            format!("server {name} send-proxy"),
-            context,
-            "proxy_protocol = \"v1\"",
-        );
-    }
-    if params.contains_key("ssl") {
-        let mut tls = backend.tls.take().unwrap_or_default();
-        tls.verify = true;
-        if let Some(verify) = params.get("verify")
-            && matches!(verify.to_ascii_lowercase().as_str(), "none" | "off" | "0")
-        {
-            tls.verify = false;
-            conv.review(
-                1,
-                format!("server {name} verify none"),
-                context,
-                "verify = false: EQProxy verifica por defecto; desactivarlo tiene riesgo",
-            );
-        }
-        if let Some(ca) = params.get("ca-file") {
-            tls.ca_file = Some(ca.clone());
-        }
-        if let Some(sni) = params.get("sni") {
-            tls.server_name = Some(sni.clone());
-        }
-        if let Some(alpn) = params.get("alpn") {
-            let protocols: Vec<String> = alpn
+
+    if ssl_on {
+        let verify = match params.get("verify").map(|value| value.to_ascii_lowercase()) {
+            Some(value) if matches!(value.as_str(), "none" | "off" | "0") => {
+                conv.review(
+                    1,
+                    format!("server {name} verify none"),
+                    context,
+                    "verify = false: EQProxy verifica por defecto; desactivarlo tiene riesgo",
+                );
+                false
+            }
+            _ => true,
+        };
+        let ca_file = params.get("ca-file").cloned();
+        let server_name = params.get("sni").cloned();
+        let alpn: Vec<String> = params.get("alpn").map_or_else(Vec::new, |value| {
+            value
                 .split(',')
-                .map(|value| value.trim().to_owned())
-                .filter(|value| !value.is_empty())
-                .collect();
-            tls.alpn = protocols;
-        }
-        backend.tls = Some(tls);
-        conv.done(
-            1,
-            format!("server {name} ssl"),
-            context,
-            "[backend.*.tls] (verify, ca_file, server_name, alpn)",
+                .map(|item| item.trim().to_owned())
+                .filter(|item| !item.is_empty())
+                .collect()
+        });
+        let min_version = params
+            .get("ssl-min-ver")
+            .and_then(|raw| tls_version(conv, raw, &name, context, "ssl-min-ver"));
+        // `[backend.*.tls]` has `min_version` but no `max_version`: the cap is
+        // parsed to name exactly what is lost, not to emit it.
+        let max_version = params
+            .get("ssl-max-ver")
+            .and_then(|raw| tls_version(conv, raw, &name, context, "ssl-max-ver"));
+        let identity = (
+            verify,
+            ca_file.clone(),
+            server_name.clone(),
+            alpn.clone(),
+            min_version,
         );
+        let current = backend.tls.as_ref().map(|current| {
+            (
+                current.verify,
+                current.ca_file.clone(),
+                current.server_name.clone(),
+                current.alpn.clone(),
+                current.min_version,
+            )
+        });
+        let declared: Vec<String> = own
+            .iter()
+            .filter(|(key, _)| {
+                matches!(
+                    key.as_str(),
+                    "ssl"
+                        | "verify"
+                        | "ca-file"
+                        | "sni"
+                        | "alpn"
+                        | "ssl-min-ver"
+                        | "ssl-max-ver"
+                        | "crt"
+                )
+            })
+            .map(|(key, value)| {
+                if value == "yes" {
+                    key.clone()
+                } else {
+                    format!("{key} {value}")
+                }
+            })
+            .collect();
+        let accepted = match (tls_owner.clone(), current) {
+            (Some(owner), Some(current)) if current != identity => {
+                conv.gap(
+                    1,
+                    format!("server {name} ssl"),
+                    context,
+                    format!(
+                        "identidad TLS por servidor: [backend.*.tls] es única y ya la fija «{owner}»; este servidor declara {} — separe este destino en otro backend o repita la misma identidad",
+                        declared.join(", ")
+                    ),
+                );
+                false
+            }
+            (Some(_), Some(_)) => true,
+            _ => {
+                backend.tls = Some(super::BackendTls {
+                    verify,
+                    ca_file,
+                    server_name,
+                    alpn,
+                    min_version,
+                });
+                *tls_owner = Some(name.clone());
+                true
+            }
+        };
+        if accepted {
+            conv.done(
+                1,
+                format!("server {name} ssl"),
+                context,
+                "[backend.*.tls] (verify, ca_file, server_name, alpn)",
+            );
+            if let Some(version) = min_version {
+                let raw = params.get("ssl-min-ver").map_or(version, String::as_str);
+                conv.done(
+                    1,
+                    format!("server {name} ssl-min-ver {raw}"),
+                    context,
+                    format!("[backend.*.tls].min_version = \"{version}\""),
+                );
+            }
+            if let Some(raw) = params.get("ssl-max-ver") {
+                match max_version {
+                    Some("1.3") => conv.info(
+                        1,
+                        format!("server {name} ssl-max-ver {raw}"),
+                        context,
+                        "TLS 1.3 es el techo de EQProxy: no hay nada que capar",
+                    ),
+                    Some("1.2") => conv.degraded(
+                        1,
+                        format!("server {name} ssl-max-ver {raw}"),
+                        context,
+                        super::Degradation::ProtocolPolicy,
+                        "[backend.*.tls] no tiene max_version: se emite min_version y el handshake aún podría negociar TLS 1.3",
+                    ),
+                    _ => {}
+                }
+            }
+            if let Some(crt) = params.get("crt") {
+                conv.degraded(
+                    1,
+                    format!("server {name} crt {crt}"),
+                    context,
+                    super::Degradation::ClientCertificate,
+                    format!(
+                        "«{crt}» no tiene campo en [backend.*.tls]; el resto de TLS sí se emite"
+                    ),
+                );
+            }
+        }
     }
-    if params.get("check").is_some_and(|value| value != "no") {
+
+    if check_on {
         *checked = true;
+        *checked_by_server = true;
+        // A copy: a divergent server must not overwrite the policy the
+        // backend already emits for its siblings.
         let mut health = backend
             .health_check
-            .take()
+            .clone()
             .unwrap_or_else(Conv::default_health_check);
         if let Some(inter) = params.get("inter")
             && let Some(value) = convert_duration(conv, inter, "ms", "inter", context)
         {
             health.interval = value;
         }
-        if let Some(fall) = params.get("fall").and_then(|v| v.parse::<u32>().ok()) {
+        if let Some(fall) = params
+            .get("fall")
+            .and_then(|value| value.parse::<u32>().ok())
+        {
             health.fall = fall.max(1);
         }
-        if let Some(rise) = params.get("rise").and_then(|v| v.parse::<u32>().ok()) {
+        if let Some(rise) = params
+            .get("rise")
+            .and_then(|value| value.parse::<u32>().ok())
+        {
             health.rise = rise.max(1);
         }
-        backend.health_check = Some(health);
-        conv.done(
-            1,
-            format!("server {name} check"),
-            context,
-            "health_check activo (interval/fall/rise)",
-        );
+        let identity = (health.interval.clone(), health.fall, health.rise);
+        let divergent = check_owner
+            .as_ref()
+            .is_some_and(|(_, interval, fall, rise)| {
+                (*interval != identity.0) || (*fall != identity.1) || (*rise != identity.2)
+            });
+        if let (Some((owner, interval, fall, rise)), true) = (check_owner.clone(), divergent) {
+            conv.gap(
+                1,
+                format!("server {name} check"),
+                context,
+                format!(
+                    "health_check es por backend y ya lo fija «{owner}» ({interval}, fall {fall}, rise {rise}); este servidor declara {} — sin chequeo por servidor: separe este destino en otro backend",
+                    identity.0
+                ),
+            );
+        } else {
+            if check_owner.is_none() {
+                *check_owner = Some((name.clone(), identity.0.clone(), identity.1, identity.2));
+            }
+            backend.health_check = Some(health);
+            conv.done(
+                1,
+                format!("server {name} check"),
+                context,
+                "health_check activo (interval/fall/rise)",
+            );
+        }
     }
+
     // `server … maxconn N` (B-H16): per-server concurrency cap, real field in
     // the schema since v0.8.5. A non-numeric value is a review, never a
     // silent 0.
     let maxconn = match params.get("maxconn") {
-        Some(raw) => match raw.parse::<u32>() {
-            Ok(value) => {
+        Some(raw) => {
+            if let Ok(value) = raw.parse::<u32>() {
                 conv.done(
                     1,
                     format!("server {name} maxconn {value}"),
@@ -992,8 +1437,7 @@ fn server_line(
                     ),
                 );
                 value
-            }
-            Err(_) => {
+            } else {
                 conv.review(
                     1,
                     format!("server {name} maxconn {raw}"),
@@ -1002,7 +1446,7 @@ fn server_line(
                 );
                 0
             }
-        },
+        }
         None => 0,
     };
     if params.contains_key("slowstart") {
@@ -1013,15 +1457,191 @@ fn server_line(
             "[backend.*].slow_start (ventana del backend, no por servidor)",
         );
     }
+
+    // Everything else the line declares gets its own verdict: a parameter
+    // with no dedicated mapping never disappears.
+    for (key, value) in &own {
+        if key == "source" {
+            continue;
+        }
+        let rendered = if value == "yes" {
+            key.clone()
+        } else {
+            format!("{key} {value}")
+        };
+        match key.as_str() {
+            "weight" | "maxconn" | "backup" | "down" | "disabled" | "send-proxy" | "slowstart"
+            | "ssl" => {}
+            "check" => {
+                if value == "no" {
+                    conv.info(
+                        1,
+                        &rendered,
+                        context,
+                        "chequeo desactivado para este servidor («no-check»)",
+                    );
+                }
+            }
+            "inter" | "fall" | "rise" => {
+                if !check_on {
+                    conv.info(
+                        1,
+                        &rendered,
+                        context,
+                        format!("«{key}» sin «check»: no tiene efecto"),
+                    );
+                }
+            }
+            "verify" | "ca-file" | "sni" | "alpn" | "ssl-min-ver" | "ssl-max-ver" | "crt" => {
+                if !ssl_on {
+                    conv.info(
+                        1,
+                        &rendered,
+                        context,
+                        format!("«{key}» sin «ssl»: no tiene efecto en una conexión en claro"),
+                    );
+                }
+            }
+            "no-backup" => conv.info(
+                1,
+                &rendered,
+                context,
+                "«no-backup»: el servidor es primario (EQProxy lo emite así)",
+            ),
+            other => {
+                let directive = format!("server {name} {rendered}");
+                match server_param_verdict(other) {
+                    Some((verdict, reason)) => {
+                        verdict.record(conv, &directive, context, reason);
+                    }
+                    None => conv.gap(
+                        1,
+                        &directive,
+                        context,
+                        "parámetro de servidor sin clasificar: repórtelo",
+                    ),
+                }
+            }
+        }
+    }
+
     backend.servers.push(super::Server {
         addr,
         weight,
         backup,
         maxconn,
+        source,
+    });
+    seen.push(SeenServer {
+        name,
+        ssl: ssl_on,
+        send_proxy: params.contains_key("send-proxy"),
+        check: check_on,
     });
 }
 
+/// `ssl-min-ver`/`ssl-max-ver` → the two versions `EQProxy` knows.
+fn tls_version(
+    conv: &mut Conv,
+    raw: &str,
+    server: &str,
+    context: &str,
+    flag: &str,
+) -> Option<&'static str> {
+    match raw.to_ascii_lowercase().as_str() {
+        "tlsv1.2" => Some("1.2"),
+        "tlsv1.3" => Some("1.3"),
+        _ => {
+            conv.review(
+                1,
+                format!("server {server} {flag} {raw}"),
+                context,
+                "solo TLSv1.2 y TLSv1.3 existen en EQProxy (1.0/1.1 nunca)",
+            );
+            None
+        }
+    }
+}
+
+/// Splits `source` into a literal address and the optional fixed port.
+fn split_source(value: &str) -> (String, Option<String>) {
+    let value = value.trim().trim_matches(['"', '\'']);
+    if value.parse::<std::net::IpAddr>().is_ok() {
+        return (value.to_owned(), None);
+    }
+    match value.rsplit_once(':') {
+        Some((ip, port)) if !ip.contains(':') && port.chars().all(|ch| ch.is_ascii_digit()) => {
+            (ip.to_owned(), Some(port.to_owned()))
+        }
+        _ => (value.to_owned(), None),
+    }
+}
+
+/// Resolves `send-proxy` against the whole backend.
+///
+/// `[backend.*].proxy_protocol` is one value for every server, so a subset
+/// that declares PROXY v1 cannot be emitted: the servers that did not declare
+/// it would receive a PROXY header they never expect. The conversion refuses
+/// to collapse that and names the servers to split.
+fn resolve_proxy_protocol(
+    conv: &mut Conv,
+    context: &str,
+    backend: &mut super::Backend,
+    seen: &[SeenServer],
+) {
+    let declaring: Vec<&SeenServer> = seen.iter().filter(|server| server.send_proxy).collect();
+    if declaring.is_empty() {
+        backend.proxy_protocol_v1 = false;
+        return;
+    }
+    if declaring.len() == seen.len() {
+        backend.proxy_protocol_v1 = true;
+        for server in declaring {
+            conv.done(
+                1,
+                format!("server {} send-proxy", server.name),
+                context,
+                "proxy_protocol = \"v1\" (todos los servidores lo declaran)",
+            );
+        }
+        return;
+    }
+    backend.proxy_protocol_v1 = false;
+    let others = seen.len() - declaring.len();
+    for server in declaring {
+        conv.gap(
+            1,
+            format!("server {} send-proxy", server.name),
+            context,
+            format!(
+                "«send-proxy» es por servidor y [backend.*].proxy_protocol es por backend: no se emite para no anunciar PROXY a los {others} servidor(es) que no lo declaran; separe este destino en otro backend y active proxy_protocol = \"v1\""
+            ),
+        );
+    }
+}
+
+/// Warns the servers that ride on a TLS policy a sibling declared.
+fn warn_backend_wide_tls(
+    conv: &mut Conv,
+    context: &str,
+    backend: &super::Backend,
+    seen: &[SeenServer],
+) {
+    if backend.tls.is_none() {
+        return;
+    }
+    for server in seen.iter().filter(|server| !server.ssl) {
+        conv.review(
+            1,
+            format!("server {} sin ssl", server.name),
+            context,
+            "el backend emite [backend.*.tls] para todos sus servidores y este no declara «ssl»: separe los destinos TLS en otro backend",
+        );
+    }
+}
+
 /// `frontend { … }` and the frontend half of `listen { … }`.
+#[allow(clippy::too_many_lines)]
 fn frontend(
     conv: &mut Conv,
     section: &Section,
@@ -1263,8 +1883,7 @@ fn frontend(
             "option" => {
                 let option = args
                     .get(1)
-                    .map(|v| v.to_ascii_lowercase())
-                    .unwrap_or_default();
+                    .map_or_else(Default::default, |v| v.to_ascii_lowercase());
                 if option == "forwardfor" {
                     forwarded = true;
                     conv.done(
@@ -1326,8 +1945,8 @@ fn frontend(
                 None
             }
         }
-        None => match default_backend.clone() {
-            Some(reference) => {
+        None => {
+            if let Some(reference) = default_backend.clone() {
                 let wanted = super::sanitize_name(&reference);
                 if conv.has_backend(&wanted) {
                     Some(wanted)
@@ -1342,31 +1961,27 @@ fn frontend(
                     );
                     None
                 }
-            }
-            None => {
+            } else {
                 let only = conv.only_backend();
-                match only {
-                    Some(name) => {
-                        conv.review(
-                            1,
-                            &context,
-                            &context,
-                            format!("sin default_backend: se asume el único backend «{name}»"),
-                        );
-                        Some(name)
-                    }
-                    None => {
-                        conv.reject(
-                            1,
-                            &context,
-                            &context,
-                            "sin default_backend traducible: EQProxy exige un backend por listener",
-                        );
-                        None
-                    }
+                if let Some(name) = only {
+                    conv.review(
+                        1,
+                        &context,
+                        &context,
+                        format!("sin default_backend: se asume el único backend «{name}»"),
+                    );
+                    Some(name)
+                } else {
+                    conv.reject(
+                    1,
+                    &context,
+                    &context,
+                    "sin default_backend traducible: EQProxy exige un backend o un redirect por listener",
+                );
+                    None
                 }
             }
-        },
+        }
     };
     let Some(backend_name) = backend_name else {
         return Ok(());
@@ -1441,7 +2056,7 @@ fn frontend(
                     "varios certificados por SNI: EQProxy lo soporta en [listener.*.tls].certs; transcríbalo a mano",
                 ),
                 "ssl-min-ver" | "ssl-max-ver" => {
-                    let value = flags.get(index + 1).map(String::as_str).unwrap_or("");
+                    let value = flags.get(index + 1).map_or("", String::as_str);
                     let parsed = match value.to_ascii_lowercase().as_str() {
                         "tlsv1.2" => Some("1.2"),
                         "tlsv1.3" => Some("1.3"),
@@ -1502,34 +2117,32 @@ fn frontend(
         };
 
         let tls = if ssl || cert.is_some() {
-            match cert {
-                Some(cert) => {
-                    conv.review(
-                        1,
-                        format!("crt {cert}"),
-                        &context,
-                        format!(
-                            "HAProxy usa un PEM combinado: EQProxy exige cert y key separados — se emite key = «{cert}.key» y hay que corregirlo"
-                        ),
-                    );
-                    Some(ListenerTls {
-                        key: format!("{cert}.key"),
-                        cert,
-                        alpn: alpn.clone(),
-                        min_version,
-                        max_version,
-                        client_ca: None,
-                    })
-                }
-                None => {
-                    conv.reject(
-                        1,
-                        "bind ssl",
-                        &context,
-                        "TLS sin «crt»: no hay certificado; el listener se emite en claro",
-                    );
-                    None
-                }
+            if let Some(cert) = cert {
+                conv.review(
+                    1,
+                    format!("crt {cert}"),
+                    &context,
+                    format!(
+                        "HAProxy usa un PEM combinado: EQProxy exige cert y key separados — se emite key = «{cert}.key» y hay que corregirlo"
+                    ),
+                );
+                Some(ListenerTls {
+                    certs: Vec::new(),
+                    key: format!("{cert}.key"),
+                    cert,
+                    alpn: alpn.clone(),
+                    min_version,
+                    max_version,
+                    client_ca: None,
+                })
+            } else {
+                conv.reject(
+                    1,
+                    "bind ssl",
+                    &context,
+                    "TLS sin «crt»: no hay certificado; el listener se emite en claro",
+                );
+                None
             }
         } else {
             None
@@ -1643,13 +2256,14 @@ fn frontend(
                 listener.mode
             ),
         );
-        listener.error_pages = error_pages.clone();
+        listener.error_pages.clone_from(&error_pages);
         conv.add_listener(name, listener);
     }
     Ok(())
 }
 
 /// `http-request {action}` in a frontend.
+#[allow(clippy::too_many_lines)]
 fn http_request(
     conv: &mut Conv,
     args: &[String],
@@ -1661,8 +2275,7 @@ fn http_request(
     let text = args.join(" ");
     let action = args
         .get(1)
-        .map(|value| value.to_ascii_lowercase())
-        .unwrap_or_default();
+        .map_or_else(Default::default, |value| value.to_ascii_lowercase());
     match action.as_str() {
         "set-header" | "add-header" => {
             let (Some(name), Some(value)) = (args.get(2), args.get(3)) else {
@@ -1724,6 +2337,8 @@ fn http_request(
                         rule.path_prefix = condition.path_prefix;
                         rule.path = condition.path;
                         rule.host = condition.host;
+                        rule.host_regex = condition.host_regex;
+                        rule.headers = condition.headers;
                         rule.methods = condition.methods;
                         conv.done(
                             1,
@@ -1777,11 +2392,151 @@ fn http_request(
     }
 }
 
-/// Parses a HAProxy inline ACL (`{ path_beg /api }`) into a rule.
+/// A supported `HAProxy` ACL sample fetch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Fetch {
+    Path,
+    PathBeg,
+    Host,
+    Header(String),
+    HeaderDomain(String),
+    Source,
+    Method,
+    UrlBeg,
+}
+
+/// Parses `hdr(<name>)`, `hdr_dom(<name>)` and the simple fetch names the
+/// rule schema can evaluate. A bare `hdr` is not a fetch: treating the next
+/// token as a header name used to collapse `hdr` and `hdr_dom` into the same
+/// Host rule.
+fn parse_fetch(token: &str) -> Option<Fetch> {
+    let lower = token.to_ascii_lowercase();
+    match lower.as_str() {
+        "path" => return Some(Fetch::Path),
+        "path_beg" => return Some(Fetch::PathBeg),
+        "host" => return Some(Fetch::Host),
+        "src" => return Some(Fetch::Source),
+        "method" => return Some(Fetch::Method),
+        "url_beg" => return Some(Fetch::UrlBeg),
+        _ => {}
+    }
+    let (inner, domain) = if let Some(inner) = lower.strip_prefix("hdr_dom(") {
+        (inner, true)
+    } else {
+        let inner = lower.strip_prefix("hdr(")?;
+        (inner, false)
+    };
+    let name = inner.strip_suffix(')')?;
+    if name.is_empty()
+        || name.contains('(')
+        || name.contains(')')
+        || name.contains(char::is_whitespace)
+    {
+        return None;
+    }
+    if domain {
+        // `hdr_dom` extracts the domain of a header; only Host has one.
+        if name != "host" {
+            return None;
+        }
+        Some(Fetch::HeaderDomain(name.to_owned()))
+    } else {
+        Some(Fetch::Header(name.to_owned()))
+    }
+}
+
+/// Escapes a literal so it can be embedded in a `regex` condition.
+fn regex_literal(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for character in value.chars() {
+        if matches!(
+            character,
+            '\\' | '.' | '^' | '$' | '*' | '+' | '?' | '(' | ')' | '[' | ']' | '{' | '}' | '|'
+        ) {
+            out.push('\\');
+        }
+        out.push(character);
+    }
+    out
+}
+
+/// Domain matching for `hdr_dom(host) -m dom`: a dot-delimited suffix that
+/// also accepts the bare domain and a leading `*.` wildcard. The host sample
+/// arrives lowercased and without its port; the pattern is lowered to match
+/// `HAProxy`'s case-insensitive domain semantics.
+fn domain_regex(value: &str) -> Option<String> {
+    let value = value.trim().to_ascii_lowercase();
+    let name = value
+        .strip_prefix("*.")
+        .or_else(|| value.strip_prefix('.'))
+        .unwrap_or(&value);
+    if name.is_empty() || name.contains(':') {
+        return None;
+    }
+    Some(format!("(^|\\.){}$", regex_literal(name)))
+}
+
+/// Builds the header condition for `hdr(<name>)`. `str` stays an exact
+/// byte-for-byte comparison; the ordered and regex methods become anchored
+/// regexes, and `-i` adds the regex crate's inline case-insensitive flag.
+fn header_condition(
+    name: &str,
+    method: &str,
+    value: &str,
+    insensitive: bool,
+) -> Option<super::HeaderCondition> {
+    if value.is_empty() {
+        return None;
+    }
+    let mut condition = super::HeaderCondition {
+        name: name.to_owned(),
+        ..super::HeaderCondition::default()
+    };
+    let flag = if insensitive { "(?i)" } else { "" };
+    let literal = regex_literal(value);
+    match method {
+        "str" if !insensitive => condition.exact = Some(value.to_owned()),
+        "str" => condition.regex = Some(format!("{flag}^{literal}$")),
+        "beg" => condition.regex = Some(format!("{flag}^{literal}")),
+        "end" => condition.regex = Some(format!("{flag}{literal}$")),
+        "sub" => condition.regex = Some(format!("{flag}{literal}")),
+        "reg" => condition.regex = Some(format!("{flag}{value}")),
+        "dom" => condition.regex = Some(format!("{flag}{}", domain_regex(value)?)),
+        "found" => condition.present = true,
+        _ => return None,
+    }
+    Some(condition)
+}
+
+/// Applies `hdr_dom(<host>)` using the rule engine's port-free Host
+/// comparison. Exact stays `host`; the other string methods are expressed as
+/// anchored regexes over the lowercased host (the engine strips the port
+/// before matching).
+fn apply_header_domain(rule: &mut Rule, method: &str, value: &str) -> Option<()> {
+    if value.is_empty() {
+        return None;
+    }
+    let lowered = value.trim().to_ascii_lowercase();
+    match method {
+        "str" => rule.host = Some(value.to_owned()),
+        "beg" => rule.host_regex = Some(format!("^{}", regex_literal(&lowered))),
+        "end" => rule.host_regex = Some(format!("{}$", regex_literal(&lowered))),
+        "sub" => rule.host_regex = Some(regex_literal(&lowered)),
+        "reg" => rule.host_regex = Some(format!("(?i){value}")),
+        "dom" => rule.host_regex = Some(domain_regex(value)?),
+        _ => return None,
+    }
+    Some(())
+}
+
+/// Parses a `HAProxy` inline ACL (`{ path_beg /api }`) into a rule.
 ///
 /// Only the conditions `[[listener.*.rules]]` evaluates are accepted; anything
 /// else returns `None` so the caller classifies the directive instead of
-/// emitting a rule that would mean something else.
+/// emitting a rule that would mean something else. `hdr` and `hdr_dom` are
+/// deliberately distinct: `hdr(host)` compares the literal header value
+/// (including any port), while `hdr_dom(host)` matches the port-free domain.
+#[allow(clippy::too_many_lines)]
 fn condition_rule(args: &[String], backend: &str) -> Option<Rule> {
     let mut rule = Rule {
         use_backend: if backend.is_empty() {
@@ -1806,29 +2561,103 @@ fn condition_rule(args: &[String], backend: &str) -> Option<Rule> {
     let mut index = 0;
     let mut seen = 0usize;
     while index < tokens.len() {
-        let name = tokens[index].to_ascii_lowercase();
-        let value = tokens.get(index + 1)?.to_string();
-        match name.as_str() {
-            "path_beg" => rule.path_prefix = Some(value),
-            "path" => rule.path = Some(value),
-            "path_end" | "path_reg" | "path_sub" => return None,
-            "hdr" | "hdr_dom" => rule.host = Some(value),
-            "src" => {
+        let fetch = parse_fetch(tokens[index])?;
+        index += 1;
+        let mut insensitive = false;
+        let mut method = "str".to_owned();
+        while index < tokens.len() {
+            match tokens[index] {
+                "-i" => {
+                    insensitive = true;
+                    index += 1;
+                }
+                "-m" => {
+                    let value = tokens.get(index + 1)?.to_ascii_lowercase();
+                    if !matches!(
+                        value.as_str(),
+                        "str" | "beg" | "end" | "sub" | "reg" | "dom" | "found"
+                    ) {
+                        return None;
+                    }
+                    method = value;
+                    index += 2;
+                }
+                token if token.starts_with('-') => return None,
+                _ => break,
+            }
+        }
+        match fetch {
+            Fetch::Path => {
+                if insensitive || method != "str" {
+                    return None;
+                }
+                rule.path = Some(tokens.get(index)?.to_string());
+                index += 1;
+            }
+            Fetch::PathBeg | Fetch::UrlBeg => {
+                if insensitive || method != "str" {
+                    return None;
+                }
+                rule.path_prefix = Some(tokens.get(index)?.to_string());
+                index += 1;
+            }
+            Fetch::Host => {
+                if insensitive || method != "str" {
+                    return None;
+                }
+                rule.host = Some(tokens.get(index)?.to_string());
+                index += 1;
+            }
+            Fetch::Header(name) => {
+                if method == "found" {
+                    rule.headers.push(super::HeaderCondition {
+                        name,
+                        present: true,
+                        ..super::HeaderCondition::default()
+                    });
+                } else {
+                    let value = tokens.get(index)?;
+                    rule.headers
+                        .push(header_condition(&name, &method, value, insensitive)?);
+                    index += 1;
+                }
+            }
+            Fetch::HeaderDomain(name) => {
+                if method == "found" {
+                    rule.headers.push(super::HeaderCondition {
+                        name,
+                        present: true,
+                        ..super::HeaderCondition::default()
+                    });
+                } else {
+                    let value = tokens.get(index)?;
+                    apply_header_domain(&mut rule, &method, value)?;
+                    index += 1;
+                }
+            }
+            Fetch::Source => {
+                if insensitive || method != "str" {
+                    return None;
+                }
+                let value = tokens.get(index)?.to_string();
                 rule.ip = vec![if value.contains('/') {
                     value
                 } else if value.contains(':') {
                     format!("{value}/128")
                 } else {
                     format!("{value}/32")
-                }]
+                }];
+                index += 1;
             }
-            "method" => rule.methods = vec![value],
-            "host" => rule.host = Some(value),
-            "url_beg" => rule.path_prefix = Some(value),
-            _ => return None,
+            Fetch::Method => {
+                if insensitive || method != "str" {
+                    return None;
+                }
+                rule.methods = vec![tokens.get(index)?.to_string()];
+                index += 1;
+            }
         }
         seen += 1;
-        index += 2;
     }
     if seen == 0 { None } else { Some(rule) }
 }
@@ -1946,6 +2775,91 @@ mod tests {
     }
 
     #[test]
+    fn hdr_and_hdr_dom_keep_distinct_semantics() {
+        let literal = condition_rule(
+            &[
+                "{".to_owned(),
+                "hdr(host)".to_owned(),
+                "example.com:8080".to_owned(),
+                "}".to_owned(),
+            ],
+            "svc",
+        )
+        .expect("hdr(host)");
+        assert!(literal.host.is_none(), "hdr(host) is not a domain rule");
+        assert_eq!(literal.headers.len(), 1);
+        assert_eq!(
+            literal.headers[0].exact.as_deref(),
+            Some("example.com:8080")
+        );
+
+        let domain = condition_rule(
+            &[
+                "{".to_owned(),
+                "hdr_dom(host)".to_owned(),
+                "example.com".to_owned(),
+                "}".to_owned(),
+            ],
+            "svc",
+        )
+        .expect("hdr_dom(host)");
+        assert_eq!(domain.host.as_deref(), Some("example.com"));
+        assert!(domain.headers.is_empty(), "hdr_dom is not a header rule");
+
+        let suffix = condition_rule(
+            &[
+                "{".to_owned(),
+                "hdr_dom(host)".to_owned(),
+                "-m".to_owned(),
+                "end".to_owned(),
+                ".example.com".to_owned(),
+                "}".to_owned(),
+            ],
+            "svc",
+        )
+        .expect("hdr_dom -m end");
+        assert_eq!(suffix.host_regex.as_deref(), Some("\\.example\\.com$"));
+    }
+
+    #[test]
+    fn header_and_domain_acls_emit_different_configuration() {
+        let source = "defaults\n    mode http\n\nfrontend fe\n    bind 127.0.0.1:0\n    default_backend fallback\n    use_backend literal if { hdr(host) example.com }\n    use_backend tenant if { hdr(X-Tenant) -i acme }\n    use_backend domain if { hdr_dom(host) example.com }\n    use_backend suffix if { hdr_dom(host) -m end .example.com }\n\nbackend literal\n    server s1 10.0.0.1:8080\nbackend tenant\n    server s1 10.0.0.1:8080\nbackend domain\n    server s1 10.0.0.1:8080\nbackend suffix\n    server s1 10.0.0.1:8080\nbackend fallback\n    server s1 10.0.0.1:8080\n";
+        let outcome = super::super::convert(super::super::Source::Haproxy, source)
+            .expect("header ACLs must convert");
+        assert!(
+            outcome
+                .toml
+                .contains("headers = [{ name = \"host\", exact = \"example.com\" }]"),
+            "hdr(host) must stay a literal header condition:\n{}",
+            outcome.toml
+        );
+        assert!(
+            outcome
+                .toml
+                .contains("headers = [{ name = \"x-tenant\", regex = \"(?i)^acme$\" }]"),
+            "hdr(X-Tenant) -i must become a case-insensitive header regex:\n{}",
+            outcome.toml
+        );
+        assert!(
+            outcome.toml.contains("host = \"example.com\""),
+            "hdr_dom(host) must use the port-free Host condition:\n{}",
+            outcome.toml
+        );
+        assert!(
+            outcome
+                .toml
+                .contains("host_regex = \"\\\\.example\\\\.com$\""),
+            "hdr_dom -m end must become a Host suffix regex:\n{}",
+            outcome.toml
+        );
+        let parsed = crate::parse_str(&outcome.toml, std::path::Path::new("haproxy.cfg"))
+            .expect("generated TOML parses");
+        let check =
+            crate::validate::check(&parsed, &outcome.toml, std::path::Path::new("haproxy.cfg"));
+        assert!(check.is_valid(), "{check:?}");
+    }
+
+    #[test]
     fn inline_acls_map_only_what_the_schema_can_evaluate() {
         let rule = condition_rule(
             &[
@@ -2009,6 +2923,74 @@ mod tests {
         assert_eq!(
             outcome.counts.rejected, 0,
             "a convertible cap is not a rejection:\n{}",
+            outcome.report
+        );
+    }
+
+    #[test]
+    fn default_server_parameters_are_classified_once() {
+        // A parameter inherited by every `server` line is named at its own
+        // `default-server` line: an unsupported one must not be repeated per
+        // server (and must not hide).
+        let source = "defaults\n    mode http\n\nfrontend fe\n    bind :80\n    default_backend bk\n\nbackend bk\n    default-server tfo check inter 2s\n    server s1 10.0.0.1:8080\n    server s2 10.0.0.2:8080\n";
+        let outcome =
+            super::super::convert(super::super::Source::Haproxy, source).expect("convert");
+        assert!(
+            outcome.report.contains("default-server tfo")
+                && outcome.report.contains("TCP Fast Open"),
+            "the inherited parameter must be named at default-server:\n{}",
+            outcome.report
+        );
+        assert_eq!(
+            outcome.report.matches("`default-server tfo`").count(),
+            1,
+            "it is classified once, not once per server:\n{}",
+            outcome.report
+        );
+        assert!(
+            !outcome.report.contains("server s1 tfo") && !outcome.report.contains("server s2 tfo"),
+            "the inherited parameter must not be repeated per server:\n{}",
+            outcome.report
+        );
+        assert_eq!(
+            outcome.counts.rejected, 1,
+            "only the unrepresentable parameter is rejected:\n{}",
+            outcome.report
+        );
+    }
+
+    #[test]
+    fn server_source_hostname_is_refused_and_never_invented() {
+        let source = "defaults\n    mode http\n\nfrontend fe\n    bind :80\n    default_backend bk\n\nbackend bk\n    server s1 10.0.0.1:8080 source db-host\n";
+        let outcome =
+            super::super::convert(super::super::Source::Haproxy, source).expect("convert");
+        assert!(
+            outcome
+                .report
+                .contains("no resuelve nombres para la dirección de origen"),
+            "a hostname `source` must be refused with its cause:\n{}",
+            outcome.report
+        );
+        assert!(
+            !outcome.toml.contains("source ="),
+            "a source the schema cannot hold must not be emitted:\n{}",
+            outcome.toml
+        );
+    }
+
+    #[test]
+    fn server_source_is_emitted_per_server() {
+        let source = "defaults\n    mode http\n\nfrontend fe\n    bind :80\n    default_backend bk\n\nbackend bk\n    server s1 10.0.0.1:8080 source 10.0.0.99\n    server s2 10.0.0.2:8080\n";
+        let outcome =
+            super::super::convert(super::super::Source::Haproxy, source).expect("convert");
+        assert!(
+            outcome.toml.contains("source = \"10.0.0.99\""),
+            "the per-server source must reach the generated file:\n{}",
+            outcome.toml
+        );
+        assert!(
+            !outcome.report.contains("no resuelve nombres"),
+            "a literal IP is a conversion, not a review:\n{}",
             outcome.report
         );
     }

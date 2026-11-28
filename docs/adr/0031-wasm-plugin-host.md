@@ -116,6 +116,8 @@ need shared memory or a host store, with its own concurrency review.
 
 ### 4. Execution model
 
+> **Superseded in part by [ADR-0054](0054-wasm-runs-on-the-blocking-pool.md) (2026-11-28):** the guest still has no blocking import and the same fuel and epoch bounds, but it now runs on Tokio's blocking pool instead of inline on the async worker (EXT-M-06). Everything else in this section stands.
+
 The module runs **inline on the dataplane worker**, like Envoy's Wasm filter,
 not on a per-request thread. The bound is what makes this honest:
 

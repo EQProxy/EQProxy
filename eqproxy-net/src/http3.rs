@@ -27,6 +27,10 @@
 //!   equivalent); a gRPC request is translated to h1 like any other request.
 //! - Hop-by-hop h1 headers and h1 framing headers are stripped in both
 //!   directions (RFC 9114 §4.2 references the HTTP/2 rules).
+//! - A process-wide budget (`proxy::MAX_PROCESS_STREAMS`, EXT-M-10) caps the
+//!   h2 + h3 streams running at once across every connection: a stream over
+//!   it is answered `503` immediately instead of queueing, and the QUIC
+//!   session keeps serving the rest.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -41,8 +45,9 @@ use tokio::sync::mpsc;
 use eqproxy_core::Metrics;
 
 use crate::http1::{
-    BodyFraming, FORBIDDEN_TRAILERS, HeadLimits, MAX_LINE_BYTES, Prefixed, parse_chunk_size,
-    parse_header_line, parse_response_head, read_crlf_line, read_head,
+    BodyFraming, CopyError, FORBIDDEN_TRAILERS, HeadLimits, MAX_LINE_BYTES, MAX_TRAILER_FIELDS,
+    Prefixed, TrailerBudget, parse_chunk_size, parse_header_line, parse_response_head,
+    read_crlf_line, read_head,
 };
 use crate::http2::{ClientBody, StreamError, build_request_head, copy_error};
 use crate::proxy::{ResolvedListener, SharedCfg, current_cfg};
@@ -69,7 +74,7 @@ type H3Stream = h3::server::RequestStream<h3_quinn::BidiStream<Bytes>, Bytes>;
 /// Serves every QUIC connection of one listener until shutdown.
 ///
 /// `maxconn` is enforced per QUIC connection exactly like TCP: when full the
-/// handshake is refused (quinn sends CONNECTION_CLOSE) and `connections_rejected`
+/// handshake is refused (quinn sends `CONNECTION_CLOSE`) and `connections_rejected`
 /// counts it — there is never an unbounded accept queue.
 pub(crate) async fn serve_endpoint(
     endpoint: quinn::Endpoint,
@@ -88,7 +93,8 @@ pub(crate) async fn serve_endpoint(
             break;
         };
         let cfg = current_cfg(&shared);
-        if !metrics.try_acquire_connection(cfg.maxconn) {
+        // EXT-H-06: `maxconn` is the listener's bound, not the process's.
+        if !metrics.try_acquire_listener_connection(&cfg.name, cfg.maxconn) {
             metrics.connections_rejected.fetch_add(1, Ordering::Relaxed);
             incoming.refuse();
             continue;
@@ -116,7 +122,7 @@ async fn serve_connection(
     name: String,
     metrics: Arc<Metrics>,
 ) {
-    let _guard = crate::proxy::ConnectionGuard::new(Arc::clone(&metrics));
+    let _guard = crate::proxy::ConnectionGuard::new(Arc::clone(&metrics), &cfg.name);
     let connection = match tokio::time::timeout(cfg.client_header_timeout, incoming).await {
         Ok(Ok(connection)) => connection,
         Ok(Err(err)) => {
@@ -212,6 +218,22 @@ async fn serve_connection(
                     return;
                 }
             };
+            // EXT-M-10: the QUIC transport advertises 128 concurrent streams
+            // per connection; the process-wide budget bounds every session
+            // (and every h2 session) together. h3 has no `REFUSED_STREAM`:
+            // its equivalent is resetting the stream, but the ceiling is
+            // process-wide, so retrying elsewhere would meet the same
+            // budget. A `503` is the explicit, observable refusal.
+            let Some(budget) = crate::proxy::try_acquire_process_stream() else {
+                stream_metrics
+                    .http_requests_rejected
+                    .fetch_add(1, Ordering::Relaxed);
+                let mut stream = stream;
+                refuse(&mut stream, StatusCode::SERVICE_UNAVAILABLE).await;
+                return;
+            };
+            // The slot lives exactly as long as the exchange.
+            let _budget = budget;
             exchange(request, stream, peer, local, stream_cfg, stream_metrics).await;
         });
     }
@@ -282,6 +304,7 @@ fn h3_close_log_line(
 }
 
 /// One h3 request stream: translate to h1, run the engine, relay the answer.
+#[allow(clippy::too_many_lines)]
 async fn exchange(
     request: Request<()>,
     mut stream: H3Stream,
@@ -301,26 +324,20 @@ async fn exchange(
     // Whether the client sent END_STREAM on the HEADERS frame is not exposed
     // by h3: peek once without waiting, so a body-less GET keeps an exact
     // translation (no synthetic `transfer-encoding: chunked` upstream).
-    let (body_empty, first_chunk) = match peek_first_chunk(&mut stream).await {
-        Ok(pair) => pair,
-        Err(()) => {
-            metrics
-                .http_requests_rejected
-                .fetch_add(1, Ordering::Relaxed);
-            stream.stop_stream(h3::error::Code::H3_REQUEST_INCOMPLETE);
-            return;
-        }
+    let Ok((body_empty, first_chunk)) = peek_first_chunk(&mut stream).await else {
+        metrics
+            .http_requests_rejected
+            .fetch_add(1, Ordering::Relaxed);
+        stream.stop_stream(h3::error::Code::H3_REQUEST_INCOMPLETE);
+        return;
     };
-    let translated = match build_request_head(&method, request.uri(), request.headers(), body_empty)
-    {
-        Ok(translated) => translated,
-        Err(()) => {
-            metrics
-                .http_requests_rejected
-                .fetch_add(1, Ordering::Relaxed);
-            refuse(&mut stream, StatusCode::BAD_REQUEST).await;
-            return;
-        }
+    let Ok(translated) = build_request_head(&method, request.uri(), request.headers(), body_empty)
+    else {
+        metrics
+            .http_requests_rejected
+            .fetch_add(1, Ordering::Relaxed);
+        refuse(&mut stream, StatusCode::BAD_REQUEST).await;
+        return;
     };
     let head_request = method == Method::HEAD;
     let framing = translated.framing;
@@ -374,7 +391,14 @@ async fn exchange(
     // every step removes most of the per-request overhead of a GET.
     if body_done {
         if pipe_write.shutdown().await.is_ok() {
-            relay_stream(BufReader::new(pipe_read), &mut stream, head_request, &cfg).await;
+            relay_stream(
+                BufReader::new(pipe_read),
+                &mut stream,
+                head_request,
+                &cfg,
+                &metrics,
+            )
+            .await;
             if tokio::time::timeout(Duration::from_secs(1), &mut engine)
                 .await
                 .is_err()
@@ -389,12 +413,14 @@ async fn exchange(
 
     let (commands_tx, mut commands_rx) = mpsc::channel(RESPONSE_QUEUE);
     let relay_cfg = Arc::clone(&cfg);
+    let relay_metrics = Arc::clone(&metrics);
     let mut relay = tokio::spawn(async move {
         relay_response(
             BufReader::new(pipe_read),
             commands_tx,
             head_request,
             relay_cfg,
+            &relay_metrics,
         )
         .await;
     });
@@ -443,6 +469,11 @@ async fn exchange(
             }
             Event::Response(Command::Reset) | Event::RelayGone | Event::BodyError => {
                 stream.stop_stream(h3::error::Code::H3_INTERNAL_ERROR);
+                relay.abort();
+                break;
+            }
+            Event::Response(Command::ResetProtocol) => {
+                stream.stop_stream(h3::error::Code::H3_GENERAL_PROTOCOL_ERROR);
                 relay.abort();
                 break;
             }
@@ -496,7 +527,7 @@ async fn exchange(
 }
 
 /// Reads the first body chunk without waiting when there is none:
-/// `poll_recv_data` knows END_STREAM synchronously. A pending body leaves the
+/// `poll_recv_data` knows `END_STREAM` synchronously. A pending body leaves the
 /// request on the chunked path (the stream is still open).
 async fn peek_first_chunk(stream: &mut H3Stream) -> Result<(bool, Option<Bytes>), ()> {
     match std::future::poll_fn(|cx| std::task::Poll::Ready(stream.poll_recv_data(cx))).await {
@@ -534,6 +565,7 @@ enum Command {
     Trailers(HeaderMap),
     Finish,
     Reset,
+    ResetProtocol,
 }
 
 /// Waits for whichever happens first: a response command or the next request
@@ -705,12 +737,24 @@ impl Sink<'_> {
         }
     }
 
-    async fn reset(&mut self) {
+    async fn reset(&mut self, protocol_error: bool) {
         match self {
             Sink::Channel(commands) => {
-                let _ = commands.send(Command::Reset).await;
+                let command = if protocol_error {
+                    Command::ResetProtocol
+                } else {
+                    Command::Reset
+                };
+                let _ = commands.send(command).await;
             }
-            Sink::Stream(stream) => stream.stop_stream(h3::error::Code::H3_INTERNAL_ERROR),
+            Sink::Stream(stream) => {
+                let code = if protocol_error {
+                    h3::error::Code::H3_GENERAL_PROTOCOL_ERROR
+                } else {
+                    h3::error::Code::H3_INTERNAL_ERROR
+                };
+                stream.stop_stream(code);
+            }
         }
     }
 }
@@ -722,10 +766,11 @@ async fn relay_stream<R: AsyncRead + Unpin>(
     stream: &mut H3Stream,
     head_request: bool,
     cfg: &ResolvedListener,
+    metrics: &Metrics,
 ) {
     let mut sink = Sink::Stream(stream);
-    if let Err(err) = relay_inner(&mut reader, &mut sink, head_request, cfg).await {
-        sink.reset().await;
+    if let Err(err) = relay_inner(&mut reader, &mut sink, head_request, cfg, metrics).await {
+        sink.reset(matches!(err, StreamError::TrailerLimit)).await;
         if !matches!(err, StreamError::H3) {
             eprintln!(
                 "WARN [{}] HTTP/3 response relay stopped: {:?}",
@@ -743,10 +788,11 @@ async fn relay_response<R: AsyncRead + Unpin>(
     commands: mpsc::Sender<Command>,
     head_request: bool,
     cfg: Arc<ResolvedListener>,
+    metrics: &Metrics,
 ) {
     let mut sink = Sink::Channel(&commands);
-    if let Err(err) = relay_inner(&mut reader, &mut sink, head_request, &cfg).await {
-        sink.reset().await;
+    if let Err(err) = relay_inner(&mut reader, &mut sink, head_request, &cfg, metrics).await {
+        sink.reset(matches!(err, StreamError::TrailerLimit)).await;
         if !matches!(err, StreamError::H3) {
             eprintln!(
                 "WARN [{}] HTTP/3 response relay stopped: {:?}",
@@ -756,11 +802,13 @@ async fn relay_response<R: AsyncRead + Unpin>(
     }
 }
 
+#[allow(clippy::too_many_lines)]
 async fn relay_inner<R: AsyncRead + Unpin>(
     reader: &mut BufReader<R>,
     sink: &mut Sink<'_>,
     head_request: bool,
     cfg: &ResolvedListener,
+    metrics: &Metrics,
 ) -> Result<(), StreamError> {
     let idle = cfg.idle_timeout;
     let mut carry: Vec<u8> = Vec::new();
@@ -771,15 +819,14 @@ async fn relay_inner<R: AsyncRead + Unpin>(
             pos: 0,
             inner: &mut *reader,
         };
-        let (head, rest) = match read_head(
+        let Ok((head, rest)) = read_head(
             &mut source,
             cfg.server_header_timeout,
             cfg.limits.max_head_bytes,
         )
         .await
-        {
-            Ok(pair) => pair,
-            Err(_) => return Err(StreamError::Io),
+        else {
+            return Err(StreamError::Io);
         };
         carry = rest;
         carry.extend(source.prefix.split_off(source.pos));
@@ -840,7 +887,14 @@ async fn relay_inner<R: AsyncRead + Unpin>(
         BodyFraming::ContentLength(len) => {
             let mut remaining = len;
             while remaining > 0 {
-                let chunk = read_bytes(&mut body, DATA_CHUNK.min(remaining as usize), idle).await?;
+                let chunk = read_bytes(
+                    &mut body,
+                    DATA_CHUNK.min(
+                        usize::try_from(remaining).expect("the value fits in the destination type"),
+                    ),
+                    idle,
+                )
+                .await?;
                 if chunk.is_empty() {
                     return Err(StreamError::Truncated);
                 }
@@ -849,7 +903,7 @@ async fn relay_inner<R: AsyncRead + Unpin>(
             }
         }
         BodyFraming::Chunked => {
-            if relay_chunked(&mut body, sink, idle).await? {
+            if relay_chunked(&mut body, sink, idle, metrics).await? {
                 return Ok(());
             }
         }
@@ -872,6 +926,7 @@ async fn relay_chunked<R: AsyncRead + Unpin>(
     body: &mut Prefixed<R>,
     sink: &mut Sink<'_>,
     idle: Duration,
+    metrics: &Metrics,
 ) -> Result<bool, StreamError> {
     loop {
         let line = read_crlf_line(body, idle, MAX_LINE_BYTES)
@@ -880,13 +935,26 @@ async fn relay_chunked<R: AsyncRead + Unpin>(
         let size = parse_chunk_size(&line).map_err(copy_error)?;
         if size == 0 {
             let mut trailers = HeaderMap::new();
+            let mut budget = TrailerBudget::new(metrics);
+            let mut trailer_index = 0usize;
             loop {
-                let line = read_crlf_line(body, idle, MAX_LINE_BYTES)
-                    .await
-                    .map_err(copy_error)?;
+                let line = match read_crlf_line(body, idle, MAX_LINE_BYTES).await {
+                    Ok(line) => line,
+                    // The h1 engine in front of the h3 pipe may have already
+                    // enforced the same field budget and closed the pipe at
+                    // the 128th accepted trailer. That EOF is the budget,
+                    // not an unrelated truncation; the h1 engine already
+                    // counted it, so do not count it twice.
+                    Err(CopyError::Truncated) if trailer_index == MAX_TRAILER_FIELDS => {
+                        return Err(StreamError::TrailerLimit);
+                    }
+                    Err(err) => return Err(copy_error(err)),
+                };
                 if line == b"\r\n" {
                     break;
                 }
+                budget.observe(&line).map_err(copy_error)?;
+                trailer_index += 1;
                 let (name, value) =
                     parse_header_line(&line[..line.len() - 2]).map_err(|_| StreamError::Framing)?;
                 if FORBIDDEN_TRAILERS.contains(&name.as_str()) {
@@ -907,7 +975,14 @@ async fn relay_chunked<R: AsyncRead + Unpin>(
         }
         let mut remaining = size;
         while remaining > 0 {
-            let chunk = read_bytes(body, DATA_CHUNK.min(remaining as usize), idle).await?;
+            let chunk = read_bytes(
+                body,
+                DATA_CHUNK.min(
+                    usize::try_from(remaining).expect("the value fits in the destination type"),
+                ),
+                idle,
+            )
+            .await?;
             if chunk.is_empty() {
                 return Err(StreamError::Truncated);
             }
@@ -1008,7 +1083,7 @@ mod tests {
             0x0110,    // H3_VERSION_FALLBACK
             0x0111,    // first unassigned code after the assigned range
             0x0200,    // unassigned space
-            u32::MAX as u64,
+            u64::from(u32::MAX),
         ];
         for code in codes {
             assert!(

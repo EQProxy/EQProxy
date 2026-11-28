@@ -35,15 +35,58 @@ env:
 permissions:
   contents: read
 
+# A release is never cancelled mid-publication: a queued duplicate waits, it
+# does not kill a run that may already have pushed a release or an image.
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
+  native-preflight:
+    name: Native build servers reachable
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Install the native build SSH keys
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "${{ secrets.NETCUP_SSH_KEY }}" > ~/.ssh/netcup
+          printf '%s\n' "${{ secrets.ORACLE_SSH_KEY }}" > ~/.ssh/oracle
+          chmod 600 ~/.ssh/netcup ~/.ssh/oracle
+
+      # A release that cannot reach the two native builders must fail here,
+      # before the suites and semver run for twenty minutes, not at the first
+      # build. Each host reports its own architecture and its container
+      # runtime, because that is what makes it the right builder.
+      - name: Probe both native builders
+        env:
+          NETCUP_HOST: 159.195.138.135
+          ORACLE_HOST: 64.181.243.113
+        run: |
+          set -euo pipefail
+          for spec in "root@$NETCUP_HOST:$HOME/.ssh/netcup:amd64" \
+                      "ubuntu@$ORACLE_HOST:$HOME/.ssh/oracle:arm64"; do
+            target="${spec%%:*}"; rest="${spec#*:}"
+            key="${rest%%:*}"; arch="${rest##*:}"
+            out=$(ssh -i "$key" -o StrictHostKeyChecking=accept-new -o BatchMode=yes "$target" \
+              'uname -m; test -S /var/run/docker.sock && echo docker-ok')
+            echo "==> $target: $out"
+            case "$arch:$out" in
+              amd64:x86_64*docker-ok*|arm64:aarch64*docker-ok*) ;;
+              *) echo "$target is not the expected $arch builder"; exit 1 ;;
+            esac
+          done
+
   guard:
     name: Line gates pass before any build
     runs-on: ubuntu-latest
-    # The two suite runs and the gates must fit; a hung root test is a red
-    # build here, not a job squatting until the repository timeout.
-    timeout-minutes: 45
+    # The two suite runs, the supply-chain gates, semver-checks and the line
+    # gates must fit; a hung root test is a red build here, not a job
+    # squatting until the repository timeout.
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
@@ -78,7 +121,7 @@ jobs:
           rustup toolchain install "$channel" --profile minimal
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Self-test the citation detector
         run: python3 .github/scripts/check-evidence-test-citations.py --self-test
@@ -149,6 +192,36 @@ jobs:
           set -euo pipefail
           python3 .github/scripts/check-uid-skips.py --root-log /tmp/suite-root.log
 
+      # Supply chain is part of the tag gate (EXT-M-12 / P1-10), not a
+      # post-publication audit: a vulnerable or unvetted dependency must fail
+      # here, before linux/image build a byte.
+      - name: Install the pinned supply-chain tools
+        run: |
+          set -euo pipefail
+          cargo install cargo-deny --version 0.20.2 --locked
+          cargo install cargo-vet --version 0.10.2 --locked
+
+      - name: cargo deny check (advisories, licenses, bans, sources)
+        run: cargo deny check
+
+      - name: cargo vet (a new dependency needs an audit or an exemption)
+        run: cargo vet --locked
+
+      # Semver is a gate of the tag, not a number quoted in a document. The
+      # baseline is read from veyra.toml so it moves with the published tag
+      # instead of drifting in this file; A-05 moves it only after v0.10.1
+      # exists, so the tag run compares against its actual predecessor.
+      - name: Install cargo-semver-checks
+        run: cargo install cargo-semver-checks --version 0.50.0 --locked
+
+      - name: Semver against the published baseline
+        run: |
+          set -euo pipefail
+          baseline=$(sed -n 's/^baseline = "\(.*\)"/\1/p' veyra.toml)
+          test -n "$baseline" || { echo "veyra.toml has no semver baseline"; exit 1; }
+          echo "semver baseline: $baseline"
+          cargo semver-checks --baseline-rev "$baseline" --release-type major
+
       - name: Check version pin
         if: github.ref_type == 'tag'
         run: |
@@ -161,88 +234,55 @@ jobs:
     name: Binaries linux (build + E2E verify) + SBOM
     needs: guard
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Tests
         run: cargo test --workspace
 
-      - uses: docker/setup-qemu-action@v4
+      # Native builds (owner decision 2026-11-07, extended 2026-11-28): the
+      # amd64 bytes are built on netcup-bench and the arm64 bytes on
+      # oracle-quasar, each on its own architecture. Nothing is compiled under
+      # QEMU; the runner only copies the artifacts and checks their type.
+      - name: Install the native build SSH keys
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "${{ secrets.NETCUP_SSH_KEY }}" > ~/.ssh/netcup
+          printf '%s\n' "${{ secrets.ORACLE_SSH_KEY }}" > ~/.ssh/oracle
+          chmod 600 ~/.ssh/netcup ~/.ssh/oracle
 
-      - uses: docker/setup-buildx-action@v4
-
-      - name: Build linux binaries
+      - name: Build and verify the binaries on their native servers
+        env:
+          NETCUP_HOST: 159.195.138.135
+          ORACLE_HOST: 64.181.243.113
         run: |
           set -euo pipefail
           mkdir -p dist
-          for arch in amd64 arm64; do
-            docker buildx build --platform "linux/$arch" --file docker/Dockerfile \
-              --target export --output "type=local,dest=dist/linux-$arch-tmp" .
-            mv "dist/linux-$arch-tmp/eqproxy" "dist/eqproxy-linux-$arch"
-            rm -rf "dist/linux-$arch-tmp"
-          done
-
-      - name: E2E-verify linux binaries
-        run: |
-          set -euo pipefail
           VER=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          GOOD_CONFIG='schema_version = 1
-          [listener.web]
-          listen = "127.0.0.1:0"
-          backend = "api"
-          [backend.api]
-          server = "127.0.0.1:9"
-          '
-          fail() { printf 'release FAILED: %s\n' "$*" >&2; exit 1; }
-          log() { printf '==> %s\n' "$*"; }
-          # Live proxied traffic through a container on a static-IP docker
-          # network (backend nginx: dynamic DNS is Phase 4, B16, so
-          # hostnames stay rejected).
-          verify_live_container() {
-            local verdict="$1" proxy_image="$2"; shift 2
-            local net="eqrel-net"
-            log "E2E $proxy_image: live proxied traffic ($verdict)"
-            docker network create --subnet 172.22.0.0/24 "$net" >/dev/null
-            docker run -d --network "$net" --ip 172.22.0.10 --name eqrel-back \
-              nginx:alpine >/dev/null
-            sleep 2
-            cat > /tmp/e2e-proxy.toml <<'EOF'
-          schema_version = 1
-          [listener.web]
-          listen = "0.0.0.0:18082"
-          mode = "http"
-          backend = "api"
-          [backend.api]
-          server = "172.22.0.10:80"
-          EOF
-            docker run -d --network "$net" --ip 172.22.0.20 --name eqrel-prox \
-              -p 18082:18082 "$@" \
-              -v /tmp/e2e-proxy.toml:/c.toml:ro \
-              "$proxy_image" run --config /c.toml >/dev/null
-            sleep 4
-            local code
-            code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18082/)"
-            docker rm -f eqrel-prox eqrel-back >/dev/null
-            docker network rm "$net" >/dev/null
-            [ "$code" = "200" ] || fail "$proxy_image live traffic HTTP $code ($verdict)"
-            log "E2E $proxy_image: live traffic OK ($verdict)"
-          }
-          for arch in arm64 amd64; do
-            bin="dist/eqproxy-linux-$arch"
-            log "verifying linux-$arch (container)"
-            docker run --rm --platform "linux/$arch" \
-              -v "$PWD/dist:/d:ro" -v /tmp:/tmp \
-              --entrypoint /bin/bash debian:bookworm-slim -c "
-                set -e
-                /d/eqproxy-linux-$arch --version | grep -q 'eqproxy $VER'
-                printf '%s' '$GOOD_CONFIG' | /d/eqproxy-linux-$arch config validate --config /dev/stdin | grep -q 'config OK'
-              " || fail "$bin container CLI verification"
-            verify_live_container "linux/$arch, $bin" debian:bookworm-slim \
-              --platform "linux/$arch" -v "$PWD/dist:/d:ro" --entrypoint /d/eqproxy-linux-$arch
+          SHA="${GITHUB_SHA}"
+          b64=$(base64 -w0 .github/scripts/native-build.sh)
+          for arch in amd64 arm64; do
+            if [ "$arch" = amd64 ]; then
+              host="$NETCUP_HOST"; key="$HOME/.ssh/netcup"; user=root
+            else
+              host="$ORACLE_HOST"; key="$HOME/.ssh/oracle"; user=ubuntu
+            fi
+            ssh -i "$key" -o StrictHostKeyChecking=accept-new -o BatchMode=yes "$user@$host" \
+              "echo $b64 | base64 -d > /tmp/nb.sh; bash /tmp/nb.sh build-binary $VER $SHA $arch; bash /tmp/nb.sh verify-binary $VER $arch"
+            ssh -i "$key" -o StrictHostKeyChecking=accept-new -o BatchMode=yes "$user@$host" \
+              "bash /tmp/nb.sh emit-binary $arch" > "dist/eqproxy-linux-$arch"
+            chmod +x "dist/eqproxy-linux-$arch"
+            file "dist/eqproxy-linux-$arch"
+            sha256sum "dist/eqproxy-linux-$arch"
           done
+          # The amd64 artifact runs on this runner natively; the arm64 one was
+          # executed on oracle-quasar by verify-binary, not emulated here.
+          ./dist/eqproxy-linux-amd64 --version | grep -qx "eqproxy $VER"
 
       - name: Install cargo-cyclonedx
         run: cargo install cargo-cyclonedx --locked
@@ -267,13 +307,13 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: dist-linux
           path: dist/eqproxy-linux-*
           if-no-files-found: error
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: sbom
           path: sbom/*.cdx.json
@@ -287,22 +327,27 @@ jobs:
     # a release instead of shipping one next to an unverified image.
     needs: [linux, image]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: collect
 
       - name: Assemble dist/ (only after both builds verified)
         run: |
           set -euo pipefail
-          mkdir -p dist sbom scout
+          # dist/ is the flat set of assets the release publishes: a release
+          # asset has no directory, so every file is hashed under the name a
+          # downloader sees. The old sbom/ and scout/ subdirectories were a
+          # local layout that kept those files out of SHA256SUMS.txt.
+          mkdir -p dist
           find collect -type f -name 'eqproxy-linux-*' -exec cp {} dist/ \;
-          find collect -type f -name '*.cdx.json' -exec cp {} sbom/ \;
-          find collect -type f -name 'SCOUT-*.md' -exec cp {} scout/ \;
+          find collect -type f -name '*.cdx.json' -exec cp {} dist/ \;
+          find collect -type f -name 'SCOUT-*.md' -exec cp {} dist/ \;
           # Both architectures must have been scanned; a missing report means
           # the gate did not run and the release must not be created. On a tag
           # run this is hard: no report, no release. A dry run has no report to
@@ -312,7 +357,7 @@ jobs:
           # scoped to the run that can publish, which is the run it protects.
           if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
             for arch in amd64 arm64; do
-              ls scout/SCOUT-*-linux-"$arch".md >/dev/null 2>&1 \
+              ls dist/SCOUT-*-linux-"$arch".md >/dev/null 2>&1 \
                 || { echo "missing Scout report for linux/$arch"; exit 1; }
             done
           else
@@ -320,6 +365,12 @@ jobs:
           fi
           for bin in eqproxy-linux-amd64 eqproxy-linux-arm64; do
             test -f "dist/$bin" || { echo "missing $bin in dist/ (builds did not produce it)"; exit 1; }
+          done
+          # One SBOM per workspace member: a missing one would be an asset the
+          # checksum file silently does not cover.
+          for member in $(sed -n '/^members = /s/.*\[\(.*\)\].*/\1/p' Cargo.toml | tr -d '",'); do
+            test -f "dist/$(basename "$member").cdx.json" \
+              || { echo "missing SBOM for workspace member $member in dist/"; exit 1; }
           done
 
       # The source tarball is exported from the released commit, not from the
@@ -374,7 +425,7 @@ jobs:
             || { echo "source tarball does not declare version $VERSION"; exit 1; }
           echo "==> dist/$SRC: $(wc -l < "$LIST" | tr -d ' ') entries, $(wc -c < "dist/$SRC" | tr -d ' ') bytes, version $VERSION"
 
-      - name: Write SHA256SUMS.txt (the two Linux binary lines, tarball appended)
+      - name: Write SHA256SUMS.txt (every published asset, binaries first)
         run: |
           set -euo pipefail
           VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
@@ -389,9 +440,24 @@ jobs:
           # Appended, never rewritten: the two Linux lines a v0.6.x user
           # already checks keep their byte-identical form.
           (cd dist && sums "$SRC" >> SHA256SUMS.txt)
+          # Every remaining asset lands in the same file, under the flat name it
+          # is published as: the crate SBOMs and the two Scout reports used to
+          # be attached without a checksum, so a downloader could verify the
+          # binaries and the sources but not the documents next to them.
+          (
+            cd dist
+            for asset in *.cdx.json SCOUT-*.md; do
+              # An unmatched glob stays literal; skip it instead of hashing a
+              # name that does not exist.
+              [ -f "$asset" ] || continue
+              sums "$asset"
+            done >> SHA256SUMS.txt
+          )
           (cd dist && sums -c SHA256SUMS.txt)
           lines=$(wc -l < dist/SHA256SUMS.txt | tr -d ' ')
-          [ "$lines" = "3" ] || { echo "SHA256SUMS.txt has $lines lines, expected 3"; exit 1; }
+          assets=$(find dist -maxdepth 1 -type f ! -name SHA256SUMS.txt | wc -l | tr -d ' ')
+          [ "$lines" = "$assets" ] \
+            || { echo "SHA256SUMS.txt covers $lines of $assets published assets"; exit 1; }
           cat dist/SHA256SUMS.txt
 
       # The release body is the changelog section of *this* version. Passing the
@@ -451,11 +517,11 @@ jobs:
           # to a registry) the tag is re-run, and the release must refresh its
           # assets instead of failing on "release already exists".
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist/* sbom/*.cdx.json scout/*.md --clobber
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
             gh release edit "$GITHUB_REF_NAME" \
               --title "$GITHUB_REF_NAME" --notes-file release-notes.md $EXTRA
           else
-            gh release create "$GITHUB_REF_NAME" dist/* sbom/*.cdx.json scout/*.md \
+            gh release create "$GITHUB_REF_NAME" dist/* \
               --title "$GITHUB_REF_NAME" --notes-file release-notes.md $EXTRA
           fi
 
@@ -476,18 +542,25 @@ jobs:
     name: Multi-arch image (build + Scout both archs + E2E + promote)
     needs: [linux]
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     # The GHCR package belongs to the repository owner, so the job can push
     # with its own GITHUB_TOKEN. `packages: write` is scoped to this job only;
     # the other jobs keep the top-level read-only permissions.
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: docker/setup-qemu-action@v4
-
-      - uses: docker/setup-buildx-action@v4
+      - name: Install the native build SSH keys
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "${{ secrets.NETCUP_SSH_KEY }}" > ~/.ssh/netcup
+          printf '%s\n' "${{ secrets.ORACLE_SSH_KEY }}" > ~/.ssh/oracle
+          chmod 600 ~/.ssh/netcup ~/.ssh/oracle
 
       # The package is linked to this repository and lives in the same user
       # namespace as the repository owner, so the image job pushes with its
@@ -495,34 +568,45 @@ jobs:
       # a dry run builds without pushing.
       - name: Log in to GHCR (EQProxy package namespace)
         if: github.ref_type == 'tag'
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
           username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Publish gate (owner decision 2026-10-20, extended the same day to
-      # **both** architectures): the image is built once and pushed under a
-      # throwaway `-candidate` tag, so Docker Scout inspects the exact
-      # manifest digests that get published — on linux/amd64 **and**
-      # linux/arm64. `$VERSION` and `:latest` are only created afterwards by
-      # promoting that same index by digest, and the release job waits for
-      # this job, so no architecture can ship unscanned and no finding can
-      # reach a tag anyone pulls. The candidate tag is never documented nor
-      # pointed by `:latest`; it is the record of what was scanned.
-      # --pull: the base digest recorded in the image must be the current
-      # one, or Docker Scout's "no outdated base images" policy flags a
-      # release built from a tag that moved after the local cache.
-      - name: Build and push the candidate manifest (linux/amd64 + linux/arm64)
+      # Native build (owner decision 2026-11-07, extended 2026-11-28): each
+      # architecture is compiled and pushed on its own server — linux/amd64 on
+      # netcup-bench, linux/arm64 on oracle-quasar. The runner only creates the
+      # multi-arch index from the two per-arch manifests, so no byte is built
+      # under QEMU. The candidate tags are the exact manifests Scout inspects
+      # and the promotion below turns into :VERSION/:latest.
+      - name: Build and push the candidate manifests on their native servers
         if: github.ref_type == 'tag'
+        env:
+          NETCUP_HOST: 159.195.138.135
+          ORACLE_HOST: 64.181.243.113
         run: |
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
-          docker buildx build --pull --file docker/Dockerfile \
-            --target runtime \
-            --platform linux/amd64,linux/arm64 \
-            --provenance=mode=max --sbom=true \
-            --tag "ghcr.io/eqproxy/eqproxy:${VERSION}-candidate" --push .
+          SHA="${GITHUB_SHA}"
+          b64=$(base64 -w0 .github/scripts/native-build.sh)
+          refs=""
+          for arch in amd64 arm64; do
+            if [ "$arch" = amd64 ]; then
+              host="$NETCUP_HOST"; key="$HOME/.ssh/netcup"; user=root
+            else
+              host="$ORACLE_HOST"; key="$HOME/.ssh/oracle"; user=ubuntu
+            fi
+            printf '%s\n' "${{ secrets.GITHUB_TOKEN }}" | ssh -i "$key" \
+              -o StrictHostKeyChecking=accept-new -o BatchMode=yes "$user@$host" \
+              "echo $b64 | base64 -d > /tmp/nb.sh; bash /tmp/nb.sh build-image $VERSION $SHA $arch ${{ github.repository_owner }}" \
+              | tee "/tmp/native-image-$arch.log"
+            grep -q "^DIGEST $arch sha256:" "/tmp/native-image-$arch.log" \
+              || { echo "the $arch native build returned no digest"; exit 1; }
+            refs="$refs ghcr.io/eqproxy/eqproxy:${VERSION}-candidate-${arch}"
+          done
+          docker buildx imagetools create \
+            -t "ghcr.io/eqproxy/eqproxy:${VERSION}-candidate" $refs
 
       - name: Record the candidate index digest
         if: github.ref_type == 'tag'
@@ -537,12 +621,24 @@ jobs:
           echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
           echo "candidate index: $REF@sha256:$DIGEST"
 
+      # Signed build provenance (EXT-M-12) for the exact index digest that
+      # Scout scans and the promotion below turns into :VERSION/:latest. The
+      # attestation is signed through GitHub's OIDC identity, so a consumer
+      # can verify it with `gh attestation verify oci://...` instead of
+      # trusting the tag. It runs only on a tag, like every registry step.
+      - name: Attest the candidate image (signed provenance)
+        if: github.ref_type == 'tag'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/eqproxy/eqproxy
+          subject-digest: sha256:${{ steps.candidate.outputs.digest }}
+
       # Scout needs an authenticated Docker Hub account to index the image.
       # Same secrets as the mirror step below; the gate only exists on the
       # path that can actually publish.
       - name: Log in to Docker Hub (Scout indexing and mirror)
         if: github.ref_type == 'tag'
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -557,7 +653,7 @@ jobs:
         if: github.ref_type == 'tag'
         run: |
           set -euo pipefail
-          curl -fsSL https://raw.githubusercontent.com/docker/scout-cli/main/install.sh \
+          curl -fsSL https://raw.githubusercontent.com/docker/scout-cli/c7ac4ce317eafa536bf2421d1c223908e2200dce/install.sh \
             | sh -s -- v1.25.0
           docker scout version
 
@@ -589,177 +685,55 @@ jobs:
             echo "scout: no critical or high vulnerability on linux/$arch"
           done
 
-      - name: Verify image artifact on both architectures (version + config gate + live traffic)
+      - name: Verify the candidate image on both architectures (native)
         if: github.ref_type == 'tag'
+        env:
+          NETCUP_HOST: 159.195.138.135
+          ORACLE_HOST: 64.181.243.113
         run: |
           set -euo pipefail
-          VER=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          GOOD_CONFIG='schema_version = 1
-          [listener.web]
-          listen = "127.0.0.1:0"
-          backend = "api"
-          [backend.api]
-          server = "127.0.0.1:9"
-          '
-          fail() { printf 'release FAILED: %s\n' "$*" >&2; exit 1; }
-          log() { printf '==> %s\n' "$*"; }
-          verify_live_container() {
-            local verdict="$1" proxy_image="$2"; shift 2
-            local net="eqrel-net"
-            log "E2E $proxy_image: live proxied traffic ($verdict)"
-            docker network create --subnet 172.22.0.0/24 "$net" >/dev/null
-            docker run -d --network "$net" --ip 172.22.0.10 --name eqrel-back \
-              nginx:alpine >/dev/null
-            sleep 2
-            cat > /tmp/e2e-proxy.toml <<'EOF'
-          schema_version = 1
-          [listener.web]
-          listen = "0.0.0.0:18082"
-          mode = "http"
-          backend = "api"
-          [backend.api]
-          server = "172.22.0.10:80"
-          EOF
-            docker run -d --network "$net" --ip 172.22.0.20 --name eqrel-prox \
-              -p 18082:18082 "$@" \
-              -v /tmp/e2e-proxy.toml:/c.toml:ro \
-              "$proxy_image" run --config /c.toml >/dev/null
-            sleep 4
-            local code
-            code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18082/)"
-            docker rm -f eqrel-prox eqrel-back >/dev/null
-            docker network rm "$net" >/dev/null
-            [ "$code" = "200" ] || fail "$proxy_image live traffic HTTP $code ($verdict)"
-            log "E2E $proxy_image: live traffic OK ($verdict)"
-          }
           VERSION="${GITHUB_REF_NAME#v}"
-          image="ghcr.io/eqproxy/eqproxy:${VERSION}-candidate"
+          b64=$(base64 -w0 .github/scripts/native-build.sh)
           for arch in amd64 arm64; do
-            log "E2E $image (linux/$arch): --version"
-            docker run --rm --platform "linux/$arch" "$image" --version \
-              | grep -q "eqproxy $VER" \
-              || fail "$image linux/$arch reports wrong version"
-            log "E2E $image (linux/$arch): validate accepts good config"
-            printf '%s' "$GOOD_CONFIG" | docker run --rm -i --platform "linux/$arch" "$image" \
-              config validate --config /dev/stdin \
-              | grep -q "config OK: 1 listener(s), 1 backend(s)" \
-              || fail "$image linux/$arch validate happy path"
-            # v0.7.0 serves h2 on an http listener, so the gate accepts
-            # alpn = ["h2"] there (v0.6.3 rejected it). The negative check
-            # stays with the coding that is still reserved: h3 belongs to the
-            # QUIC endpoint and must not appear on the TCP table.
-            log "E2E $image (linux/$arch): validate accepts alpn = [\"h2\"]"
-            openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
-              -subj "/CN=localhost" -keyout /tmp/e2e-k.pem -out /tmp/e2e-c.pem >/dev/null 2>&1
-            chmod 0644 /tmp/e2e-c.pem /tmp/e2e-k.pem
-            cat > /tmp/e2e-h2.toml <<'EOF'
-          schema_version = 1
-          [listener.web]
-          listen = "127.0.0.1:0"
-          mode = "http"
-          backend = "api"
-          [listener.web.tls]
-          cert = "/c.pem"
-          key = "/k.pem"
-          alpn = ["h2"]
-          [backend.api]
-          server = "127.0.0.1:9"
-          EOF
-            h2_out="$(docker run --rm --platform "linux/$arch" \
-              -v /tmp/e2e-h2.toml:/h2.toml:ro \
-              -v /tmp/e2e-c.pem:/c.pem:ro -v /tmp/e2e-k.pem:/k.pem:ro \
-              "$image" config validate --config /h2.toml 2>&1)" \
-              || fail "$image linux/$arch rejected alpn = [\"h2\"]: $h2_out"
-            case "$h2_out" in
-              "config OK: 1 listener(s), 1 backend(s)"*) ;;
-              *) fail "$image linux/$arch alpn h2 acceptance printed: $h2_out" ;;
-            esac
-            log "E2E $image (linux/$arch): validate rejects alpn = [\"h3\"] on TCP"
-            sed 's/alpn = \["h2"\]/alpn = ["h3"]/' /tmp/e2e-h2.toml > /tmp/e2e-h3.toml
-            set +e
-            h3_out="$(docker run --rm --platform "linux/$arch" \
-              -v /tmp/e2e-h3.toml:/h3.toml:ro \
-              -v /tmp/e2e-c.pem:/c.pem:ro -v /tmp/e2e-k.pem:/k.pem:ro \
-              "$image" config validate --config /h3.toml 2>&1)"
-            h3_status=$?
-            set -e
-            [ "$h3_status" = "1" ] \
-              || fail "$image linux/$arch accepted alpn = [\"h3\"] on TCP (exit $h3_status)"
-            case "$h3_out" in
-              *'belongs to the QUIC endpoint'*) ;;
-              *) fail "$image linux/$arch h3 rejection lacks the cause: $h3_out" ;;
-            esac
-            # config apply used to fail with "Permission denied" because the
-            # state directory resolved to / under this unprivileged image.
-            log "E2E $image (linux/$arch): config apply writes state"
-            cat > /tmp/e2e-apply.toml <<'EOF'
-          schema_version = 1
-          [listener.web]
-          listen = "127.0.0.1:0"
-          backend = "api"
-          [backend.api]
-          server = "127.0.0.1:9"
-          EOF
-            # Capture the output instead of piping into `grep -q`: apply
-            # keeps printing the plan after "applied:", grep closes the pipe
-            # on its first match and `pipefail` then fails the step.
-            apply_out="$(docker run --rm --platform "linux/$arch" \
-              -v /tmp/e2e-apply.toml:/c.toml:ro "$image" \
-              config apply --config /c.toml)" \
-              || fail "$image linux/$arch config apply"
-            case "$apply_out" in
-              *applied:*) ;;
-              *) fail "$image linux/$arch config apply printed: $apply_out" ;;
-            esac
-            verify_live_container "image artifact, linux/$arch" "$image" \
-              --platform "linux/$arch"
+            if [ "$arch" = amd64 ]; then
+              host="$NETCUP_HOST"; key="$HOME/.ssh/netcup"; user=root
+            else
+              host="$ORACLE_HOST"; key="$HOME/.ssh/oracle"; user=ubuntu
+            fi
+            ssh -i "$key" -o StrictHostKeyChecking=accept-new -o BatchMode=yes "$user@$host" \
+              "echo $b64 | base64 -d > /tmp/nb.sh; bash /tmp/nb.sh journeys $VERSION $arch ghcr.io/eqproxy/eqproxy:${VERSION}-candidate-${arch}"
           done
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: github.ref_type == 'tag'
         with:
           name: scout-reports
           path: scout/SCOUT-*.md
           if-no-files-found: error
 
-      # Admin plane (v0.8, B-H14; ADR-0022/ADR-0023): the socket's POSIX ACL,
-      # its mode, its group and the peer-uid allowlist are only worth
-      # anything if the kernel enforces them, so the binary of the candidate
-      # image is put in front of four real uids on **each** architecture —
-      # owner, a user admitted only by the ACL, a member of the socket group
-      # and an outsider — and the ACL is then emptied with a SIGHUP to prove
-      # the named user loses access without the mode changing.
-      # The journey asserts every observation and exits 1 on a mismatch (a
-      # control run naming the outsider fails it locally, so its green is not
-      # vacuous). `set -euo pipefail` stops the job right here: the promotion
-      # below never runs, so no tag can point at a digest whose admin socket
-      # admits the wrong users. The image runs as uid 65532 without `setpriv`
-      # or `getfacl`, so the binary is extracted and exercised in a Debian
-      # container of the same platform — the artifact under test is still the
-      # bytes of the scanned image, and their sha256 is printed.
-      - name: Admin socket ACL E2E on both architectures (B-H14)
+      # Admin plane (v0.8, B-H14; ADR-0022/ADR-0023) on both native servers:
+      # the socket's POSIX ACL, mode, group and peer-uid allowlist are only
+      # worth anything if the kernel enforces them, so the binary of the
+      # scanned image is extracted and run in front of real uids on the host
+      # that owns the architecture. The journey exits 1 on a mismatch.
+      - name: Admin socket ACL E2E on both architectures (native, B-H14)
         if: github.ref_type == 'tag'
+        env:
+          NETCUP_HOST: 159.195.138.135
+          ORACLE_HOST: 64.181.243.113
         run: |
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
-          image="ghcr.io/eqproxy/eqproxy:${VERSION}-candidate"
-          fail() { printf 'release FAILED: %s\n' "$*" >&2; exit 1; }
-          log() { printf '==> %s\n' "$*"; }
+          SHA="${GITHUB_SHA}"
+          b64=$(base64 -w0 .github/scripts/native-build.sh)
           for arch in amd64 arm64; do
-            docker pull -q --platform "linux/$arch" "$image" >/dev/null \
-              || fail "pull $image linux/$arch"
-            work="$(mktemp -d)"
-            container="$(docker create --platform "linux/$arch" "$image")"
-            docker cp "$container:/opt/eqproxy" "$work/eqproxy" >/dev/null \
-              || fail "extract /opt/eqproxy from $image linux/$arch"
-            docker rm "$container" >/dev/null
-            log "admin ACL E2E (linux/$arch): binary sha256 $(sha256sum "$work/eqproxy" | cut -d' ' -f1)"
-            docker run --rm --platform "linux/$arch" \
-              -v "$work/eqproxy:/opt/eqproxy:ro" \
-              -v "$GITHUB_WORKSPACE/.github/scripts/admin-unix-acl-e2e.sh:/journey.sh:ro" \
-              debian:bookworm-slim bash /journey.sh \
-              || fail "admin socket ACL journey on linux/$arch"
-            rm -rf "$work"
+            if [ "$arch" = amd64 ]; then
+              host="$NETCUP_HOST"; key="$HOME/.ssh/netcup"; user=root
+            else
+              host="$ORACLE_HOST"; key="$HOME/.ssh/oracle"; user=ubuntu
+            fi
+            ssh -i "$key" -o StrictHostKeyChecking=accept-new -o BatchMode=yes "$user@$host" \
+              "echo $b64 | base64 -d > /tmp/nb.sh; bash /tmp/nb.sh admin-acl $SHA $arch ghcr.io/eqproxy/eqproxy:${VERSION}-candidate-${arch}"
           done
 
       # Promotion by digest: the tags point at the exact index Scout scanned
@@ -808,153 +782,55 @@ jobs:
           done
           docker buildx imagetools inspect "ghcr.io/eqproxy/eqproxy:$VERSION"
 
-      # What the candidate E2E proved is the bytes before promotion. This
-      # replays the same journeys on the image a user actually pulls, from
-      # both registries and on both architectures: a tag that resolves to the
-      # scanned digest is not proof that the published image runs.
-      - name: Re-pull the published image and replay the journeys (2 registries × 2 architectures)
+      - name: Re-pull and replay the published image on both native servers
         if: github.ref_type == 'tag'
+        env:
+          NETCUP_HOST: 159.195.138.135
+          ORACLE_HOST: 64.181.243.113
         run: |
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
-          INDEX="${{ steps.candidate.outputs.digest }}"
-          fail() { printf 'release FAILED: %s\n' "$*" >&2; exit 1; }
-          log() { printf '==> %s\n' "$*"; }
-          cat > /tmp/published-h2.toml <<'EOF'
-          schema_version = 1
-          [listener.web]
-          listen = "127.0.0.1:0"
-          mode = "http"
-          backend = "api"
-          [listener.web.tls]
-          cert = "/c.pem"
-          key = "/k.pem"
-          alpn = ["h2"]
-          [backend.api]
-          server = "127.0.0.1:9"
-          EOF
-          cat > /tmp/published-apply.toml <<'EOF'
-          schema_version = 1
-          [listener.web]
-          listen = "127.0.0.1:0"
-          backend = "api"
-          [backend.api]
-          server = "127.0.0.1:9"
-          EOF
-          # A real certificate: since v0.7.0 the gate accepts alpn = ["h2"]
-          # on an http listener, so validation reaches the files.
-          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
-            -subj "/CN=localhost" -keyout /tmp/pub-k.pem -out /tmp/pub-c.pem >/dev/null 2>&1
-          chmod 0644 /tmp/pub-c.pem /tmp/pub-k.pem
-          verify_published() {
-            local ref="$1" arch="$2" net="$3" subnet="$4"
-            local repo="${ref%:*}" image
-            log "re-pull $ref (linux/$arch)"
-            # A platform pull by tag is not deterministic: when the tag
-            # already resolves to the index, the daemon may keep the image it
-            # had for the other architecture. Resolve the linux/$arch
-            # manifest from the raw index and pull that digest, so the bytes
-            # that run are exactly the ones Scout scanned.
-            raw_index="$(docker buildx imagetools inspect --raw "$ref")" \
-              || fail "inspect $ref"
-            got_index="$(printf '%s' "$raw_index" | sha256sum | cut -d' ' -f1)"
-            [ "$got_index" = "$INDEX" ] \
-              || fail "$ref resolves to sha256:$got_index, not the scanned sha256:$INDEX"
-            platform_digest="$(printf '%s' "$raw_index" \
-              | jq -r --arg arch "$arch" '.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest' \
-              | head -1)"
-            [ -n "$platform_digest" ] || fail "$ref has no linux/$arch manifest"
-            image="$repo@$platform_digest"
-            log "re-pull $image (linux/$arch)"
-            docker pull -q --platform "linux/$arch" "$image" >/dev/null \
-              || fail "docker pull $image"
-            docker run --rm --platform "linux/$arch" "$image" --version \
-              | grep -q "eqproxy $VERSION" \
-              || fail "$ref linux/$arch reports the wrong version"
-            h2_out="$(docker run --rm --platform "linux/$arch" \
-              -v /tmp/published-h2.toml:/h2.toml:ro \
-              -v /tmp/pub-c.pem:/c.pem:ro -v /tmp/pub-k.pem:/k.pem:ro \
-              "$image" config validate --config /h2.toml 2>&1)" \
-              || fail "$ref linux/$arch rejected alpn = [\"h2\"]: $h2_out"
-            case "$h2_out" in
-              "config OK: 1 listener(s), 1 backend(s)"*) ;;
-              *) fail "$ref linux/$arch alpn h2 acceptance printed: $h2_out" ;;
-            esac
-            sed 's/alpn = \["h2"\]/alpn = ["h3"]/' /tmp/published-h2.toml > /tmp/published-h3.toml
-            set +e
-            h3_out="$(docker run --rm --platform "linux/$arch" \
-              -v /tmp/published-h3.toml:/h3.toml:ro \
-              -v /tmp/pub-c.pem:/c.pem:ro -v /tmp/pub-k.pem:/k.pem:ro \
-              "$image" config validate --config /h3.toml 2>&1)"
-            h3_status=$?
-            set -e
-            [ "$h3_status" = "1" ] \
-              || fail "$ref linux/$arch accepted alpn = [\"h3\"] on TCP (exit $h3_status)"
-            case "$h3_out" in
-              *'belongs to the QUIC endpoint'*) ;;
-              *) fail "$ref linux/$arch h3 rejection lacks the cause: $h3_out" ;;
-            esac
-            apply_out="$(docker run --rm --platform "linux/$arch" \
-              -v /tmp/published-apply.toml:/c.toml:ro "$image" \
-              config apply --config /c.toml)" \
-              || fail "$ref linux/$arch config apply"
-            case "$apply_out" in
-              *applied:*) ;;
-              *) fail "$ref linux/$arch config apply printed: $apply_out" ;;
-            esac
-            log "re-pull $ref (linux/$arch): live proxied traffic"
-            docker network create --subnet "$subnet" "$net" >/dev/null
-            docker run -d --network "$net" --ip "${subnet%.0/24}.10" --name "$net-back" \
-              nginx:alpine >/dev/null
-            sleep 2
-            cat > /tmp/published-live.toml <<LIVE
-          schema_version = 1
-          [listener.web]
-          listen = "0.0.0.0:18084"
-          mode = "http"
-          backend = "api"
-          [backend.api]
-          server = "${subnet%.0/24}.10:80"
-          LIVE
-            docker run -d --network "$net" --ip "${subnet%.0/24}.20" --name "$net-prox" \
-              -p 18084:18084 --platform "linux/$arch" \
-              -v /tmp/published-live.toml:/c.toml:ro "$image" run --config /c.toml >/dev/null
-            sleep 4
-            local code
-            code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18084/)"
-            docker rm -f "$net-prox" "$net-back" >/dev/null
-            docker network rm "$net" >/dev/null
-            [ "$code" = "200" ] || fail "$ref linux/$arch live traffic HTTP $code"
-            log "published $ref linux/$arch: version, digest, h2 gate, config apply and live traffic OK"
-          }
-          i=0
-          for ref in "ghcr.io/eqproxy/eqproxy:$VERSION" "exyonq/eqproxy:$VERSION"; do
+          b64=$(base64 -w0 .github/scripts/native-build.sh)
+          for registry in ghcr.io/eqproxy/eqproxy exyonq/eqproxy; do
             for arch in amd64 arm64; do
-              i=$((i + 1))
-              verify_published "$ref" "$arch" "eqpub-$i" "172.23.$i.0/24"
+              if [ "$arch" = amd64 ]; then
+                host="$NETCUP_HOST"; key="$HOME/.ssh/netcup"; user=root
+              else
+                host="$ORACLE_HOST"; key="$HOME/.ssh/oracle"; user=ubuntu
+              fi
+              ssh -i "$key" -o StrictHostKeyChecking=accept-new -o BatchMode=yes "$user@$host" \
+                "echo $b64 | base64 -d > /tmp/nb.sh; bash /tmp/nb.sh replay $VERSION $arch $registry:${VERSION}"
             done
           done
 
-      - name: Build multi-arch image (dry run, no push)
+      - name: Build the image locally (dry run, native amd64 only)
         if: github.ref_type != 'tag'
         run: |
           set -euo pipefail
           # A branch name may contain `/`, which is not valid in a Docker
           # tag; the dry run gets a valid, clearly non-release tag.
           VERSION="dryrun-${GITHUB_SHA::12}"
-          TAGS="--tag ghcr.io/eqproxy/eqproxy:$VERSION"
-          case "$VERSION" in *-*) ;; *) TAGS="$TAGS --tag ghcr.io/eqproxy/eqproxy:latest" ;; esac
-          docker buildx build --pull --file docker/Dockerfile \
-            --target runtime \
-            --platform linux/amd64,linux/arm64 \
-            --provenance=mode=max --sbom=true \
-            $TAGS .
+          BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           # A dry run publishes nothing, but the image must still be shown to
           # work: load the native build and run it (Scout and the arm64 E2E
           # need a registry reference, so they stay tag-only).
           docker buildx build --pull --file docker/Dockerfile --target runtime \
-            --platform linux/amd64 --tag eqproxy-dryrun:ci --load .
+            --platform linux/amd64 --tag eqproxy-dryrun:ci --load \
+            --build-arg VERSION="$VERSION" \
+            --build-arg VCS_REF="$GITHUB_SHA" \
+            --build-arg BUILD_DATE="$BUILD_DATE" \
+            --build-arg SOURCE_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
           VER=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           docker run --rm eqproxy-dryrun:ci --version | grep -q "eqproxy $VER" \
             || { echo "dry-run image reports the wrong version"; exit 1; }
-          echo "dry-run image: eqproxy $VER"
+          LABELS=$(docker image inspect --format '{{json .Config.Labels}}' eqproxy-dryrun:ci)
+          echo "$LABELS" | grep -q '"org.opencontainers.image.version":"'"$VERSION"'"' \
+            || { echo "dry-run image has no project version label"; exit 1; }
+          echo "$LABELS" | grep -q '"org.opencontainers.image.revision":"'"$GITHUB_SHA"'"' \
+            || { echo "dry-run image has no project revision label"; exit 1; }
+          echo "$LABELS" | grep -q '"org.opencontainers.image.source":' \
+            || { echo "dry-run image has no project source label"; exit 1; }
+          HEALTH=$(docker image inspect --format '{{json .Config.Healthcheck}}' eqproxy-dryrun:ci)
+          echo "$HEALTH" | grep -q 'healthcheck' \
+            || { echo "dry-run image has no healthcheck"; exit 1; }
+          echo "dry-run image: eqproxy $VER, OCI metadata and healthcheck present"

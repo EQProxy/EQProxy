@@ -1,6 +1,6 @@
 //! Reference-proxy configuration import (Phase 8, CE6/Q9/CE8).
 //!
-//! Converts an nginx, HAProxy, ingress-nginx or Envoy configuration into the
+//! Converts an nginx, `HAProxy`, ingress-nginx or Envoy configuration into the
 //! canonical `eqproxy.toml` and a Markdown report that classifies **every**
 //! directive of the source as one of three outcomes:
 //!
@@ -8,7 +8,7 @@
 //!   written to the output;
 //! - **revisar** — an approximation, a cosmetic difference or a global
 //!   directive: the operator must read it, nothing was invented;
-//! - **rechazado** — EQProxy has no equivalent today (or the source value is
+//! - **rechazado** — `EQProxy` has no equivalent today (or the source value is
 //!   untranslatable); the directive is named with what is lost.
 //!
 //! Two properties are enforced by construction rather than promised:
@@ -17,7 +17,7 @@
 //!    classification; [`Conv::touch`] fails the import for a directive that
 //!    produced none, so a forgotten `continue` is a hard error, not a hole in
 //!    the report. The report prints the counts it walked and it classified.
-//! 2. **The output is a valid EQProxy configuration.** The generated TOML is
+//! 2. **The output is a valid `EQProxy` configuration.** The generated TOML is
 //!    parsed and semantically checked with this crate's own parser and
 //!    validator ([`crate::parse_str`] + [`crate::validate::check`]) before it
 //!    is returned: the importer can never hand back a file the product would
@@ -31,15 +31,15 @@ mod haproxy;
 mod ingress;
 mod nginx;
 mod report;
+#[cfg(test)]
+mod security;
 mod yaml;
 
-pub use report::report_with_paths;
+pub use report::{emit_toml, report_with_paths};
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
-
-pub use report::emit_toml;
 
 /// Source configuration dialect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +48,18 @@ pub enum Source {
     Haproxy,
     Ingress,
     Envoy,
+}
+
+/// Options for [`convert_with_options`].
+///
+/// `include_root` enables nginx `include` expansion. Relative include paths
+/// (and glob patterns) are resolved against it; absolute paths are read as
+/// written. Without it, `include` remains a manual review item, exactly as in
+/// [`convert`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ImportOptions<'a> {
+    /// Base directory for relative nginx `include` paths.
+    pub include_root: Option<&'a Path>,
 }
 
 impl Source {
@@ -107,10 +119,17 @@ impl Source {
     }
 }
 
-/// Severity of one classification. The three outcomes of the report are
-/// [`Self::Done`] (convertido), [`Self::Info`]/[`Self::Review`] (revisar) and
+/// Severity of one classification. The outcomes of the report are
+/// [`Self::Done`] (convertido), [`Self::Degraded`] (convertido, pero con menos
+/// seguridad que la fuente), [`Self::Info`]/[`Self::Review`] (revisar) and
 /// [`Self::Gap`]/[`Self::Rejected`] (rechazado).
+///
+/// `#[non_exhaustive]` because the classification is a contract that grows: a
+/// future importer learns to name a new outcome and adds a variant. Readers
+/// outside this crate must leave a wildcard arm; within it, matches stay
+/// exhaustive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
 pub enum Severity {
     /// Converted into a schema field.
     Done,
@@ -118,10 +137,52 @@ pub enum Severity {
     Info,
     /// Approximation or cosmetic difference: read it before switching.
     Review,
-    /// EQProxy has no equivalent for this directive today.
+    /// `EQProxy` has no equivalent for this directive today.
     Gap,
     /// The source value cannot be translated as written.
     Rejected,
+    /// The conversion keeps the directive's effect, but with weaker semantics
+    /// than the source declared. Always carries a [`Degradation`], so a lost
+    /// security property never reads as `Done`.
+    ///
+    /// Appended after the older variants so their discriminants and their
+    /// `Ord` positions do not move (N-2).
+    Degraded,
+}
+
+/// The security property a conversion kept from its source and the one it did
+/// not: the mandatory reason of a [`Severity::Degraded`] classification.
+///
+/// The reason is a closed type rather than free text, so a degraded directive
+/// cannot be filed without naming what was lost.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Degradation {
+    /// The source authenticated itself to the origin with a client
+    /// certificate; `[backend.*.tls]` has no field for one.
+    ClientCertificate,
+    /// The source fixed the TLS versions of the origin connection.
+    ProtocolPolicy,
+    /// The source fixed the cipher suites of the origin connection.
+    CipherPolicy,
+    /// The source bounded the length of the certificate chain it accepts.
+    VerifyDepth,
+    /// Two paths share one backend with different TLS identities: one of them
+    /// now verifies a name its own source never declared.
+    IdentityRelaxed,
+}
+
+impl std::fmt::Display for Degradation {
+    /// The lost property, as the label a report row starts with.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::ClientCertificate => "certificado de cliente (mTLS)",
+            Self::ProtocolPolicy => "política de versiones TLS",
+            Self::CipherPolicy => "política de cifrados",
+            Self::VerifyDepth => "profundidad de verificación",
+            Self::IdentityRelaxed => "identidad TLS compartida",
+        })
+    }
 }
 
 /// One classified source directive.
@@ -142,11 +203,12 @@ pub struct Note {
 pub struct Counts {
     /// Directives with an equivalent field.
     pub converted: usize,
-    /// Non-blocking notes: `Review` (approximation, cosmetic, global) **and**
-    /// `Info` (walked, no translation needed). The report header prints this
-    /// as «con aviso» and the detail sections break it down per severity.
+    /// Non-blocking notes: `Review` (approximation, cosmetic, global),
+    /// `Info` (walked, no translation needed) **and** `Degraded` (kept with
+    /// less security than the source). This is the report's «revisar» column;
+    /// the header prints the `Degraded` subtotal apart from the rest.
     pub review: usize,
-    /// Directives EQProxy cannot serve today.
+    /// Directives `EQProxy` cannot serve today.
     pub rejected: usize,
 }
 
@@ -193,8 +255,11 @@ struct Server {
     addr: String,
     weight: u32,
     backup: bool,
-    /// HAProxy `server … maxconn` (B-H16); `0` = no per-server cap.
+    /// `HAProxy` `server … maxconn` (B-H16); `0` = no per-server cap.
     maxconn: u32,
+    /// `HAProxy` `server … source <ip>` (ADR-0043): local source address of
+    /// this server's outbound socket; the schema holds it per server.
+    source: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -250,12 +315,35 @@ struct ListenerTls {
     /// Highest accepted version (B-N16/B-I16); `None` = TLS 1.3.
     max_version: Option<&'static str>,
     client_ca: Option<String>,
+    /// Additional certificates selected by SNI, one per vhost
+    /// (`[listener.*.tls].certs[]`).
+    certs: Vec<SniCertIr>,
+}
+
+/// One `[[listener.*.tls.certs]]` entry: a certificate plus the SNI names
+/// (exact or `*.domain`) from the vhost that declared it.
+#[derive(Debug, Clone, Default)]
+struct SniCertIr {
+    cert: String,
+    key: String,
+    names: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default)]
 struct HeaderOp {
     name: String,
     value: String,
+}
+
+/// One request-header condition in the import IR. The fields mirror
+/// `eqproxy_core::rules::HeaderSpec`: exactly one of `exact`, `regex` or
+/// `present` is set.
+#[derive(Debug, Clone, Default)]
+struct HeaderCondition {
+    name: String,
+    exact: Option<String>,
+    regex: Option<String>,
+    present: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -265,7 +353,12 @@ struct Rule {
     path_prefix: Option<String>,
     path: Option<String>,
     host: Option<String>,
+    host_prefix: Option<String>,
     host_regex: Option<String>,
+    /// nginx `server_name` precedence (exact, leading wildcard, trailing
+    /// wildcard, regex); not emitted. Other converters leave the default.
+    host_rank: HostRank,
+    headers: Vec<HeaderCondition>,
     methods: Vec<String>,
     ip: Vec<String>,
     set_headers: Vec<HeaderOp>,
@@ -281,23 +374,41 @@ struct Rule {
     rewrite_prefix: Option<String>,
 }
 
-#[derive(Debug, Clone, Default)]
+/// Matching precedence of a `server_name` pattern. `Reverse` makes the
+/// longest wildcard sort first, as nginx does.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum HostRank {
+    Exact,
+    LeadingWildcard(std::cmp::Reverse<usize>),
+    TrailingWildcard(std::cmp::Reverse<usize>),
+    Regex(usize),
+    #[default]
+    CatchAll,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct ErrorPageIr {
     codes: Vec<u16>,
     file: Option<String>,
     body: Option<String>,
-    /// HAProxy `errorloc`: a 3xx redirect instead of a body.
+    /// `HAProxy` `errorloc`: a 3xx redirect instead of a body.
     location: Option<String>,
     raw: bool,
     status: Option<u16>,
     intercept: bool,
 }
 
+// The IR mirrors the TOML surface one field per key; grouping the switches
+// would break that correspondence.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Default)]
 struct Listener {
     listen: String,
     mode: String,
-    backend: String,
+    backend: Option<String>,
+    /// Default 3xx for a redirect-only listener (nginx server-level
+    /// `return`): status and `Location` template.
+    redirect: Option<(Option<u16>, String)>,
     maxconn: u32,
     connect_timeout: Option<String>,
     idle_timeout: Option<String>,
@@ -321,7 +432,26 @@ impl Listener {
         Self {
             listen: listen.into(),
             mode: mode.to_owned(),
-            backend: backend.into(),
+            backend: Some(backend.into()),
+            // The schema default; the emitter omits it while it stays 1024.
+            maxconn: 1024,
+            ..Self::default()
+        }
+    }
+
+    /// A listener whose fallback is a local redirect, so it needs no
+    /// backend at all (nginx `server { return 301 …; }`).
+    fn redirect(
+        listen: impl Into<String>,
+        mode: &str,
+        status: Option<u16>,
+        location: impl Into<String>,
+    ) -> Self {
+        Self {
+            listen: listen.into(),
+            mode: mode.to_owned(),
+            backend: None,
+            redirect: Some((status, location.into())),
             // The schema default; the emitter omits it while it stays 1024.
             maxconn: 1024,
             ..Self::default()
@@ -399,6 +529,36 @@ impl Conv {
         self.note(Severity::Review, directive, context, message);
     }
 
+    /// Records a conversion that is weaker than its source.
+    ///
+    /// `lost` names the security property that did not survive, so the note
+    /// always carries a reason; `detail` says which source values were lost.
+    fn degraded(
+        &mut self,
+        units: usize,
+        directive: impl Into<String>,
+        context: &str,
+        lost: Degradation,
+        detail: impl Into<String>,
+    ) {
+        self.walked += units;
+        let detail = detail.into();
+        self.note(
+            Severity::Degraded,
+            directive,
+            context,
+            format!("{lost}: {detail}"),
+        );
+    }
+
+    /// Directives emitted with less security than their source declared.
+    fn degraded_count(&self) -> usize {
+        self.notes
+            .iter()
+            .filter(|note| note.severity == Severity::Degraded)
+            .count()
+    }
+
     fn gap(
         &mut self,
         units: usize,
@@ -440,7 +600,7 @@ impl Conv {
         for note in &self.notes {
             match note.severity {
                 Severity::Done => counts.converted += 1,
-                Severity::Info | Severity::Review => counts.review += 1,
+                Severity::Info | Severity::Review | Severity::Degraded => counts.review += 1,
                 Severity::Gap | Severity::Rejected => counts.rejected += 1,
             }
         }
@@ -475,6 +635,13 @@ impl Conv {
 
     fn add_backend(&mut self, name: String, backend: Backend) {
         self.backends.insert(name, backend);
+    }
+
+    /// Mutable access to a backend the importer already created, so a later
+    /// directive (`proxy_ssl_*`, EXT-H-04) can complete what `proxy_pass`
+    /// started without building a second copy of the backend.
+    fn backend_mut(&mut self, name: &str) -> Option<&mut Backend> {
+        self.backends.get_mut(name)
     }
 
     fn add_listener(&mut self, name: String, listener: Listener) {
@@ -534,7 +701,7 @@ pub fn sanitize_name(name: &str) -> String {
 /// Converts a reference duration to the `eqproxy.toml` spelling
 /// (`<integer><ms|s|m|h>`).
 ///
-/// nginx: a bare number is seconds. HAProxy: a bare number is milliseconds.
+/// nginx: a bare number is seconds. `HAProxy`: a bare number is milliseconds.
 /// Anything else (`10m30s`, `1d`) is summed when every part is recognised and
 /// reviewed with a note reading it, never guessed.
 fn convert_duration(
@@ -576,8 +743,7 @@ fn convert_duration(
         let Ok(value) = digits.parse::<f64>() else {
             break;
         };
-        let factor: u64 = match unit {
-            "ms" => 1,
+        let factor: u32 = match unit {
             "s" => 1_000,
             "m" => 60_000,
             "h" => 3_600_000,
@@ -591,7 +757,7 @@ fn convert_duration(
         // and the existing «no reconocida» review below rejects it (fuzz run
         // 44235938866, artifact `crash-4e019cfb…`, where the cast saturated to
         // `u64::MAX` and the next addition overflowed).
-        let millis = value * factor as f64;
+        let millis = value * f64::from(factor);
         if !millis.is_finite() || millis >= MAX_MS {
             break;
         }
@@ -654,7 +820,7 @@ pub fn is_addr(value: &str) -> bool {
 /// Normalises a bind/server address to `IP:PORT`, `HOSTNAME:PORT` or
 /// `unix:/absolute/path` (ADR-0043).
 ///
-/// EQProxy accepts literal IPs and hostnames (resolved in the background,
+/// `EQProxy` accepts literal IPs and hostnames (resolved in the background,
 /// B-H13) and, as a **backend** target, a filesystem Unix socket. A listener
 /// still cannot be a Unix socket (`allow_unix = false`), and `fd@` has no
 /// equivalent: both are rejected with their cause. A missing port is filled
@@ -804,7 +970,62 @@ fn toml_key(name: &str) -> String {
 /// Fails when the source cannot be read as that dialect, when it yields no
 /// listener, or when the generated document does not pass this crate's own
 /// parser and validator. Nothing partial is ever returned.
+///
+///# Errors
+///
+///Returns `ImportError` naming the directive and the reason when the source
+///cannot be read or converted.
 pub fn convert(source: Source, text: &str) -> Result<Outcome, ImportError> {
+    convert_with_degraded(source, text).map(|(outcome, _)| outcome)
+}
+
+/// Like [`convert`], with explicit options (currently nginx `include`
+/// expansion).
+///
+///# Errors
+///
+///Returns `ImportError` naming the directive and the reason when the source
+///cannot be read or converted; the options are applied as documented.
+pub fn convert_with_options(
+    source: Source,
+    text: &str,
+    options: ImportOptions<'_>,
+) -> Result<Outcome, ImportError> {
+    convert_with_options_and_degraded(source, text, options).map(|(outcome, _)| outcome)
+}
+
+/// Like [`convert`], plus the directives classified as degraded.
+///
+/// The names come from the same notes the report is rendered from, so a caller
+/// that summarizes the conversion never has to parse its Markdown or depend on
+/// a report section. They are one line each, in report order. The report's
+/// summary count is checked against this list before the conversion returns.
+///
+///# Errors
+///
+///Returns `ImportError` naming the directive and the reason when the source
+///cannot be read or converted.
+pub fn convert_with_degraded(
+    source: Source,
+    text: &str,
+) -> Result<(Outcome, Vec<String>), ImportError> {
+    convert_with_options_and_degraded(source, text, ImportOptions::default())
+}
+
+/// Like [`convert_with_degraded`], with explicit options.
+///
+/// `include_root` is only meaningful for nginx; passing it for another
+/// dialect is an error rather than silently reading files it would never use.
+///
+///# Errors
+///
+///Returns `ImportError` naming the directive and the reason when the source
+///cannot be read or converted.
+pub fn convert_with_options_and_degraded(
+    source: Source,
+    text: &str,
+    options: ImportOptions<'_>,
+) -> Result<(Outcome, Vec<String>), ImportError> {
     if text.len() > crate::MAX_CONFIG_BYTES {
         return Err(ImportError::new(format!(
             "source configuration too large: {} bytes (maximum {})",
@@ -812,9 +1033,14 @@ pub fn convert(source: Source, text: &str) -> Result<Outcome, ImportError> {
             crate::MAX_CONFIG_BYTES
         )));
     }
+    if options.include_root.is_some() && source != Source::Nginx {
+        return Err(ImportError::new(
+            "--include-root only applies to nginx configurations".to_owned(),
+        ));
+    }
     let mut conv = Conv::new();
     match source {
-        Source::Nginx => nginx::convert(&mut conv, text)?,
+        Source::Nginx => nginx::convert(&mut conv, text, options.include_root)?,
         Source::Haproxy => haproxy::convert(&mut conv, text)?,
         Source::Ingress => ingress::convert(&mut conv, text)?,
         Source::Envoy => envoy::convert(&mut conv, text)?,
@@ -852,12 +1078,17 @@ pub fn convert(source: Source, text: &str) -> Result<Outcome, ImportError> {
         )));
     }
     let counts = conv.classify();
+    let degraded = report::degraded_directives(&conv);
     let report = report::render(source, &conv, counts);
-    Ok(Outcome {
-        toml,
-        report,
-        counts,
-    })
+    report::check_degraded_names(&report, &degraded).map_err(ImportError::new)?;
+    Ok((
+        Outcome {
+            toml,
+            report,
+            counts,
+        },
+        degraded,
+    ))
 }
 
 #[cfg(test)]
@@ -1026,6 +1257,49 @@ mod tests {
         let before = conv.notes.len();
         conv.touch("forgotten", "http", before)
             .expect_err("an unclassified directive must fail the import");
+    }
+
+    #[test]
+    fn the_classifier_counts_every_severity_and_degraded_stays_in_review() {
+        let mut conv = Conv::new();
+        conv.done(1, "a", "x", "convertido");
+        conv.info(1, "b", "x", "informativo");
+        conv.review(1, "c", "x", "revisar");
+        conv.degraded(
+            1,
+            "proxy_ssl_protocols TLSv1.3",
+            "x",
+            Degradation::ProtocolPolicy,
+            "sin min_version en el TOML",
+        );
+        conv.gap(1, "e", "x", "sin equivalente");
+        conv.reject(1, "f", "x", "no traducible");
+
+        let counts = conv.classify();
+        assert_eq!(counts.converted, 1, "only `Done` is a conversion");
+        assert_eq!(
+            counts.review, 3,
+            "`Degraded` belongs to the «revisar» column with `Info`/`Review`"
+        );
+        assert_eq!(counts.rejected, 2, "`Gap` and `Rejected` are refusals");
+        assert_eq!(conv.walked, 6);
+        assert_eq!(
+            conv.notes.len(),
+            conv.walked,
+            "every walked directive produced one classification"
+        );
+        assert_eq!(conv.degraded_count(), 1);
+
+        let degraded = conv
+            .notes
+            .iter()
+            .find(|note| note.severity == Severity::Degraded)
+            .expect("the degraded note is kept");
+        assert!(
+            degraded.message.contains("TLS") && degraded.message.contains("sin min_version"),
+            "a degraded note names the lost property and the detail: {}",
+            degraded.message
+        );
     }
 
     #[test]

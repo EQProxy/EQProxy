@@ -7,12 +7,13 @@ EQProxy — the reverse proxy and load balancer that imports your HAProxy and ng
 ![Status](https://img.shields.io/badge/status-pre--1.0-orange)
 
 **65/65 migration checks** against HAProxy 3.4.6, nginx, ingress-nginx and
-static Envoy 1.34.2 · **31/31** differential cases · **738 tests** across 36
-targets · a single static Linux binary (musl).
+static Envoy 1.34.2 · **31/31** differential cases · **the full workspace
+suite** green — 884 tests, 0 failed, 2 declared `#[ignore]` Docker harnesses —
+and a single static Linux binary (musl).
 
 ```bash
-# 1. Translate the config you already have. The report names every directive
-#    that was converted, needs review or was refused.
+# 1. Translate the config you already have. The summary and the report name
+#    every directive that was converted, needs review, was degraded or refused.
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/w" -w /w \
   exyonq/eqproxy:latest \
   config import --input haproxy.cfg --output eqproxy.toml --report report.md
@@ -27,8 +28,9 @@ docker run --rm -p 8080:8080 -v "$PWD/eqproxy.toml:/etc/eqproxy.toml:ro" \
 ```
 
 `config import` exits **0** on a clean conversion, **2** when the file is valid
-but directives were refused (the report names them), and **1** when nothing was
-written.
+but a directive was refused or converted with less security than the source
+declared (the one-line summary names the degraded directives and the report
+explains each one), and **1** when nothing was written.
 
 ## Why you'd try this
 
@@ -40,19 +42,24 @@ converter refuses what it cannot map and says so.
 **The translation is proven, not claimed.** A Rust harness starts the four
 originals in containers and the `eqproxy` binary natively, all in front of the
 same five echo backends, sends 13 routing cases to each and asserts identical
-status, body and headers: **65/65** checks. The header corpus is another
-**23/23**, with all four implementations asserted and no exclusions.
+status, body and headers: **65/65** checks. The differential corpus adds
+**31/31** cases — routing, header actions, compression, the response cache, an
+error page, TLS and one framing limit — with the single documented HAProxy
+exclusion named in the corpus.
 
-**It tells you why.** `eqproxy explain` traces a request through the rule set
-per listener (`timeout_on_fire` included); `config schema` ships the JSON
-Schema for editor completion; `doctor`, `plan`, `diff`, `apply` and `rollback`
-cover the operational path.
+**It tells you why.** `eqproxy config explain` traces a request through the
+rule set per listener (`timeout_on_fire` included); `config schema` ships the
+JSON Schema for editor completion; `doctor` and the
+`config plan`/`diff`/`apply`/`rollback` commands cover the operational path.
 
 ## Status
 
-**v0.9.4 · pre-1.0 · not production-ready.** The test suite is green across 36
-targets, real HTTP/1.1, HTTP/2 and HTTP/3 dataplanes — but no users outside the
-author yet. Try it on a staging config and tell me what breaks:
+**v0.10.1 · pre-1.0 · not production-ready.** The test suite is green — 917
+tests on macOS arm64 and 918 on Linux amd64 and arm64, 0 failed, 3 declared
+`#[ignore]`/resource harnesses, 42 result blocks — across real HTTP/1.1,
+HTTP/2 and HTTP/3 dataplanes, but no users outside the author yet. The
+published artifact is `v0.10.1` ([release record](docs/release-0.10.1.md)).
+Try it on a staging config and tell me what breaks:
 [KNOWN_GAPS.md](KNOWN_GAPS.md) · [open an issue](https://github.com/EQProxy/EQProxy/issues).
 
 ## What's in it
@@ -74,7 +81,11 @@ release carries two prebuilt Linux binaries — `eqproxy-linux-arm64` and
 `eqproxy-linux-amd64` — the matching sources as
 `eqproxy-<version>-src.tar.gz`, the SBOM of each crate and
 the Docker Scout report of both image architectures, all checked by one
-`SHA256SUMS.txt`. Both images must pass
+`SHA256SUMS.txt`. That file lists every attached asset since v0.10.0 — the two
+binaries, the source tarball, one SBOM per crate and both Scout reports, nine
+entries read back as `9/9 OK` — so one `sha256sum -c` verifies the whole
+download. (The v0.9.5 file listed the two binaries and the source tarball
+only.) Both images must pass
 `docker scout cves --only-severity critical,high --exit-code` on
 `linux/amd64` and `linux/arm64` at **0 critical / 0 high** before the release
 can be promoted; the reports are attached to the release.
@@ -113,6 +124,15 @@ reproducible pull. `docker run` reuses a tag already present locally, so it does
 not prove what a registry serves: run `docker pull` first, or pass
 `--pull=always` to `docker run`, before checking a tag.
 
+The project image carries `org.opencontainers.image.*` labels for its version,
+source, revision, build date, licence and base image, and a `HEALTHCHECK` that
+runs `eqproxy healthcheck`. With `[admin]` configured it probes the
+authenticated `/api/v1/status` endpoint (the strongest generic liveness probe);
+without it, it checks the TCP listeners. It reads `/etc/eqproxy.toml`, the path
+used in the example above; override the healthcheck in Compose if your config
+lives elsewhere. The default `CMD` is `--help`, so the healthcheck becomes
+meaningful when the container is started with `run --config …`.
+
 ## Docs
 
 | Document | Contents |
@@ -134,8 +154,8 @@ evidence behind each number — is in
 
 - **Migration:** 65/65 checks (13 cases × 5 implementations) against HAProxy
   3.4.6, operator nginx, ingress-nginx and static Envoy 1.34.2.
-- **Differential:** 23/23 header cases, all four columns asserted, no
-  exclusions.
+- **Differential:** 31/31 cases, all four columns asserted, with one
+  documented HAProxy exclusion on the duplicate `Content-Length` case.
 - **Scope:** all 120 reference rows classified E1 (differential), E2
   (documented difference) or E3 (ADR) in
   [docs/parity-matrix.md](docs/parity-matrix.md).

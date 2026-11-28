@@ -174,6 +174,11 @@ pub struct Metrics {
     /// Opt-in per-server/per-route series (CE4): disabled and empty until the
     /// configuration asks for it.
     pub detail: DetailMetrics,
+    /// Active connections **per listener**, keyed by listener name (EXT-H-06):
+    /// `maxconn` is scoped to the listener that accepted the connection, not
+    /// to the process. The public `connections_active` gauge stays the sum of
+    /// these slots, so the exported series keeps its meaning.
+    listener_connections: std::sync::Mutex<Vec<(String, std::sync::Arc<AtomicU64>)>>,
 }
 
 /// Kind of an opt-in detail series (CE4).
@@ -227,16 +232,25 @@ impl DetailSnapshot {
         // Appending to a `String` cannot fail, so no `Result` is discarded
         // here (R10): the lines are pushed explicitly.
         out.push_str("# TYPE eqproxy_metrics_detail_enabled gauge\n");
-        out.push_str(&format!("eqproxy_metrics_detail_enabled {enabled}\n"));
+        push_line(
+            &mut out,
+            format_args!("eqproxy_metrics_detail_enabled {enabled}\n"),
+        );
         out.push_str("# TYPE eqproxy_metrics_detail_series gauge\n");
-        out.push_str(&format!("eqproxy_metrics_detail_series {}\n", self.series));
+        push_line(
+            &mut out,
+            format_args!("eqproxy_metrics_detail_series {}\n", self.series),
+        );
         out.push_str("# TYPE eqproxy_metrics_detail_budget gauge\n");
-        out.push_str(&format!("eqproxy_metrics_detail_budget {}\n", self.budget));
+        push_line(
+            &mut out,
+            format_args!("eqproxy_metrics_detail_budget {}\n", self.budget),
+        );
         out.push_str("# TYPE eqproxy_metrics_detail_dropped_total counter\n");
-        out.push_str(&format!(
-            "eqproxy_metrics_detail_dropped_total {}\n",
-            self.dropped
-        ));
+        push_line(
+            &mut out,
+            format_args!("eqproxy_metrics_detail_dropped_total {}\n", self.dropped),
+        );
         // Server family: requests and 5xx, split by backend and dialed server.
         let servers: Vec<&DetailRow> = self
             .rows
@@ -246,21 +260,27 @@ impl DetailSnapshot {
         if !servers.is_empty() {
             out.push_str("# TYPE eqproxy_server_requests_total counter\n");
             for row in &servers {
-                out.push_str(&format!(
-                    "eqproxy_server_requests_total{{backend=\"{}\",server=\"{}\"}} {}\n",
-                    label_value(&row.scope),
-                    label_value(&row.key),
-                    row.requests
-                ));
+                push_line(
+                    &mut out,
+                    format_args!(
+                        "eqproxy_server_requests_total{{backend=\"{}\",server=\"{}\"}} {}\n",
+                        label_value(&row.scope),
+                        label_value(&row.key),
+                        row.requests
+                    ),
+                );
             }
             out.push_str("# TYPE eqproxy_server_errors_total counter\n");
             for row in &servers {
-                out.push_str(&format!(
-                    "eqproxy_server_errors_total{{backend=\"{}\",server=\"{}\"}} {}\n",
-                    label_value(&row.scope),
-                    label_value(&row.key),
-                    row.errors
-                ));
+                push_line(
+                    &mut out,
+                    format_args!(
+                        "eqproxy_server_errors_total{{backend=\"{}\",server=\"{}\"}} {}\n",
+                        label_value(&row.scope),
+                        label_value(&row.key),
+                        row.errors
+                    ),
+                );
             }
         }
         // Route family: requests by listener and matched rule. An error split
@@ -273,12 +293,15 @@ impl DetailSnapshot {
         if !routes.is_empty() {
             out.push_str("# TYPE eqproxy_route_requests_total counter\n");
             for row in &routes {
-                out.push_str(&format!(
-                    "eqproxy_route_requests_total{{listener=\"{}\",route=\"{}\"}} {}\n",
-                    label_value(&row.scope),
-                    label_value(&row.key),
-                    row.requests
-                ));
+                push_line(
+                    &mut out,
+                    format_args!(
+                        "eqproxy_route_requests_total{{listener=\"{}\",route=\"{}\"}} {}\n",
+                        label_value(&row.scope),
+                        label_value(&row.key),
+                        row.requests
+                    ),
+                );
             }
         }
         out
@@ -287,6 +310,15 @@ impl DetailSnapshot {
 
 /// Escapes a Prometheus label value (the exposition format allows `\\`, `\"`
 /// and a literal newline in the **escaped** form only).
+/// Appends one exposition line to `out`. Writing into a `String` cannot
+/// fail, so the `Result` is turned into a documented panic instead of being
+/// discarded (R10).
+fn push_line(out: &mut String, args: std::fmt::Arguments<'_>) {
+    use std::fmt::Write as _;
+    out.write_fmt(args)
+        .expect("writing into a String cannot fail");
+}
+
 fn label_value(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
     for ch in value.chars() {
@@ -384,6 +416,10 @@ pub struct DetailMetrics {
     maps: RwLock<DetailMaps>,
     /// Observations refused for lack of budget (monotonic).
     dropped: AtomicU64,
+    /// Chunked trailer sections refused for crossing the byte/field budget
+    /// (AUD-03). This lives in the opaque detail substructure so `Metrics`
+    /// keeps its original public, constructible field set.
+    trailer_limit_exceeded: AtomicU64,
 }
 
 impl Default for DetailMetrics {
@@ -400,6 +436,7 @@ impl DetailMetrics {
             budget,
             maps: RwLock::new(DetailMaps::default()),
             dropped: AtomicU64::new(0),
+            trailer_limit_exceeded: AtomicU64::new(0),
         }
     }
 
@@ -425,6 +462,15 @@ impl DetailMetrics {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clear();
         }
+    }
+
+    fn note_trailer_limit_exceeded(&self) {
+        self.trailer_limit_exceeded.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[must_use]
+    fn trailer_limit_exceeded(&self) -> u64 {
+        self.trailer_limit_exceeded.load(Ordering::Relaxed)
     }
 
     /// Attributes one completed exchange to a backend server. `failed` marks
@@ -575,6 +621,9 @@ impl MetricsSnapshot {
     /// series is a fixed name with no labels, so a scrape cannot grow the
     /// index (CE4). Counters carry the `_total` suffix Prometheus expects;
     /// `connections_active` and the last swap duration are gauges.
+    // One `push_line` per series: splitting the fixed series list would hide
+    // the exposition format from a reviewer for no gain.
+    #[allow(clippy::too_many_lines)]
     #[must_use]
     pub fn prometheus(&self) -> String {
         let counters: &[(&str, u64)] = &[
@@ -658,24 +707,33 @@ impl MetricsSnapshot {
         ];
         let mut out = String::with_capacity(4096);
         for (name, value) in counters {
-            out.push_str(&format!("# TYPE eqproxy_{name}_total counter\n"));
-            out.push_str(&format!("eqproxy_{name}_total {value}\n"));
+            push_line(
+                &mut out,
+                format_args!("# TYPE eqproxy_{name}_total counter\n"),
+            );
+            push_line(&mut out, format_args!("eqproxy_{name}_total {value}\n"));
         }
         out.push_str("# TYPE eqproxy_connections_active gauge\n");
-        out.push_str(&format!(
-            "eqproxy_connections_active {}\n",
-            self.connections_active
-        ));
+        push_line(
+            &mut out,
+            format_args!("eqproxy_connections_active {}\n", self.connections_active),
+        );
         out.push_str("# TYPE eqproxy_config_reload_last_swap_seconds gauge\n");
-        out.push_str(&format!(
-            "eqproxy_config_reload_last_swap_seconds {:.6}\n",
-            self.config_reload_duration_us as f64 / 1_000_000.0
-        ));
+        push_line(
+            &mut out,
+            format_args!(
+                "eqproxy_config_reload_last_swap_seconds {:.6}\n",
+                std::time::Duration::from_micros(self.config_reload_duration_us).as_secs_f64()
+            ),
+        );
         out.push_str("# TYPE eqproxy_build_info gauge\n");
-        out.push_str(&format!(
-            "eqproxy_build_info{{version=\"{}\"}} 1\n",
-            env!("CARGO_PKG_VERSION")
-        ));
+        push_line(
+            &mut out,
+            format_args!(
+                "eqproxy_build_info{{version=\"{}\"}} 1\n",
+                env!("CARGO_PKG_VERSION")
+            ),
+        );
         out
     }
 }
@@ -786,12 +844,77 @@ impl Metrics {
             });
         self.connections_completed.fetch_add(1, Ordering::Relaxed);
     }
+
+    /// Slot counter of one listener, created on first use. Reloading a
+    /// configuration keeps the name, so a swap does not reset the count of a
+    /// listener that stayed in the configuration.
+    fn listener_counter(&self, listener: &str) -> std::sync::Arc<AtomicU64> {
+        let mut slots = self
+            .listener_connections
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, counter)) = slots.iter().find(|(name, _)| name == listener) {
+            return std::sync::Arc::clone(counter);
+        }
+        let counter = std::sync::Arc::new(AtomicU64::new(0));
+        slots.push((listener.to_owned(), std::sync::Arc::clone(&counter)));
+        counter
+    }
+
+    /// Reserves a connection slot **for one listener** (EXT-H-06): the bound
+    /// compared is `maxconn` of the listener that accepted the connection,
+    /// never the count of every listener in the process. Returns `false` when
+    /// that listener is full.
+    pub fn try_acquire_listener_connection(&self, listener: &str, maxconn: u32) -> bool {
+        let slot = self.listener_counter(listener);
+        if slot
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |active| {
+                (active < u64::from(maxconn)).then_some(active + 1)
+            })
+            .is_err()
+        {
+            return false;
+        }
+        self.connections_active.fetch_add(1, Ordering::Relaxed);
+        true
+    }
+
+    /// Releases a slot taken by [`Self::try_acquire_listener_connection`] and
+    /// keeps the global gauge in step.
+    pub fn release_listener_connection(&self, listener: &str) {
+        let slot = self.listener_counter(listener);
+        let _ = slot.try_update(Ordering::AcqRel, Ordering::Acquire, |active| {
+            Some(active.saturating_sub(1))
+        });
+        let _ = self
+            .connections_active
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |v| {
+                Some(v.saturating_sub(1))
+            });
+        self.connections_completed.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Counts a chunked trailer section refused for exceeding the shared
+    /// byte/field budget (AUD-03). The storage lives in the opaque detail
+    /// substructure so the public `Metrics` field set stays constructible.
+    pub fn note_trailer_limit_exceeded(&self) {
+        self.detail.note_trailer_limit_exceeded();
+    }
+
+    /// Number of chunked trailer sections refused by the budget (AUD-03).
+    #[must_use]
+    pub fn trailer_limit_exceeded(&self) -> u64 {
+        self.detail.trailer_limit_exceeded()
+    }
 }
 
 impl fmt::Display for MetricsSnapshot {
     /// Rendered by failure origin (Q4/H5/CE5: no black box): `client`,
     /// `proxy`, `network` and `backend` groups plus phases and bytes.
     /// Every group is a fixed set of counters (CE4: bounded cardinality).
+    // One `write!` per group: splitting it would scatter a single line
+    // format across helpers without making it easier to follow.
+    #[allow(clippy::too_many_lines)]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
@@ -922,6 +1045,41 @@ mod tests {
         );
     }
 
+    /// EXT-H-06: one listener's `maxconn` cannot spend another's slots, and
+    /// the public gauge keeps being the sum of every listener.
+    #[test]
+    fn maxconn_is_scoped_to_each_listener() {
+        let metrics = Metrics::default();
+        assert!(metrics.try_acquire_listener_connection("a", 1));
+        assert!(
+            !metrics.try_acquire_listener_connection("a", 1),
+            "listener a is full"
+        );
+        assert!(
+            metrics.try_acquire_listener_connection("b", 1),
+            "listener b has its own slot"
+        );
+        assert_eq!(
+            metrics.connections_active.load(Ordering::Relaxed),
+            2,
+            "the exported gauge is the sum of the listeners"
+        );
+        metrics.release_listener_connection("a");
+        assert_eq!(
+            metrics.connections_active.load(Ordering::Relaxed),
+            1,
+            "a release lowers the gauge exactly once"
+        );
+        assert!(
+            metrics.try_acquire_listener_connection("a", 1),
+            "the released slot is reusable"
+        );
+        assert!(
+            !metrics.try_acquire_listener_connection("b", 1),
+            "listener b stayed full while a released"
+        );
+    }
+
     #[test]
     fn snapshot_and_display_reflect_counters() {
         let metrics = Metrics::default();
@@ -978,6 +1136,20 @@ mod tests {
         let metrics = Metrics::default();
         metrics.release_connection();
         assert_eq!(metrics.snapshot().connections_active, 0);
+    }
+
+    #[test]
+    fn trailer_counter_works_with_detail_disabled_and_is_per_instance() {
+        let metrics = Metrics::with_detail(false, 0);
+        let other = Metrics::with_detail(true, 1);
+        assert_eq!(metrics.trailer_limit_exceeded(), 0);
+        metrics.note_trailer_limit_exceeded();
+        assert_eq!(metrics.trailer_limit_exceeded(), 1);
+        assert_eq!(
+            other.trailer_limit_exceeded(),
+            0,
+            "the counter belongs to its Metrics instance"
+        );
     }
 
     #[test]

@@ -1,7 +1,7 @@
 # Contributing to EQProxy
 
-EQProxy is a reverse proxy and load balancer in Rust. It is pre-1.0: v0.9.2 is
-the latest published release (2026-11-06). Issues and pull requests are
+EQProxy is a reverse proxy and load balancer in Rust. It is pre-1.0: v0.10.0 is
+the latest published release (2026-11-17). Issues and pull requests are
 welcome; for a change that touches behaviour, configuration or the wire
 protocol, open an issue first so the scope can be agreed before code is
 written.
@@ -10,7 +10,7 @@ written.
 
 Install a Rust toolchain: the workspace uses edition 2024, so **Rust 1.85 or
 newer** is required. The version every leg actually builds with is pinned in
-`rust-toolchain.toml` (currently 1.99.1) and `rustup` installs it
+`rust-toolchain.toml` (currently 1.100.0) and `rustup` installs it
 automatically when you enter the checkout; CI and the release image use that
 same compiler, so bumping the pin is a deliberate change with its own
 verification rather than a moving `stable`.
@@ -39,6 +39,19 @@ cargo run -p eqproxy-cli -- run --config eqproxy.toml.example
 
 `config validate` is offline and binds nothing; `run` serves with the example
 listeners until `SIGINT`.
+
+The optional CodeMap checks read a local index under `.codemap/`:
+
+```bash
+codemap index --root .          # refreshes .codemap/index.db and .codemap/pages/
+codemap lint --severity warning
+```
+
+`.codemap/pages/*.md` (`crates`, `gaps`, `ipc-map`, `ui`) are generated
+projections of that index, not hand-written documents, and are not committed.
+`codemap index` renders them; `codemap pages export` only copies pages that
+already exist. Regenerate them with `codemap index` after reindexing, or
+`codemap lint` reports `stale_page` for every page.
 
 ## Before opening a PR
 
@@ -112,6 +125,18 @@ longer part of this process (removed 2026-10-24); the slice eval it ran could
 not say anything about the real programme that the suite had not already
 said.
 
+Run the Rust Audit gate through
+[`.github/scripts/rust-audit-gate.sh`](.github/scripts/rust-audit-gate.sh). It
+takes no scan arguments and always applies the versioned reviewed
+`rust-audit-baseline.json` with `--fail-on high`; do not run `rust_audit.py
+scan` directly for the gate and do not pass `--baseline` by hand. The gate
+works in a clean clone and in CI. It also checks occurrence counts, so a
+second high with the same reviewed fingerprint cannot hide behind the tool's
+set-based diff; a new, extra or stale entry exits `1`. A missing or malformed
+baseline, a tool/engine mismatch or a scan execution failure exits `2` and is
+**NOT EXECUTED / BLOCKED**, not a pass. Never create an empty baseline. See the
+[Rust Audit runbook](docs/rust-audit-runbook.md).
+
 ## Scope discipline
 
 - [`SPEC.md`](SPEC.md) is the product contract. Behaviour that is not in the
@@ -152,41 +177,54 @@ git log origin/main..HEAD --format=%b | grep -iE '^co-authored-by:'
 
 ## Releases
 
-### Latest published release — v0.9.2
+### Latest published release — v0.10.1
 
-`v0.9.2` was published `2026-11-06T23:11:38Z` from the annotated tag `v0.9.2`
-(`1ba58ea21388a5a69f8a3d577576ae9e14ec312b`) over commit
-`6478f10b2d92792f9dba1c0cec5753fb738d9e89` (`release: publish Linux-only
-v0.9.2 artifacts`). The tag run
-[42281241472](https://github.com/EQProxy/EQProxy/actions/runs/42281241472)
-finished `success` with all five jobs green, and its `release` job produced the
-ten assets: two Linux binaries, the source tarball, four CycloneDX SBOMs, the
-two Scout reports and `SHA256SUMS.txt`. Its image job built and scanned the
-`0.9.2-candidate` index and promoted that exact digest.
+`v0.10.1` was published `2026-11-28T17:59:20Z` from the annotated, SSH-signed
+tag `v0.10.1` over commit `2ba60d6`. The tag run
+[46171116793](https://github.com/EQProxy/EQProxy/actions/runs/46171116793)
+finished `success`. Its `release` job produced the ten assets — two Linux
+binaries, the source tarball, four CycloneDX SBOMs, the two Scout reports and
+`SHA256SUMS.txt` — and its image job compiled the amd64 half on `netcup-bench`
+and the arm64 half on `oracle-quasar` (native, no QEMU), scanned both
+architectures with Docker Scout (`0C 0H` on each), promoted the index
+`sha256:bade2ce48bd4ca99bb5bd618856c819810a06996d8f3b747633b72d078a571f6`
+to `:0.10.1` and `:latest` on GHCR and Docker Hub, and re-pulled and replayed
+the published image on both hosts.
 
 | Release asset | SHA-256 |
 |---|---|
-| `eqproxy-linux-amd64` | `e12aa71290ab6a9c9b69f585f3f765a445e2130790bfa72149668c0a45b59929` |
-| `eqproxy-linux-arm64` | `7946fa089b6d8c74590763d913e46e9ad183002b55a61425eb87ec8b103bc29e` |
-| `eqproxy-0.9.2-src.tar.gz` | `a466d37098e203be1819b142c68fb7e78bb9e955b0bc545920b7630f64bf7cdd` |
-| `SHA256SUMS.txt` (the file itself) | `998bf36883f7a31bb042608e38fd8b0ebdf958170b9f9c4807a42d4e559852ec` |
+| `eqproxy-linux-amd64` | `a428c0395e3c396dccb22bcc6127691c6e47d4b4807834ec0037d0dd9bc64ee7` |
+| `eqproxy-linux-arm64` | `d6fd06e65b7950a0c4b30ca2b1d130000361f110e62e4cf312395794b21e44ef` |
+| `eqproxy-0.10.1-src.tar.gz` | `adfb5ca301d53d61bc421fe4f2a222aad172a16f769f006331a9d83204fd0c96` |
+| `eqproxy-core.cdx.json` | `105695045425cbac30de65723c784a116ff6e26a4cc22d9b7a0541b389207a50` |
+| `eqproxy-config.cdx.json` | `01709988e7d72eb44b9e138f715046928dbc8785189aac8761eed4552bc11b6d` |
+| `eqproxy-net.cdx.json` | `05b59581dc6fe105dac9f75cb99701602e349c51e4e4b576801760d0fb2f1f35` |
+| `eqproxy-cli.cdx.json` | `f75a39a71c43d1025cb93286190afcb077ba1640e703f40d0dfc91845653fbd4` |
+| `SCOUT-0.10.1-linux-amd64.md` | `d9123ff7473b7bb5810b8f92e4eee3194fa644f9bceeefe90c1b60d839e3ed4b` |
+| `SCOUT-0.10.1-linux-arm64.md` | `98270c4bcd98fe34cacda2e41eae13aa841edb785fecab0db751beb9ff5d0359` |
 
-Those three lines are exactly what `SHA256SUMS.txt` checks; the SBOMs and the
-Scout reports are not listed in it.
+Those nine lines are exactly what `SHA256SUMS.txt` checks in this release —
+`shasum -a 256 -c SHA256SUMS.txt` reads `9/9 OK` from this checkout — and the
+checksum file itself, being an attached asset, is not listed in it. From
+v0.10.0 the file covers every attached asset: the `release` job assembles a
+flat `dist/` (both binaries, the source tarball, one SBOM per workspace member
+and both Scout reports) and its checksum step refuses to continue unless
+`SHA256SUMS.txt` holds one line per published asset —
+`SHA256SUMS.txt covers 9 of 10 published assets` is the failure a stray or
+unhashed file produces. A missing crate SBOM or a missing architecture report
+fails the release before it is created, so a single `sha256sum -c` verifies the
+whole download. The two Linux lines keep their original form at the top of the
+file, which is why the v0.6.x instructions still work unchanged.
 
 Both registries serve one OCI index, promoted by digest after the Scout scan:
-`sha256:6392aa3018c71a1bc87b3df22ec9e3d13a5b306e15fa66cbe4f819a49e77ea3f`
-for `ghcr.io/exyonq/eqproxy:0.9.2`, `ghcr.io/exyonq/eqproxy:latest`,
-`docker.io/exyonq/eqproxy:0.9.2` and `docker.io/exyonq/eqproxy:latest`. Its
-platform manifests are
-`sha256:b984b522fa32b82830194183a52a8238f34a5dc95545a29aff8d574ede7084e6`
-(`linux/amd64`) and
-`sha256:d8b681d54304202ce24149390a05140f61448cf5a68c32a56a358437525f29ba`
-(`linux/arm64`); Docker Scout reports **0 critical / 0 high** on both, and
-`docker run … --version` on the published tag answers `eqproxy 0.9.2`. There
-is no Darwin asset: the release is Linux-only. The full record — local gates,
-all ten asset digests, the local preparation builds that were **not** shipped,
-and the audit legs — is [docs/release-0.9.2.md](docs/release-0.9.2.md).
+`sha256:f8eee767f805c085bd624d847b6844aaa8d7436741354d9110b05d1a2013aea5`
+for `ghcr.io/eqproxy/eqproxy:0.10.0`, `ghcr.io/eqproxy/eqproxy:latest`,
+`exyonq/eqproxy:0.10.0` and `exyonq/eqproxy:latest`. Its platform manifests are
+`sha256:a3f30263…` (`linux/amd64`) and `sha256:356e47f5…` (`linux/arm64`),
+each reported **0 critical / 0 high** by Docker Scout. The release workflow
+re-pulled the published tags and replayed the journeys (`--version`,
+configuration and live proxied traffic) on both architectures before finishing
+`success`. There is no Darwin asset: the release is Linux-only.
 
 Only a `v*` tag publishes. The release workflow needs two repository secrets
 (Settings → Secrets and variables → Actions); neither belongs in the tree:

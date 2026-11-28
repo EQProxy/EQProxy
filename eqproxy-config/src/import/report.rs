@@ -23,6 +23,7 @@ pub fn emit_toml(conv: &Conv) -> String {
             && backend.servers[0].weight == 1
             && !backend.servers[0].backup
             && backend.servers[0].maxconn == 0
+            && backend.servers[0].source.is_none()
         {
             let _ = writeln!(out, "server = {}", toml_string(&backend.servers[0].addr));
         } else if !backend.servers.is_empty() {
@@ -39,6 +40,9 @@ pub fn emit_toml(conv: &Conv) -> String {
                     }
                     if server.maxconn != 0 {
                         fields.push(format!("maxconn = {}", server.maxconn));
+                    }
+                    if let Some(source) = &server.source {
+                        fields.push(format!("source = {}", toml_string(source)));
                     }
                     format!("{{ {} }}", fields.join(", "))
                 })

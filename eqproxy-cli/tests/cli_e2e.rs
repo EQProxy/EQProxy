@@ -697,6 +697,158 @@ fn config_import_converts_and_names_what_it_refuses() {
     }
 }
 
+/// B-08/P1-9 end-to-end: `config import` over the real `HAProxy` and nginx
+/// fixtures with a mixed backend. The TOML carries each server's own
+/// weight/cap/backup/drain (and `source`), and the report names the
+/// per-server parameters it had to refuse, with their own reason.
+#[cfg_attr(
+    miri,
+    ignore = "needs processes and files: miri does not support them (rust-lang/miri#3449)"
+)]
+#[test]
+#[allow(clippy::too_many_lines)]
+fn config_import_keeps_per_server_semantics_of_a_mixed_backend() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../eqproxy-config/tests/fixtures");
+    let temp = |name: &str| {
+        std::env::temp_dir().join(format!(
+            "eqproxy-cli-e2e-{}-b08-{name}.toml",
+            std::process::id()
+        ))
+    };
+
+    // HAProxy: weight 120/maxconn 40/source on one server, weight 80 on the
+    // next, a backup, a disabled one, and PROXY v1 only where all servers
+    // declare it.
+    let haproxy = fixtures.join("haproxy-server-directives/haproxy.cfg");
+    let haproxy_out = temp("haproxy");
+    let haproxy_report = haproxy_out.with_extension("report.md");
+    let output = bin()
+        .args(["config", "import", "--input"])
+        .arg(&haproxy)
+        .arg("--output")
+        .arg(&haproxy_out)
+        .arg("--report")
+        .arg(&haproxy_report)
+        .output()
+        .expect("run eqproxy config import (HAProxy)");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "refused parameters and two named degradations exit 2; stdout:\n{stdout}"
+    );
+    let summary = summary_line(&stdout, "import:");
+    assert_eq!(
+        summary_count(summary, "degraded"),
+        2,
+        "only the two unrepresentable TLS properties degrade:\n{summary}"
+    );
+    assert!(
+        summary.contains("server m1 crt /etc/eqproxy/client.pem")
+            && summary.contains("server m1 ssl-max-ver TLSv1.2"),
+        "the summary names what was lost:\n{summary}"
+    );
+    let toml = std::fs::read_to_string(&haproxy_out).expect("read converted HAProxy TOML");
+    let parsed = eqproxy_config::parse_str(&toml, &haproxy_out).expect("converted TOML parses");
+    let mixed = parsed.backend.get("mixed").expect("mixed backend");
+    let servers = mixed.server_entries();
+    assert_eq!(
+        (
+            servers[0].weight,
+            servers[0].maxconn,
+            servers[0].source,
+            servers[1].weight,
+            servers[1].maxconn,
+            servers[1].source,
+            servers[2].backup,
+            servers[3].weight,
+        ),
+        (120, 40, Some("10.0.0.99"), 80, 0, None, true, 0),
+        "each server keeps its own weight, cap, source, backup flag and drain state"
+    );
+    assert_eq!(
+        parsed.backend.get("mixed").expect("mixed").proxy_protocol,
+        eqproxy_config::schema::ProxyProtocolMode::None,
+        "PROXY v1 must not be announced to the servers that did not declare it"
+    );
+    assert_eq!(
+        parsed
+            .backend
+            .get("proxied")
+            .expect("proxied")
+            .proxy_protocol,
+        eqproxy_config::schema::ProxyProtocolMode::V1,
+        "when every server declares it, PROXY v1 is emitted"
+    );
+    let report = std::fs::read_to_string(&haproxy_report).expect("read HAProxy report");
+    for needle in [
+        "no se emite para no anunciar PROXY a los 2 servidor(es)",
+        "identidad TLS por servidor",
+        "TCP Fast Open",
+    ] {
+        assert!(
+            report.contains(needle),
+            "the report must carry {needle}:\n{report}"
+        );
+    }
+
+    // nginx: per-server weight and max_conns survive, `down` drains only its
+    // server, and the per-server passive-check knobs are named one by one.
+    let nginx = fixtures.join("nginx-server-directives/nginx.conf");
+    let nginx_out = temp("nginx");
+    let nginx_report = nginx_out.with_extension("report.md");
+    let output = bin()
+        .args(["config", "import", "--input"])
+        .arg(&nginx)
+        .arg("--output")
+        .arg(&nginx_out)
+        .arg("--report")
+        .arg(&nginx_report)
+        .output()
+        .expect("run eqproxy config import (nginx)");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "the nginx Plus `service=` parameter has no equivalent; stdout:\n{stdout}"
+    );
+    let toml = std::fs::read_to_string(&nginx_out).expect("read converted nginx TOML");
+    let parsed = eqproxy_config::parse_str(&toml, &nginx_out).expect("converted TOML parses");
+    let mixed = parsed.backend.get("mixed").expect("mixed upstream");
+    let servers = mixed.server_entries();
+    assert_eq!(
+        (
+            servers[0].weight,
+            servers[0].maxconn,
+            servers[1].weight,
+            servers[1].maxconn,
+            servers[2].backup,
+            servers[3].weight,
+            servers[4].weight,
+        ),
+        (5, 100, 5, 100, true, 0, 1),
+        "weight/max_conns are per server and `down` drains only its own"
+    );
+    let report = std::fs::read_to_string(&nginx_report).expect("read nginx report");
+    for needle in [
+        "server 10.0.1.10:8080 max_fails=3",
+        "passive = true + fall = 3",
+        "server 10.0.1.10:8080 fail_timeout=30s",
+        "ventana de indisponibilidad",
+        "server 10.0.1.16:8080 service=api",
+        "nginx Plus",
+    ] {
+        assert!(
+            report.contains(needle),
+            "the report must carry {needle}:\n{report}"
+        );
+    }
+
+    for path in [haproxy_out, haproxy_report, nginx_out, nginx_report] {
+        remove_temp(&path);
+    }
+}
+
 #[cfg_attr(
     miri,
     ignore = "needs processes and TCP sockets: miri does not support them (rust-lang/miri#3449)"

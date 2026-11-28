@@ -257,6 +257,9 @@ struct Server {
     backup: bool,
     /// `HAProxy` `server … maxconn` (B-H16); `0` = no per-server cap.
     maxconn: u32,
+    /// `HAProxy` `server … source <ip>` (ADR-0043): local source address of
+    /// this server's outbound socket; the schema holds it per server.
+    source: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]

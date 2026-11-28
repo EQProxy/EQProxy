@@ -234,6 +234,7 @@ fn cluster(conv: &mut Conv, cluster: &Value) -> Result<(), ImportError> {
                             weight,
                             backup: false,
                             maxconn: 0,
+                            source: None,
                         });
                         conv.done(
                             1,

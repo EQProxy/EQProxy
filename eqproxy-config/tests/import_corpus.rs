@@ -306,6 +306,12 @@ fn detection_picks_the_right_dialect_for_each_corpus_file() {
         let text = std::fs::read_to_string(corpus(name)).expect("read");
         assert_eq!(Source::detect(&text), expected, "{name}");
     }
+    let caddyfile =
+        std::fs::read_to_string(fixture("caddy-basic/Caddyfile")).expect("read the Caddy fixture");
+    assert_eq!(Source::detect(&caddyfile), Source::Caddy);
+    let caddy_json = std::fs::read_to_string(fixture("caddy-basic/site.json"))
+        .expect("read the Caddy JSON fixture");
+    assert_eq!(Source::detect(&caddy_json), Source::Caddy);
 }
 
 #[test]
@@ -816,4 +822,21 @@ fn nginx_include_corpus_cycle_fails_with_an_actionable_chain() {
         "the cycle error must name the files: {}",
         error.message
     );
+}
+
+#[test]
+fn caddy_fixture_converts_with_a_report_that_names_every_directive() {
+    let text =
+        std::fs::read_to_string(fixture("caddy-basic/Caddyfile")).expect("read the Caddy fixture");
+    let outcome = import::convert(Source::Caddy, &text).expect("the Caddy fixture must convert");
+    assert!(outcome.toml.contains("listen = \"0.0.0.0:8080\""));
+    assert!(outcome.toml.contains("balance = \"leastconn\""));
+    assert!(outcome.toml.contains("gzip = true"));
+    assert_eq!(outcome.counts.rejected, 0);
+    for directive in ["encode gzip", "lb_policy least_conn", "reverse_proxy"] {
+        assert!(
+            outcome.report.contains(directive),
+            "{directive} missing from the report"
+        );
+    }
 }

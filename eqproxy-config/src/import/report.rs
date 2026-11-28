@@ -705,6 +705,7 @@ fn source_label(source: Source) -> &'static str {
         Source::Haproxy => "HAProxy",
         Source::Ingress => "ingress-nginx",
         Source::Envoy => "Envoy",
+        Source::Caddy => "Caddy",
     }
 }
 

@@ -86,6 +86,13 @@ const ENVOY: &[SecurityField] = &[
     scoped("http2_protocol_options", "cluster", "backend.*.tls.alpn"),
 ];
 
+/// Caddy security-relevant directives that become fields.
+const CADDY: &[SecurityField] = &[
+    field("tls *", "listener.*.tls && backend.*.tls.verify"),
+    field("tls", "listener.*.tls"),
+    field("reverse_proxy https://*", "backend.*.tls.verify"),
+];
+
 /// ingress-nginx TLS-adjacent annotations that become fields.
 const INGRESS: &[SecurityField] = &[
     field("cors-allow-origin:*", "listener.*.rules.cors.allow_origin"),
@@ -101,6 +108,7 @@ fn table(source: Source) -> &'static [SecurityField] {
         Source::Haproxy => HAPROXY,
         Source::Ingress => INGRESS,
         Source::Envoy => ENVOY,
+        Source::Caddy => CADDY,
     }
 }
 
@@ -120,6 +128,9 @@ fn looks_security(source: Source, directive: &str) -> bool {
                 || (directive.starts_with("server ") && directive.contains(" ssl"))
                 || directive.starts_with("http-request deny")
                 || directive.starts_with("http-request reject")
+        }
+        Source::Caddy => {
+            directive.starts_with("tls") || directive.starts_with("reverse_proxy https://")
         }
         Source::Ingress => [
             "ssl-",
@@ -205,6 +216,7 @@ mod tests {
             Source::Haproxy => super::super::haproxy::convert(&mut conv, text),
             Source::Ingress => super::super::ingress::convert(&mut conv, text),
             Source::Envoy => super::super::envoy::convert(&mut conv, text),
+            Source::Caddy => super::super::caddy::convert(&mut conv, text),
         }
         .expect("fixture must convert");
         let toml = report::emit_toml(&conv);

@@ -1,6 +1,6 @@
 //! Reference-proxy configuration import (Phase 8, CE6/Q9/CE8).
 //!
-//! Converts an nginx, `HAProxy`, ingress-nginx or Envoy configuration into the
+//! Converts an nginx, `HAProxy`, ingress-nginx, Envoy or Caddy configuration into the
 //! canonical `eqproxy.toml` and a Markdown report that classifies **every**
 //! directive of the source as one of three outcomes:
 //!
@@ -26,6 +26,7 @@
 //!
 //! Static analysis only: nothing from the source configuration is executed.
 
+mod caddy;
 mod envoy;
 mod haproxy;
 mod ingress;
@@ -48,6 +49,7 @@ pub enum Source {
     Haproxy,
     Ingress,
     Envoy,
+    Caddy,
 }
 
 /// Options for [`convert_with_options`].
@@ -71,6 +73,7 @@ impl Source {
             "haproxy" => Some(Self::Haproxy),
             "ingress" | "ingress-nginx" => Some(Self::Ingress),
             "envoy" => Some(Self::Envoy),
+            "caddy" | "caddyfile" => Some(Self::Caddy),
             _ => None,
         }
     }
@@ -83,6 +86,7 @@ impl Source {
             Self::Haproxy => "haproxy",
             Self::Ingress => "ingress",
             Self::Envoy => "envoy",
+            Self::Caddy => "caddy",
         }
     }
 
@@ -99,6 +103,42 @@ impl Source {
         }
         if lower.contains("kind: ingress") || lower.contains("ingress.kubernetes.io/") {
             return Self::Ingress;
+        }
+        // Caddy's native JSON (`caddy adapt` output) and the Caddyfile markers.
+        let trimmed = text.trim_start();
+        if trimmed.starts_with('{')
+            && (trimmed.contains("\"apps\"") || trimmed.contains("\"servers\""))
+        {
+            return Self::Caddy;
+        }
+        if lower.contains("reverse_proxy")
+            || lower.contains("file_server")
+            || lower.contains("handle_path")
+            || lower.contains("encode gzip")
+            || lower.contains("tls internal")
+            || lower.contains("php_fastcgi")
+        {
+            return Self::Caddy;
+        }
+        for line in text.lines() {
+            let candidate = line.trim();
+            if !candidate.ends_with('{') {
+                continue;
+            }
+            let head = candidate.trim_end_matches('{').trim();
+            if head.is_empty()
+                || head.contains(' ')
+                || head.contains('\t')
+                || matches!(
+                    head,
+                    "http" | "server" | "location" | "upstream" | "events" | "stream" | "mail"
+                )
+            {
+                continue;
+            }
+            if head.contains(':') || head.contains('.') || head.starts_with("http") {
+                return Self::Caddy;
+            }
         }
         for line in text.lines() {
             let line = line.trim_start();
@@ -1044,6 +1084,7 @@ pub fn convert_with_options_and_degraded(
         Source::Haproxy => haproxy::convert(&mut conv, text)?,
         Source::Ingress => ingress::convert(&mut conv, text)?,
         Source::Envoy => envoy::convert(&mut conv, text)?,
+        Source::Caddy => caddy::convert(&mut conv, text)?,
     }
     if conv.listeners.is_empty() {
         return Err(ImportError::new(

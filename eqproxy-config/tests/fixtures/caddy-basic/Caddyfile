@@ -1,0 +1,7 @@
+# Sitio de ejemplo del corpus: proxy inverso con balanceo y compresión.
+:8080 {
+	encode gzip
+	reverse_proxy 127.0.0.1:9000 127.0.0.1:9001 {
+		lb_policy least_conn
+	}
+}

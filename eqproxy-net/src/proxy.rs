@@ -3334,6 +3334,7 @@ async fn handle_connection(
     // the listener speaks afterwards is the negotiated ALPN; a plaintext
     // listener cannot negotiate anything, so it looks for the h2c
     // connection preface instead (RFC 9113 §3.4).
+    let mut client_sni: Option<String> = None;
     let (io, negotiated_h2): (Box<dyn IoStream>, bool) = if let Some(server_tls) = &cfg.server_tls {
         let handshake = tokio::time::timeout(
             cfg.client_header_timeout,
@@ -3367,6 +3368,14 @@ async fn handle_connection(
         // parse the stream here.
         let negotiated_h2 =
             cfg.mode == ProxyMode::Http && stream.get_ref().1.alpn_protocol() == Some(b"h2");
+        // EXT-M-03: the name the client validated in the certificate. It is
+        // compared with the request `Host` before routing; `None` (a client
+        // without SNI) keeps the previous behaviour.
+        client_sni = stream
+            .get_ref()
+            .1
+            .server_name()
+            .map(std::borrow::ToOwned::to_owned);
         (Box::new(stream), negotiated_h2)
     } else if cfg.mode == ProxyMode::Http {
         let negotiated_h2 = http2::is_h2c(&client, cfg.client_header_timeout).await;
@@ -3378,11 +3387,19 @@ async fn handle_connection(
 
     if cfg.mode == ProxyMode::Http {
         if negotiated_h2 {
-            http2::serve_h2(io, peer, local, Arc::clone(&cfg), Arc::clone(&metrics)).await;
+            http2::serve_h2_with_sni(
+                io,
+                peer,
+                local,
+                Arc::clone(&cfg),
+                Arc::clone(&metrics),
+                client_sni,
+            )
+            .await;
             return;
         }
         let (client_read, client_write) = tokio::io::split(io);
-        http1::serve_http(
+        http1::serve_http_with_sni(
             client_read,
             client_write,
             peer,
@@ -3390,6 +3407,7 @@ async fn handle_connection(
             &cfg,
             metrics,
             crate::access::ClientProtocol::Http1,
+            client_sni.as_deref(),
         )
         .await;
         return;

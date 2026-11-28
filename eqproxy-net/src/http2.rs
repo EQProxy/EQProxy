@@ -219,6 +219,35 @@ pub async fn serve_h2<IO>(
 ) where
     IO: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    serve_h2_inner(io, peer, local, cfg, metrics, None).await;
+}
+
+/// [`serve_h2`] for a TLS connection that presented `sni` (EXT-M-03). The
+/// name is carried into each stream's h1 translation, where the `Host` check
+/// lives, so an h2 request cannot front a different virtual host either.
+pub(crate) async fn serve_h2_with_sni<IO>(
+    io: IO,
+    peer: SocketAddr,
+    local: SocketAddr,
+    cfg: Arc<ResolvedListener>,
+    metrics: Arc<Metrics>,
+    sni: Option<String>,
+) where
+    IO: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    serve_h2_inner(io, peer, local, cfg, metrics, sni).await;
+}
+
+async fn serve_h2_inner<IO>(
+    io: IO,
+    peer: SocketAddr,
+    local: SocketAddr,
+    cfg: Arc<ResolvedListener>,
+    metrics: Arc<Metrics>,
+    sni: Option<String>,
+) where
+    IO: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
     let mut builder = h2::server::Builder::new();
     builder.max_concurrent_streams(MAX_CONCURRENT_STREAMS);
     // The listener's head bound is also the protocol's header-list bound
@@ -254,8 +283,18 @@ pub async fn serve_h2<IO>(
         };
         let stream_cfg = Arc::clone(&cfg);
         let stream_metrics = Arc::clone(&metrics);
+        let stream_sni = sni.clone();
         tokio::spawn(async move {
-            exchange(request, respond, peer, local, stream_cfg, stream_metrics).await;
+            exchange(
+                request,
+                respond,
+                peer,
+                local,
+                stream_cfg,
+                stream_metrics,
+                stream_sni,
+            )
+            .await;
         });
     }
 }
@@ -269,6 +308,7 @@ async fn exchange(
     local: SocketAddr,
     cfg: Arc<ResolvedListener>,
     metrics: Arc<Metrics>,
+    sni: Option<String>,
 ) {
     let method = request.method().clone();
     let (request, mut respond) = if method == Method::CONNECT {
@@ -316,7 +356,7 @@ async fn exchange(
     let engine_cfg = Arc::clone(&cfg);
     let engine_metrics = Arc::clone(&metrics);
     let mut engine = tokio::spawn(async move {
-        crate::http1::serve_http(
+        crate::http1::serve_http_with_sni(
             engine_read,
             engine_write,
             peer,
@@ -324,6 +364,7 @@ async fn exchange(
             &engine_cfg,
             engine_metrics,
             crate::access::ClientProtocol::Http2,
+            sni.as_deref(),
         )
         .await;
     });

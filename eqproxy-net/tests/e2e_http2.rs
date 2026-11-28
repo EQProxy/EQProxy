@@ -127,6 +127,22 @@ async fn h2_get(
         .expect("response")
 }
 
+async fn h2_get_as(
+    send: &mut h2::client::SendRequest<Bytes>,
+    path: &str,
+    authority: &str,
+) -> http::Response<h2::RecvStream> {
+    let request = Request::builder()
+        .uri(format!("https://{authority}{path}"))
+        .body(())
+        .expect("request");
+    let (response, _stream) = send.send_request(request, true).expect("send request");
+    tokio::time::timeout(WAIT, response)
+        .await
+        .expect("response in time")
+        .expect("response")
+}
+
 /// Origin that reads one request and answers with a fixed raw h1 response.
 async fn start_raw_origin(response: &'static [u8]) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind origin");
@@ -615,13 +631,172 @@ async fn tls_alpn_h2_terminates_a_real_http2_connection() {
     tokio::spawn(async move {
         let _ = connection.await;
     });
-    let response = tokio::time::timeout(WAIT, h2_get(&mut send, "/secure"))
+    // EXT-M-03: the client validated the certificate for `localhost`, so the
+    // request must name the same server; the assertion is still the ALPN one.
+    let response = tokio::time::timeout(WAIT, h2_get_as(&mut send, "/secure", "localhost"))
         .await
         .expect("response in time");
     let (status, _headers, body, _trailers) = read_response(response).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, b"tls-h2");
     drop(send);
+    stop_proxy(handle, serve).await;
+}
+
+/// EXT-M-03: an h2 request whose `:authority` names a different server than
+/// the SNI the certificate was validated for is answered `421` before routing.
+/// The same listener still serves a matching request, so the fix rejects
+/// fronting, not virtual hosting.
+#[cfg_attr(
+    miri,
+    ignore = "needs TCP sockets: miri does not support networking (rust-lang/miri#3449)"
+)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn tls_h2_rejects_a_host_that_does_not_match_the_sni_with_421() {
+    let origin =
+        start_raw_origin(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .await;
+    let server = tls::server_config(
+        CERT,
+        KEY,
+        None,
+        &["h2".to_owned(), "http/1.1".to_owned()],
+        TlsVersion::V1_2,
+    )
+    .expect("server tls");
+    let cfg = http_listener(origin).with_server_tls(server);
+    let (proxy, handle, serve) = start_proxy(cfg).await;
+
+    let client = tls::client_config(
+        Some(CERT),
+        true,
+        Some("localhost"),
+        &["h2".to_owned()],
+        TlsVersion::V1_2,
+    )
+    .expect("client tls");
+    let name = rustls_pki_types::ServerName::try_from("localhost".to_owned()).expect("sni");
+    let stream = client
+        .connector
+        .connect(name, TcpStream::connect(proxy).await.expect("connect"))
+        .await
+        .expect("TLS handshake");
+    let (mut send, connection) = tokio::time::timeout(WAIT, h2::client::handshake(stream))
+        .await
+        .expect("h2 handshake in time")
+        .expect("h2 over TLS");
+    tokio::spawn(async move {
+        let _ = connection.await;
+    });
+
+    let (status, _headers, body, _trailers) =
+        read_response(h2_get_as(&mut send, "/match", "localhost").await).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, b"ok");
+
+    let (status, _headers, body, _trailers) =
+        read_response(h2_get_as(&mut send, "/front", "other.example.test").await).await;
+    assert_eq!(
+        status,
+        StatusCode::MISDIRECTED_REQUEST,
+        "SNI localhost with :authority other.example.test must be 421, body {:?}",
+        String::from_utf8_lossy(&body)
+    );
+    drop(send);
+    stop_proxy(handle, serve).await;
+}
+
+/// EXT-M-03 over HTTP/1.1: `Host` must name the server the certificate was
+/// validated for; a client without SNI keeps the previous behaviour.
+#[cfg_attr(
+    miri,
+    ignore = "needs TCP sockets: miri does not support networking (rust-lang/miri#3449)"
+)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn tls_h1_rejects_a_host_mismatch_with_421_and_keeps_clients_without_sni() {
+    let origin =
+        start_raw_origin(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .await;
+    let server = tls::server_config(CERT, KEY, None, &["http/1.1".to_owned()], TlsVersion::V1_2)
+        .expect("server tls");
+    let cfg = http_listener(origin).with_server_tls(server);
+    let (proxy, handle, serve) = start_proxy(cfg).await;
+    let client = tls::client_config(
+        Some(CERT),
+        true,
+        Some("localhost"),
+        &["http/1.1".to_owned()],
+        TlsVersion::V1_2,
+    )
+    .expect("client tls");
+    let name = rustls_pki_types::ServerName::try_from("localhost".to_owned()).expect("sni");
+    let mut stream = client
+        .connector
+        .connect(name, TcpStream::connect(proxy).await.expect("connect"))
+        .await
+        .expect("TLS handshake");
+    stream
+        .write_all(b"GET /front HTTP/1.1\r\nHost: other.example.test\r\nConnection: close\r\n\r\n")
+        .await
+        .expect("write");
+    let mut got = Vec::new();
+    tokio::time::timeout(WAIT, stream.read_to_end(&mut got))
+        .await
+        .expect("response in time")
+        .expect("read");
+    let text = String::from_utf8_lossy(&got);
+    assert!(
+        text.starts_with("HTTP/1.1 421"),
+        "SNI localhost with Host other.example.test must be 421: {text}"
+    );
+    let name = rustls_pki_types::ServerName::try_from("localhost".to_owned()).expect("sni");
+    let mut stream = client
+        .connector
+        .connect(name, TcpStream::connect(proxy).await.expect("connect"))
+        .await
+        .expect("TLS handshake");
+    stream
+        .write_all(b"GET /match HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .await
+        .expect("write");
+    let mut got = Vec::new();
+    tokio::time::timeout(WAIT, stream.read_to_end(&mut got))
+        .await
+        .expect("response in time")
+        .expect("read");
+    let text = String::from_utf8_lossy(&got);
+    assert!(
+        text.starts_with("HTTP/1.1 200"),
+        "matching Host must be served: {text}"
+    );
+    let no_sni = tls::client_config(
+        Some(CERT),
+        true,
+        None,
+        &["http/1.1".to_owned()],
+        TlsVersion::V1_2,
+    )
+    .expect("client tls");
+    let name = rustls_pki_types::ServerName::IpAddress(proxy.ip().into());
+    let mut stream = no_sni
+        .connector
+        .connect(name, TcpStream::connect(proxy).await.expect("connect"))
+        .await
+        .expect("TLS handshake");
+    stream
+        .write_all(b"GET /no-sni HTTP/1.1\r\nHost: other.example.test\r\nConnection: close\r\n\r\n")
+        .await
+        .expect("write");
+    let mut got = Vec::new();
+    tokio::time::timeout(WAIT, stream.read_to_end(&mut got))
+        .await
+        .expect("response in time")
+        .expect("read");
+    let text = String::from_utf8_lossy(&got);
+    assert!(
+        text.starts_with("HTTP/1.1 200"),
+        "a client without SNI keeps the previous behaviour: {text}"
+    );
     stop_proxy(handle, serve).await;
 }
 

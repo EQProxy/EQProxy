@@ -4348,7 +4348,25 @@ impl ResponseAssembly<'_, '_> {
 /// exchange gets 503 (customizable via `local_response`, C9); when the chosen
 /// server fails, 502 (SPEC §7.4). Connect-phase failures retry per the
 /// backend retry policy (B-H7: idempotent unless explicit opt-in).
-#[allow(clippy::too_many_lines)]
+/// `sni` is the name the TLS handshake carried (`None` for plaintext, QUIC
+/// or a client without SNI). The `Host` port and a trailing DNS dot are
+/// ignored; the comparison is case-insensitive because both sides are DNS
+/// names. EXT-M-03: the name in the certificate and the virtual host the
+/// request asks for must be the same.
+fn host_matches_sni(sni: &str, host: &str) -> bool {
+    let sni = sni.strip_suffix('.').unwrap_or(sni);
+    let host = host.strip_suffix('.').unwrap_or(host);
+    let host = match host.rsplit_once(':') {
+        Some((name, port))
+            if !name.is_empty() && !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            name
+        }
+        _ => host,
+    };
+    sni.eq_ignore_ascii_case(host)
+}
+
 pub async fn serve_http<CR, CW>(
     client_read: CR,
     client_write: CW,
@@ -4357,6 +4375,65 @@ pub async fn serve_http<CR, CW>(
     cfg: &ResolvedListener,
     metrics: Arc<Metrics>,
     protocol: crate::access::ClientProtocol,
+) where
+    CR: AsyncRead + Unpin,
+    CW: AsyncWrite + Unpin,
+{
+    serve_http_inner(
+        client_read,
+        client_write,
+        peer,
+        local,
+        cfg,
+        metrics,
+        protocol,
+        None,
+    )
+    .await;
+}
+
+/// [`serve_http`] for a connection whose TLS handshake presented `sni`
+/// (EXT-M-03). A request whose `Host` names a different server is answered
+/// `421` before routing: the certificate the client validated and the
+/// virtual host it asks for must be the same one.
+#[allow(clippy::too_many_arguments)] // public shape + the per-connection SNI
+pub(crate) async fn serve_http_with_sni<CR, CW>(
+    client_read: CR,
+    client_write: CW,
+    peer: SocketAddr,
+    local: SocketAddr,
+    cfg: &ResolvedListener,
+    metrics: Arc<Metrics>,
+    protocol: crate::access::ClientProtocol,
+    sni: Option<&str>,
+) where
+    CR: AsyncRead + Unpin,
+    CW: AsyncWrite + Unpin,
+{
+    serve_http_inner(
+        client_read,
+        client_write,
+        peer,
+        local,
+        cfg,
+        metrics,
+        protocol,
+        sni,
+    )
+    .await;
+}
+
+#[allow(clippy::too_many_arguments)] // the split read/write pair plus connection context
+#[allow(clippy::too_many_lines)]
+async fn serve_http_inner<CR, CW>(
+    client_read: CR,
+    client_write: CW,
+    peer: SocketAddr,
+    local: SocketAddr,
+    cfg: &ResolvedListener,
+    metrics: Arc<Metrics>,
+    protocol: crate::access::ClientProtocol,
+    sni: Option<&str>,
 ) where
     CR: AsyncRead + Unpin,
     CW: AsyncWrite + Unpin,
@@ -4402,6 +4479,25 @@ pub async fn serve_http<CR, CW>(
         let Some(request) = parse_client_request(&h1, &mut client_write, &head_bytes).await else {
             return;
         };
+        // EXT-M-03: a certificate for `a` and a request for `b` on the same
+        // connection is domain fronting between virtual hosts, not routing.
+        // 421 Misdirected Request is the protocol's answer (RFC 9110
+        // §15.5.20); it is decided before rules, cache or backend selection.
+        if let Some(sni) = sni
+            && !request.host.is_empty()
+            && !host_matches_sni(sni, &request.host)
+        {
+            write_local(
+                &mut client_write,
+                cfg,
+                &metrics,
+                421,
+                "request host does not match the TLS server name",
+                false,
+            )
+            .await;
+            return;
+        }
         // H-01: an HTTP/1.0 request without Host cannot match a host rule,
         // and the fallback backend would serve what that rule protects.
         if request.host.is_empty() && cfg.requires_host() {
@@ -6039,5 +6135,18 @@ mod tests {
         assert!(parse_chunk_size(b"z\r\n").is_err());
         assert!(parse_chunk_size(b"0x1\r\n").is_err());
         assert!(parse_chunk_size(b"1 ;\r\n").is_err());
+    }
+
+    /// EXT-M-03: the Host/SNI comparison ignores only what DNS ignores (case,
+    /// one trailing dot) and the port; anything else is a different name.
+    #[test]
+    fn sni_and_host_match_ignoring_port_case_and_one_trailing_dot() {
+        assert!(host_matches_sni("example.com", "example.com"));
+        assert!(host_matches_sni("example.com", "EXAMPLE.COM:8443"));
+        assert!(host_matches_sni("example.com.", "example.com"));
+        assert!(host_matches_sni("example.com", "example.com."));
+        assert!(!host_matches_sni("a.example.com", "b.example.com"));
+        assert!(!host_matches_sni("example.com", "example.com.evil"));
+        assert!(!host_matches_sni("example.com", "[::1]:443"));
     }
 }

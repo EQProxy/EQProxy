@@ -5,6 +5,8 @@ Language: **English**.
 - State: **Accepted** (2026-10-29, roadmap v0.8.5, box B-I5/B-E4; B-N17 is
   decided in [ADR-0032](0032-fastcgi-uwsgi-scgi-decision.md))
 - Date: 2026-10-29
+- Amended: 2026-11-28 by [ADR-0055](0055-http3-and-wasm-stay.md) — the host
+  is maintained and the 0.10.8 retirement is withdrawn.
 - Related: roadmap v0.8.5, §1 (local-only:
   `../../ROADMAP EQPROXY/ROADMAP/Roadmap 0.8.5.md`) (the box this closes),
   [SPEC §10](../../SPEC.md#10-extensions-wasm)

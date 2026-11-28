@@ -258,8 +258,10 @@ record of what is already published:
 ## 8. Limits and open items
 
 - **HTTP/3 is not covered by EXT-M-03.** The h3 path is experimental and
-  retires in `0.10.8`; its QUIC handshake name is not compared with `Host` in
-  this patch. Declared here and in `KNOWN_GAPS.md`, not claimed as verified.
+  maintained ([ADR-0055](adr/0055-http3-and-wasm-stay.md); the retirement
+  announced in v0.10.0 is withdrawn); its QUIC handshake name is not compared
+  with `Host` in this patch. Declared here and in `KNOWN_GAPS.md`, not claimed
+  as verified.
 - **EXT-M-05 rejects request values that are not UTF-8** with `400`. That is a
   deliberate, documented contract (the rule engine stores `String`); upstream
   response bytes keep their exact bytes.

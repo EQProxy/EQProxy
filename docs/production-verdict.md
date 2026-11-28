@@ -120,7 +120,8 @@ and duplicate/non-UTF-8 header semantics (M-03/M-04/M-05), WASM isolation
 and header limits (M-11/M-13/M-14), the per-server importer semantics (B-08) and
 the supply-chain/CI gates (M-12). The residual limits are the ones
 [KNOWN_GAPS](../KNOWN_GAPS.md) names: HTTP/3 is not covered by the SNI rule and
-remains experimental, a non-UTF-8 request field is a deliberate `400`, and the
+remains experimental and maintained ([ADR-0055](adr/0055-http3-and-wasm-stay.md)),
+a non-UTF-8 request field is a deliberate `400`, and the
 stream budget is a fixed 1024 with a test-only environment hook.
 
 ### Audit legs on the 0.10.1 tag (2026-11-28)
@@ -186,8 +187,9 @@ stream budget is a fixed 1024 with a test-only environment hook.
     at line `128`.
   CodeGraph answers were used as leads only; nothing above rests on a graph
   sentence that `rg` did not reproduce.
-- **HTTP/3** remains experimental; browser and `curl` h3 journeys and QUIC
-  adversarial tests are not executed here.
+- **HTTP/3** remains experimental and maintained (the 0.10.8 retirement is
+  withdrawn, [ADR-0055](adr/0055-http3-and-wasm-stay.md)); browser and `curl`
+  h3 journeys and QUIC adversarial tests are not executed here.
 - **macOS** is the local build platform. Both Linux architectures are covered
   natively by their own hosts (`netcup-bench`, `oracle-quasar`), and the
   published image was re-pulled and replayed there; no amd64 evidence comes from

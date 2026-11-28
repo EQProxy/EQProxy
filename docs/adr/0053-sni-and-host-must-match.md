@@ -31,8 +31,9 @@ comparison:
   configured without it) has no name to compare and keeps the previous
   behaviour. So does a request without `Host` (HTTP/1.0).
 - The check covers HTTP/1.1 and HTTP/2 on TLS listeners. HTTP/3 (QUIC) is
-  **not covered in 0.10.1**: it is experimental and retires in 0.10.8
-  ([ADR-0013](0013-http3-quic.md), `KNOWN_GAPS.md`), and its handshake name is
+  **not covered in 0.10.1**: it is experimental and **maintained**
+  ([ADR-0013](0013-http3-quic.md), [ADR-0055](0055-http3-and-wasm-stay.md); the
+  retirement announced in v0.10.0 is withdrawn), and its handshake name is
   carried by a different code path. It is declared as a known limit below
   rather than claimed as verified.
 - No configuration knob is added. A `strict`/`loose` switch would be a new

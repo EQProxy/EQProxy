@@ -34,13 +34,16 @@ Last reviewed 2026-11-28 against the `release/v0.9.5` tree at `2ba60d6`, the
 
 ## Experimental or unproven
 
-- **HTTP/3** is experimental: browsers and `curl` over h3 are unverified, and
-  the QUIC adversarial tests of [THREAT_MODEL](THREAT_MODEL.md) T19 are not
-  executed ([ADR-0013](docs/adr/0013-http3-quic.md)).
-- **HTTP/3 is deprecated as a release-contract feature and retires in
-  `0.10.8`.** It stays available behind the operator's explicit `quic = true`
-  and is never announced (`Alt-Svc`) unless that flag turns it on; no test and
-  no migration path depends on it being on.
+- **HTTP/3** is experimental but **maintained**: browsers and `curl` over h3
+  are unverified, and the QUIC adversarial tests of
+  [THREAT_MODEL](THREAT_MODEL.md) T19 are not executed
+  ([ADR-0013](docs/adr/0013-http3-quic.md)). "Experimental" means
+  unverified, not deprecated: the retirement announced in v0.10.0 is
+  withdrawn ([ADR-0055](docs/adr/0055-http3-and-wasm-stay.md)).
+- **HTTP/3 stays behind the operator's explicit `quic = true`** and is never
+  announced (`Alt-Svc`) unless that flag turns it on; no test and no migration
+  path depends on it being on. That is an operational default, not a
+  deprecation ([ADR-0055](docs/adr/0055-http3-and-wasm-stay.md)).
 - **The standalone `eqproxy_migrate.py` converter is deprecated and retires in
   `0.10.8`.** `eqproxy config import` replaces it; the script is
   maintainer-local (`ROADMAP EQPROXY/`, in `.git/info/exclude`) and is not part
@@ -54,8 +57,13 @@ Last reviewed 2026-11-28 against the `release/v0.9.5` tree at `2ba60d6`, the
   `a_duration_that_cannot_fit_is_reviewed_not_wrapped` and the fuzz-artifact
   reproduction are release gates ([record](docs/release-0.10.1.md)).
 - **HTTP/3 is not covered by the SNI/Host rule of v0.10.1.** The QUIC path is
-  experimental and retires in `0.10.8`; it does not compare the handshake name
-  with `Host` yet ([ADR-0053](docs/adr/0053-sni-and-host-must-match.md)).
+  experimental and maintained; it does not compare the handshake name with
+  `Host` yet ([ADR-0053](docs/adr/0053-sni-and-host-must-match.md),
+  [ADR-0055](docs/adr/0055-http3-and-wasm-stay.md)).
+- **The WASM host is maintained** ([ADR-0055](docs/adr/0055-http3-and-wasm-stay.md)):
+  ABI v1, deny-by-default capabilities and a per-invocation `Store`; since
+  ADR-0054 the guest runs on the blocking pool, not on the async worker.
+  There is no retirement version.
 - **A request field value that is not UTF-8 is a `400` in v0.10.1**
   (EXT-M-05): the rule engine stores text and the forwarded bytes must match
   the decision. Upstream response bytes keep their exact bytes.

@@ -326,3 +326,10 @@ record of what is already published:
   (`.veyra/evidence/20261128T171518Z`), Rust Audit **PASS** (6 reviewed, 0
   new), suite **917/0/3** on macOS arm64 and **918/0/3** on each native Linux
   host.
+- **`main` sincronizada:** el merge de `release/v0.9.5` en `main` llegaba
+  tarde (68 commits de retraso) y se cerró en el PR #11 (`3d8d070`). Desde este
+  corte, `release.yml` ejecuta el job `sync-main` después de publicar
+  (`release` + `image`): detecta la rama que lleva el tag, la fusiona en `main`,
+  empuja y despacha `ci.yml` sobre `main`, porque un push con `GITHUB_TOKEN` no
+  dispara workflows. El workflow manual `sync-main.yml` permite reintentar con
+  dry-run por defecto, y un conflicto detiene el job en lugar de adivinar.

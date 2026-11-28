@@ -531,6 +531,36 @@ jobs:
   # from the API. Stable tags only — the page documents `:latest`, which a
   # prerelease never re-points. The workflow is reusable so the same code
   # repairs drift on its own (workflow_dispatch) without cutting a release.
+  # Housekeeping the release record depends on: `main` is the default branch,
+  # and when the tagged commit is not an ancestor of it the repository keeps
+  # showing the previous release. The job runs only after the release and the
+  # image are published; `sync-main-after-release.sh` merges the branch that
+  # carries the tag, pushes the merge (tagger as author, no bot attribution in
+  # the message), dispatches ci.yml on main because a GITHUB_TOKEN push does
+  # not trigger workflows, and waits for that run: green here means green main.
+  # A conflict stops the job instead of guessing a resolution.
+  sync-main:
+    name: Sync main with the release line
+    needs: [release, image]
+    if: github.ref_type == 'tag' && !contains(github.ref_name, '-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Merge the release branch into main and certify it
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          bash .github/scripts/sync-main-after-release.sh "${GITHUB_REF_NAME}"
+
   dockerhub_page:
     name: Docker Hub page (rendered, published and read back)
     needs: [release]

@@ -4,6 +4,9 @@ on:
   push:
     branches: ["**"]
   pull_request:
+  # The post-release sync merges with GITHUB_TOKEN (which does not trigger
+  # workflows) and certifies main with an explicit dispatch of this file.
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always

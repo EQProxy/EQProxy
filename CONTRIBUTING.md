@@ -217,14 +217,15 @@ whole download. The two Linux lines keep their original form at the top of the
 file, which is why the v0.6.x instructions still work unchanged.
 
 Both registries serve one OCI index, promoted by digest after the Scout scan:
-`sha256:f8eee767f805c085bd624d847b6844aaa8d7436741354d9110b05d1a2013aea5`
-for `ghcr.io/eqproxy/eqproxy:0.10.0`, `ghcr.io/eqproxy/eqproxy:latest`,
-`exyonq/eqproxy:0.10.0` and `exyonq/eqproxy:latest`. Its platform manifests are
-`sha256:a3f30263…` (`linux/amd64`) and `sha256:356e47f5…` (`linux/arm64`),
-each reported **0 critical / 0 high** by Docker Scout. The release workflow
-re-pulled the published tags and replayed the journeys (`--version`,
-configuration and live proxied traffic) on both architectures before finishing
-`success`. There is no Darwin asset: the release is Linux-only.
+`sha256:bade2ce48bd4ca99bb5bd618856c819810a06996d8f3b747633b72d078a571f6`
+for `ghcr.io/eqproxy/eqproxy:0.10.1`, `ghcr.io/eqproxy/eqproxy:latest`,
+`exyonq/eqproxy:0.10.1` and `exyonq/eqproxy:latest`. Its platform manifests are
+`sha256:e347f828…` (`linux/amd64`) and `sha256:1e18052a…` (`linux/arm64`),
+each reported **0 critical / 0 high** by Docker Scout. Both halves are compiled
+on their own host — amd64 on `netcup-bench`, arm64 on `oracle-quasar`, no QEMU —
+and the release workflow re-pulled the published tags and replayed the journeys
+(`--version`, configuration and live proxied traffic) natively on each host
+before finishing `success`. There is no Darwin asset: the release is Linux-only.
 
 Only a `v*` tag publishes. The release workflow needs two repository secrets
 (Settings → Secrets and variables → Actions); neither belongs in the tree:
@@ -233,6 +234,8 @@ Only a `v*` tag publishes. The release workflow needs two repository secrets
 |---|---|
 | `DOCKERHUB_USERNAME` | Docker Hub account that owns `exyonq/eqproxy`. |
 | `DOCKERHUB_TOKEN` | Docker Hub token with read/write on that repository. |
+| `NETCUP_SSH_KEY` | ed25519 key authorized only on `netcup-bench` (linux/amd64 builder). |
+| `ORACLE_SSH_KEY` | ed25519 key authorized only on `oracle-quasar` (linux/arm64 builder). |
 
 The GHCR push uses the workflow's automatic `GITHUB_TOKEN` with
 `packages: write`; `ghcr.io/eqproxy/eqproxy` is linked to
@@ -253,6 +256,24 @@ classic-token exception is needed.
 To rotate the Docker Hub token, create a new token on the `exyonq` account
 with write access to `exyonq/eqproxy`, update the `DOCKERHUB_TOKEN` secret, and
 re-run the failed tag. Revoke the old token afterwards.
+
+### Post-release sync — automatic
+
+A published tag whose commit is not an ancestor of `main` leaves the default
+branch showing the previous release, so the workflow closes that gap itself.
+After the `release` and `image` jobs succeed, the `sync-main` job runs
+`.github/scripts/sync-main-after-release.sh <tag>`: it finds the branch that
+carries the tag, merges it into `main` (the commit author is the person who
+signed the tag; no bot or AI attribution is written), pushes the merge and
+dispatches `ci.yml` on `main` — a `GITHUB_TOKEN` push does not trigger
+workflows, which is why `ci.yml` accepts `workflow_dispatch` — and waits for
+that run. The job is green only when `main` is green.
+
+A conflict stops the job with the file list; the script never guesses a
+resolution. Resolve it by hand and retry with the **Sync main with the release
+line** workflow (`.github/workflows/sync-main.yml`), which runs the same script
+and is dry-run by default. The script is idempotent: on an already-synced tree
+it reports that the branch is contained in `main` and exits 0.
 
 ## Commit style
 

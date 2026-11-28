@@ -1,0 +1,74 @@
+name: Sync main with the release line
+
+# Recovery path for the post-release sync: normally `release.yml` runs the same
+# script automatically after a final tag is published. This workflow exists to
+# retry it by hand (a transient failure, a manual tag, a conflict that has just
+# been resolved). Dry-run is the default so a dispatch never merges by accident.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (empty = latest published release)"
+        required: false
+        type: string
+      dry_run:
+        description: "Only print the plan; do not merge or push"
+        required: false
+        default: true
+        type: boolean
+
+env:
+  CARGO_TERM_COLOR: always
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-main
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Merge the release branch into main and certify it
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Resolve the tag
+        id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          tag="${INPUT_TAG:-}"
+          if [ -z "$tag" ]; then
+            tag="$(gh release view --json tagName --jq .tagName)"
+          fi
+          case "$tag" in
+            v*) ;;
+            *) echo "tag must start with v: $tag" >&2; exit 1 ;;
+          esac
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "resolved tag: $tag"
+
+      - name: Get the release-branch history
+        run: git fetch --quiet --tags origin "+refs/heads/*:refs/remotes/origin/*"
+
+      - name: Merge into main, push and certify
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          args=("$TAG")
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          bash .github/scripts/sync-main-after-release.sh "${args[@]}"

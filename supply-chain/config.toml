@@ -1,12 +1,5 @@
 
 # cargo-vet config file
-#
-# The exemptions below are the bootstrap of the dependency tree that predates
-# this gate (P1-10 / EXT-M-12, 2026-11-28): they record what the tree already
-# used, not an audit. From here on, a dependency that is not listed fails
-# `cargo vet --locked` until it is audited in audits.toml or an exemption is
-# added deliberately with its reason. A green run means "no new unreviewed
-# dependency", never "every dependency audited".
 
 [cargo-vet]
 version = "0.10"

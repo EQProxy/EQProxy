@@ -188,13 +188,13 @@ enum ConfigCommand {
     /// Restores the most recent backup into current (Phase 3, offline)
     Rollback,
     /// Converts a reference-proxy configuration (Phase 8, CE6/Q9/CE8):
-    /// nginx, `HAProxy`, ingress-nginx or Envoy → eqproxy.toml plus a report
+    /// nginx, `HAProxy`, ingress-nginx, Envoy or Caddy → eqproxy.toml plus a report
     /// that classifies every source directive. Exit 0 = clean conversion,
     /// 2 = converted with rejected or degraded directives (read the report),
     /// 1 = the source could not be read or produced an invalid configuration
     Import {
         /// Source dialect; omit to detect it from the file
-        #[arg(long, value_name = "nginx|haproxy|ingress|envoy")]
+        #[arg(long, value_name = "nginx|haproxy|ingress|envoy|caddy")]
         from: Option<String>,
         /// Source file (reference-proxy configuration)
         #[arg(long)]
@@ -1254,7 +1254,7 @@ fn import(
                 source
             } else {
                 eprintln!(
-                    "error: unknown source dialect \"{name}\" (expected nginx, haproxy, ingress or envoy)"
+                    "error: unknown source dialect \"{name}\" (expected nginx, haproxy, ingress, envoy or caddy)"
                 );
                 return 1;
             }

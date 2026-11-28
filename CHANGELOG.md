@@ -5,6 +5,20 @@ Fixed); versions are `vMAJOR.MINOR.PATCH` git tags.
 
 ## [Unreleased]
 
+### Added
+
+- **Caddy importer, first slice (`0.10.2` batch `a`).** `eqproxy config import
+  --from caddy` parses the Caddyfile grammar (site addresses, nested blocks,
+  quoted arguments, heredocs, comments and `{placeholders}` kept as text) and
+  converts site-level `reverse_proxy` pools (`lb_policy round_robin`/
+  `least_conn`, `encode gzip`, `health_uri`/`health_interval`/`health_timeout`,
+  `https://` upstreams with name verification) into the v1 schema. Caddy's
+  `lb_policy random` (its default) is **review**, never silently emitted as
+  `roundrobin`; dynamic upstreams, `file_server`, ACME/`tls internal`, matchers
+  and every not-yet-translated directive are refusals with the reason in the
+  report. Source detection recognises the Caddyfile and Caddy's native JSON.
+  Scope, refusals and the staged plan: [ADR-0056](docs/adr/0056-caddy-importer-scope.md).
+
 ### Changed
 
 - **HTTP/3 and the WASM host are maintained; the 0.10.8 retirement is

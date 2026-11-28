@@ -43,6 +43,7 @@ executed commands, not a declaration: a leg that did not run is marked
 | B-08 / P1-9 rest | HAProxy `server`/`default-server` and nginx `upstream server` parameters get a per-server verdict: convert (weight, maxconn, backup, source, uniform TLS/check/PROXY), or reject/review with a specific reason. Corpus gains no unjustified `Degraded` | `eqproxy-config/src/import/{haproxy,nginx,mod,report}.rs`, fixtures |
 | B-09 / EXT-M-12 | `cargo deny check` + `cargo vet` are CI and tag gates; every Action and the Scout installer are pinned by SHA; the candidate image carries a signed build-provenance attestation; semver-checks is a tag gate; `wasmtime` 50.0.1 → 50.0.2 clears two RustSec advisories | `.github/workflows/*.yml`, `deny.toml`, `supply-chain/` |
 | B-03 / EXT-M-16 | The migration differential (14 cases × 5 real implementations) runs in CI with real containers, not as a quoted manual result | `.github/workflows/ci.yml` |
+| B-02 / native builds | Every binary and image is compiled **on its own architecture**: amd64 on `netcup-bench`, arm64 on `oracle-quasar`. The workflow installs two dedicated SSH keys, the hosts build and push their per-arch manifest, and the runner only aggregates, scans, attests and promotes. No byte is built under QEMU | `.github/workflows/release.yml`, `.github/scripts/native-build.sh` |
 | C-01 | `concurrency` cancels superseded CI/Fuzz runs; every job has `timeout-minutes`; the release run is never cancelled mid-publication | workflows |
 | C-02 | The `Fuzz` campaign is a **pre-tag** step of this checklist (§4), with its run id recorded in the tag message and the post-publication update | this page |
 | C-03 | `PARITY_MATRIX.md` stays local-only by decision; the published evidence cites it as a local source, not as debt | `docs/parity-and-evidence.md` |
@@ -109,6 +110,36 @@ was used:
   (`proxy.rs:4029`): all confirmed by `rg`.
 - The index is structure, not behaviour: it does not replace the suite, Veyra
   or Rust Audit.
+
+### Native builds: no QEMU
+
+The release pipeline builds each architecture on the server that owns it, as
+owner decision 2026-11-07 requires (extended on 2026-11-28 to forbid building
+arm64 under QEMU as well):
+
+- `native-preflight` probes `root@netcup-bench` (x86_64) and
+  `ubuntu@oracle-quasar` (aarch64) before the suites run; a release that cannot
+  reach both builders fails in five minutes, not after the guard job.
+- `.github/scripts/native-build.sh` runs **on the host**: it clones the exact
+  SHA from the public repository, builds `docker/Dockerfile` with `buildx`
+  pinned to the host's own platform (`--platform linux/amd64` on netcup,
+  `linux/arm64` on oracle), verifies `eqproxy 0.10.1` with the built binary,
+  and either emits the binary back over `ssh` (`emit-binary`) or pushes
+  `ghcr.io/eqproxy/eqproxy:<version>-candidate-<arch>` with a temporary
+  `DOCKER_CONFIG` (the registry token arrives on stdin and is removed after the
+  login).
+- The runner only performs registry-side operations: `buildx imagetools create`
+  for the multi-arch index, Docker Scout, the signed provenance attestation,
+  promotion, the Docker Hub mirror and the digest checks.
+- Verification also runs natively: the candidate image journeys and the admin
+  socket ACL E2E run on each host, and the post-publication replay pulls the
+  published tag and runs `--version`, `config validate`/`apply`, the h2/h3 ALPN
+  contract and live proxied traffic on the same architecture.
+- The QEMU steps were removed from `release.yml`: `grep -c qemu` on that file
+  returns **0**, and no `--platform linux/amd64,linux/arm64` build remains.
+- Secrets: `NETCUP_SSH_KEY` and `ORACLE_SSH_KEY` are dedicated ed25519 keys
+  authorized only for these two hosts; they are not the owner's keys and are
+  not used by any other workflow.
 
 ## 4. Fuzz before the tag, then publication
 

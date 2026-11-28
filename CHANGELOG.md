@@ -122,6 +122,16 @@ Fixed); versions are `vMAJOR.MINOR.PATCH` git tags.
   commit **before** the tag is created; the run id is recorded in
   [docs/release-0.10.1.md](docs/release-0.10.1.md).
 
+### Release engineering
+
+- **Every artifact is compiled on its own architecture.** The release pipeline
+  builds the amd64 binaries and image on `netcup-bench` and the arm64 ones on
+  `oracle-quasar` over dedicated SSH keys; the GitHub runner only aggregates
+  the multi-arch index, scans it with Docker Scout, attests it and promotes the
+  scanned digest. The QEMU steps are gone from `release.yml`, so no compiled
+  byte comes from emulation. A `native-preflight` job fails the release in
+  minutes when either builder is unreachable.
+
 ### Notes
 
 - This release closes the `EXT-M` groups of the external audit of 2026-11-10

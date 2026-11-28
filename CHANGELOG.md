@@ -16,8 +16,14 @@ Fixed); versions are `vMAJOR.MINOR.PATCH` git tags.
   `lb_policy random` (its default) is **review**, never silently emitted as
   `roundrobin`; dynamic upstreams, `file_server`, ACME/`tls internal`, matchers
   and every not-yet-translated directive are refusals with the reason in the
-  report. Source detection recognises the Caddyfile and Caddy's native JSON.
-  Scope, refusals and the staged plan: [ADR-0056](docs/adr/0056-caddy-importer-scope.md).
+  report. Named (`@name { host … path … method … header … }`) and inline
+  matchers become `[[listener.*.rules]]` in Caddy's effective order: `handle`
+  groups and `route` blocks preserve the order Caddy evaluates, `handle_path`
+  strips the matched prefix keeping the request rooted (`/strip/hello` →
+  `/hello`), and a site without a catch-all is emitted with a review naming the
+  fallback Caddy would answer with `404`. Source detection recognises the
+  Caddyfile and Caddy's native JSON. Scope, refusals and the staged plan:
+  [ADR-0056](docs/adr/0056-caddy-importer-scope.md).
 
 ### Changed
 

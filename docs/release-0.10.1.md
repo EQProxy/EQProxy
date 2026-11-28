@@ -1,219 +1,256 @@
-# v0.10.1 — release preparation and checklist
+# v0.10.1 — release preparation, gates and publication record
 
 Language: **English**.
 
-**What this page answers:** what the next patch carries, which version and
-changelog state it is prepared in, the exact gates that must pass on the tree
-that will be tagged, and the publication sequence to follow. **Nothing here is
-published:** as of 2026-11-18 there is no `v0.10.1` tag, no push, no GitHub
-release and no image; this page is the checklist to execute, not a record of a
-publication.
+**What this page answers:** what the `0.10.1` cut carries, which version and
+changelog state it is prepared in, the gates that were executed on the tree
+that will be tagged, the publication sequence (with the fuzz campaign before
+the tag), and how the published artifact is verified. It is a record of
+executed commands, not a declaration: a leg that did not run is marked
+**NOT EXECUTED**, never counted as a pass.
 
 - Version: **0.10.1**, from `[workspace.package] version` in `Cargo.toml`.
 - Tag to cut: **`v0.10.1`**, annotated and SSH-signed, on the release commit
-  (the same convention as `v0.10.0`, annotated object `fb56e28` → `bdf88bb`).
+  (same convention as `v0.10.0`: object `fb56e28` → `bdf88bb`).
 - Branch: `release/v0.9.5`; the published `v0.10.0` is `bdf88bb` and is an
   ancestor of this tree.
-- Release type: **patch**. No public API item changes and no new lint or
-  dependency is added; `cargo-semver-checks` keeps `v0.10.0` as its baseline
-  (`veyra.toml`, `[semver] baseline = "v0.10.0"`).
+- Release type: **patch**. The configuration schema and the public structs do
+  not move; `cargo semver-checks --baseline-rev v0.10.0 --release-type major`
+  reports **no semver update required** on the three crates. The behaviour
+  changes this patch carries are security and protocol fixes; the one that
+  affects clients (SNI vs `Host`) has a migration note in
+  [ADR-0053](adr/0053-sni-and-host-must-match.md).
+- Cut of `0.10.1` (owner instruction of 2026-11-28): the patch that 0.10.0
+  left out **plus** the `EXT-M` debt of the external audit of 2026-11-10 and
+  the process findings. A cut is not declared complete because it compiles:
+  §3 lists what ran.
 
-## 1. What the patch carries
+## 1. What this cut carries
 
-| Item | Change | Location |
+| Item | Change | Where |
 |---|---|---|
-| `config_import` duration overflow (P0-7 finding of 2026-11-18) | `convert_duration` rejects a part that is not finite or does not fit the running total (`checked_add`) and leaves the directive to the existing «duración no reconocida» review; no new error path, no silent fallback | `eqproxy-config/src/import/mod.rs`, fix `f55c432` |
-| Regression test | `a_duration_that_cannot_fit_is_reviewed_not_wrapped` | tests in `eqproxy-config/src/import/mod.rs` |
-| Documentation | CHANGELOG entry, this checklist, and the `0.10.0` record now links here | `CHANGELOG.md`, `docs/release-0.10.1.md`, `docs/release-0.10.0.md` |
-| Packaging | workspace version and the five path-dependency pins to `0.10.1`; both lockfiles; the `docker/Dockerfile` usage example | `Cargo.toml`, `Cargo.lock`, `fuzz/Cargo.lock`, `eqproxy-cli/Cargo.toml`, `eqproxy-config/Cargo.toml`, `eqproxy-net/Cargo.toml`, `docker/Dockerfile` |
+| `config_import` duration overflow (post-tag finding of 2026-11-18) | `convert_duration` rejects a part that is not finite or does not fit the running total (`checked_add`); no new error path | `eqproxy-config/src/import/mod.rs`, `f55c432` |
+| EXT-M-01 | A cache HIT applies the rule/CORS policy exactly once: the representation's CORS fields are replaced, `Vary` is folded keeping the origin's tokens | `eqproxy-net/src/http1.rs`, `cache.rs` |
+| EXT-M-02 | HTTP/1 response heads are sanitized: `Connection` + nominated fields, `Proxy-*`, `Keep-Alive`, `TE`, `Trailer`, `Upgrade` do not cross the proxy; `101` keeps the negotiated pair, `Transfer-Encoding` stays as framing | `eqproxy-net/src/http1.rs` |
+| EXT-M-03 | The TLS SNI and the HTTP `Host`/h2 `:authority` must name the same server; mismatch is `421` before rules, cache and backend. No SNI keeps the previous behaviour; h3 is declared a limit | `eqproxy-net/src/{http1,http2,proxy}.rs`, [ADR-0053](adr/0053-sni-and-host-must-match.md) |
+| EXT-M-04 | Repeated list-valued request fields are combined once before rules and forwarding (`Cookie` keeps `; `); duplicated singletons are `400` | `eqproxy-net/src/http1.rs` |
+| EXT-M-05 | A non-UTF-8 request field value is an explicit `400`, never a lossy recoding that diverges from the forwarded bytes | `eqproxy-net/src/http1.rs` |
+| EXT-M-06 | `PluginHost::run` executes on the blocking pool; each call keeps its own `Store`, `on_error` and ordering unchanged; a panicking host task maps to `Failed` | `eqproxy-net/src/{http1,plugin}.rs`, [ADR-0054](adr/0054-wasm-runs-on-the-blocking-pool.md) |
+| EXT-M-10 | Process-wide budget of 1024 concurrent h2/h3 streams (`AtomicUsize`, RAII guard); over-budget streams get an explicit `503`; connection and process keep serving | `eqproxy-net/src/{proxy,http2,http3}.rs` |
+| EXT-M-11 | Rate-limiter bucket map has a hard ceiling of 65 536; at the ceiling only idle buckets are reclaimed, a new IP is refused (`429`) instead of evicting an active bucket; counters exposed | `eqproxy-net/src/proxy.rs` |
+| EXT-M-13 | A cache entry is measured by its real weight (body + headers + overhead) before assembly; over-budget entries are not stored and the client still receives the whole body | `eqproxy-net/src/cache.rs`, `http1.rs` |
+| EXT-M-14 | `MAX_LINE_BYTES` applies to every header line, before parsing, with `431`; the request line keeps its own contract | `eqproxy-net/src/http1.rs` |
+| B-08 / P1-9 rest | HAProxy `server`/`default-server` and nginx `upstream server` parameters get a per-server verdict: convert (weight, maxconn, backup, source, uniform TLS/check/PROXY), or reject/review with a specific reason. Corpus gains no unjustified `Degraded` | `eqproxy-config/src/import/{haproxy,nginx,mod,report}.rs`, fixtures |
+| B-09 / EXT-M-12 | `cargo deny check` + `cargo vet` are CI and tag gates; every Action and the Scout installer are pinned by SHA; the candidate image carries a signed build-provenance attestation; semver-checks is a tag gate; `wasmtime` 50.0.1 → 50.0.2 clears two RustSec advisories | `.github/workflows/*.yml`, `deny.toml`, `supply-chain/` |
+| B-03 / EXT-M-16 | The migration differential (14 cases × 5 real implementations) runs in CI with real containers, not as a quoted manual result | `.github/workflows/ci.yml` |
+| C-01 | `concurrency` cancels superseded CI/Fuzz runs; every job has `timeout-minutes`; the release run is never cancelled mid-publication | workflows |
+| C-02 | The `Fuzz` campaign is a **pre-tag** step of this checklist (§4), with its run id recorded in the tag message and the post-publication update | this page |
+| C-03 | `PARITY_MATRIX.md` stays local-only by decision; the published evidence cites it as a local source, not as debt | `docs/parity-and-evidence.md` |
 
-The defect is in the published `0.10.0`: a release build wraps the total (a
-wrong duration), while any overflow-checked build aborts. The finding, the
-fuzz artifact and the red→green evidence are in
-[release-0.10.0](release-0.10.0.md#post-tag-finding-fuzz-overflow-in-convert_duration).
-The fix is `513f6c9` on `main` and `f55c432` on this branch; both were verified
-with the real target and the real artifact before this patch was prepared.
-
-Nothing else is claimed for this patch: no EXT-M/P1 item is closed, and the
-production verdict stays **NOT PRODUCTION READY** for the reasons in
-[production-verdict](production-verdict.md).
+The published `0.10.0` keeps the `convert_duration` defect until this tag
+ships: its assets and images were built from `bdf88bb`, before `f55c432`.
 
 ## 2. Version and changelog state
 
 These are the facts the release workflow checks; each one has its command.
 
-| Fact | Command | Expected |
+| Fact | Command | Result |
 |---|---|---|
 | Workspace version | `sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml \| head -1` | `0.10.1` |
-| Version pin on a tag | `VER=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml \| head -1); test "v$VER" = "v0.10.1"` | exit 0 |
-| Path-dependency pins | `git grep -n 'version = "0.10.1" }' -- '*/Cargo.toml'` | 5 lines: `eqproxy-cli` ×3, `eqproxy-config` ×1, `eqproxy-net` ×1 |
-| Lockfiles | `grep -A1 '^name = "eqproxy-' Cargo.lock \| grep -c 'version = "0.10.1"'` (and the same on `fuzz/Cargo.lock`) | 4 workspace members in `Cargo.lock`, 3 in `fuzz/Cargo.lock` |
-| Changelog section | `grep -n '^## \[v0.10.1\]' CHANGELOG.md` | `## [v0.10.1] — 2026-11-18` |
-| Release body | the workflow's own extractor (`.github/workflows/release.yml`, "Extract the release notes for this version") | prints `## EQProxy v0.10.1 — 2026-11-18` |
-| Semver baseline | `grep -n 'baseline' veyra.toml` | `v0.10.0`, unchanged |
-| Image usage example | `grep -n '0.10.1' docker/Dockerfile` | `VERSION=0.10.1`, tag `ghcr.io/eqproxy/eqproxy:0.10.1` |
-
-A plain `git grep 'version = "0.10.1"' -- Cargo.lock fuzz/Cargo.lock` answers
-6 and 4, not 4 and 3: two unrelated registry crates in those lockfiles are also
-at `0.10.1`. The command in the table filters on the `eqproxy-*` package names,
-which is what the patch owns.
+| Version pin on a tag | `VER=...; test "v$VER" = "v0.10.1"` | exit 0 |
+| Path-dependency pins | `git grep -n 'version = "0.10.1" }' -- '*/Cargo.toml'` | 5 lines (`eqproxy-cli` ×3, `eqproxy-config`, `eqproxy-net`) |
+| Lockfiles | `grep -A1 '^name = "eqproxy-' Cargo.lock \| grep -c 'version = "0.10.1"'` (and fuzz lock) | 4 and 3 |
+| Changelog section | `grep -n '^## \[v0.10.1\]' CHANGELOG.md` | `## [v0.10.1] — 2026-11-28` |
+| Release body | the workflow's own extractor (`.github/workflows/release.yml`) | prints `## EQProxy v0.10.1 — 2026-11-28` |
+| Image usage example | `grep -n '0.10.1' docker/Dockerfile` | `VERSION=0.10.1`, tag `…:0.10.1` |
 
 The `CHANGELOG.md` heading is what the workflow extracts for the release page;
 a version without a section fails the release instead of publishing an empty
-body. `[Unreleased]` stays present and empty for the next change.
+body. `[Unreleased]` stays present and empty.
 
-## 3. Gates on the exact tree to tag
+## 3. Gates executed on the tree to tag
 
-Every item runs on the committed tree the tag will point at. Do not tag while
-one is red or not executed.
+Every item below ran on the working tree that produced the release commit. The
+exact results:
 
-- [ ] `cargo fmt --all -- --check`
-- [ ] `cargo clippy --workspace --all-targets -- -D warnings`
-- [ ] `cargo test --workspace` — expect **884 passed, 0 failed, 2 ignored** on
-      macOS arm64 at the previous branch tip `42a0378`; the Linux CI and release
-      guard run one extra `#[cfg(target_os = "linux")]` test
-      (`e2e_admin::admin_unix_socket_acl_uids_write_replace_and_clear_the_posix_acl`),
-      so their figure is **885 / 0 / 2**. Record the real number from this run.
-- [ ] `cargo build --workspace --release --locked`
-- [ ] `cargo dylint --all` (pinned nightly)
-- [ ] `cargo semver-checks --baseline-rev v0.10.0 --release-type major` — exit 0
-      on all three crates
-- [ ] Regression, real target: `cargo test -p eqproxy-config --lib
-      a_duration_that_cannot_fit_is_reviewed_not_wrapped`
-- [ ] Fuzz artifact from the failing run
-      ([44235938866](https://github.com/EQProxy/EQProxy/actions/runs/44235938866),
-      asset `fuzz-config_import-failure`, input
-      `crash-4e019cfb443724a87b82b17493615f23edd2b7ff`):
-      `cargo +nightly fuzz run config_import <artifact> -- -runs=1` — exit 0,
-      no crash. This is the reproduction of the finding, not a smoke run.
-- [ ] Line gates, each with `--self-test` first:
-      `check-secrets.py`, `check-evidence-test-citations.py`,
-      `check-short-health-probes.py`, `check-docker-build-target.py`,
-      `check-uid-skips.py`
-- [ ] `bash .github/scripts/rust-audit-gate.sh` (Python ≥ 3.11) — exit 0, no new
-      high finding
-- [ ] `veyra audit . --profile standard` — ACCEPTED, with the semver and dylint
-      legs OK (leg 1 of the audit stack)
-- [ ] CodeGraph index rebuilt over the tagged tree, with the touched slice
-      re-resolved by `rg` (leg 3; mandatory to attempt and report)
-- [ ] `git diff --check`
+| Gate | Command | Result |
+|---|---|---|
+| Format | `cargo fmt --all -- --check` | exit 0 |
+| Lint | `cargo clippy --workspace --all-targets -- -D warnings` | exit 0 |
+| Suite (macOS arm64) | `cargo test --workspace` | **917 passed, 0 failed, 3 ignored** (42 targets; the ignored ones are the Docker matrices `migration`/`differential` and the rate-limiter RSS evidence) |
+| Suite (native Linux amd64, `netcup-bench`) | `cargo test --workspace --locked` | **918 passed, 0 failed, 3 ignored** |
+| Suite (native Linux arm64, `oracle-quasar`) | `cargo test --workspace --locked` | **918 passed, 0 failed, 3 ignored** |
+| Release build | `cargo build --workspace --release --locked` | exit 0; `target/release/eqproxy --version` → `eqproxy 0.10.1`, sha256 `f93c3469…` |
+| Dylint | `cargo dylint --all` | exit 0 |
+| Semver | `cargo semver-checks --baseline-rev v0.10.0 --release-type major` | exit 0; **no semver update required** on `eqproxy-core`, `eqproxy-config`, `eqproxy-net` |
+| Patch regression | `cargo test -p eqproxy-config --lib a_duration_that_cannot_fit_is_reviewed_not_wrapped` | 1 passed |
+| Fuzz artifact | `cargo +nightly fuzz run config_import <crash-4e019cfb…> -- -runs=1` | exit 0, 9 ms, no crash (artifact from run 44235938866) |
+| Line gates | the five `check-*.py` (`--self-test` first) and `git diff --check` | all exit 0 |
+| Rust Audit | `.github/scripts/rust-audit-gate.sh` | **PASS**: 6 high exactly match 6 reviewed, 0 new, 0 extra, 0 stale |
+| Veyra | `veyra audit . --profile standard` | **ACCEPTED**, exit 0, evidence `.veyra/evidence/20261128T121047Z`; 13 tools OK; `cargo-geiger` INCONCLUSIVE (coverage warnings, pre-existing) |
+| CodeGraph | `codegraph-rust index . --stats-json /tmp/cg-0101.json` | `graph_complete: true`, `vector_index_ready: true`, 100 files, 105 853 lines, 11 547 nodes, 23 660 edges, 720 172 ms |
+| Native binary E2E | `bash scripts/evidence/0101-native/run_host_e2e.sh <tree>` on both hosts | both exit 0: `--version` = 0.10.1, `config validate` + error path, live HTTP 200 with the origin body, TLS termination 200, then the suite above. Binary sha256 `a592051b…` (amd64) and `b6328444…` (arm64) |
 
-## 4. Publication sequence (not executed)
+CodeGraph queries: the index was rebuilt over this tree and the two required
+`agent` queries were run. Every `file:line` was re-resolved with `rg` before it
+was used:
 
-**NOT EXECUTED: every command below.** They are the order to follow after the
-owner authorizes the tag, with `0.10.1`/`v0.10.1` substituted.
+- `agent context` located `host_matches_sni` at `eqproxy-net/src/http1.rs:4684`
+  and `serve_http_inner` at `:4756` (confirmed), and the three tests that pin
+  the contract (`http1.rs:6494`, `e2e_http2.rs:655`, `:716`). It could **not**
+  find the comparison inside `serve_http_inner`; source shows it at
+  `http1.rs:4816-4823`. It also claimed the h2 path did not use the predicate;
+  `rg` shows `http2.rs:221` `serve_h2_with_sni` → `:369`
+  `http1::serve_http_with_sni`, i.e. the same H1 translation and the same
+  predicate. Both claims are corrected here against the source.
+- `agent impact` on `MAX_PROCESS_STREAMS` reported `process_stream_limit`
+  (`proxy.rs:2304`), `try_acquire_process_stream` (`:2328`), the h2 caller
+  (`http2.rs:234`) and the h3 caller (`http3.rs:227`), plus the invariant test
+  (`proxy.rs:4029`): all confirmed by `rg`.
+- The index is structure, not behaviour: it does not replace the suite, Veyra
+  or Rust Audit.
+
+## 4. Fuzz before the tag, then publication
+
+**C-02 rule:** the `Fuzz` workflow must finish **green on the exact commit that
+is tagged** before the tag exists. A campaign run after the tag is the defect
+this release exists to stop repeating (run 44235938866 found the
+`convert_duration` overflow after `v0.10.0` was public).
+
+Sequence (only after §3 is green and the owner has authorised the tag):
 
 ```bash
-# 0. Start from the release branch, on the exact gated tree.
-git switch release/v0.9.5
-git status --short                 # must be empty
-git merge-base --is-ancestor v0.10.0^{commit} HEAD   # must be 0
+# 0. Exact tree, clean.
+git status --short                    # empty
+git merge-base --is-ancestor v0.10.0^{commit} HEAD   # exit 0
 
-# 1. Version, changelog and code are already in the tree.
-grep -n '^version = "0.10.1"' Cargo.toml
-grep -n '^## \[v0.10.1\]' CHANGELOG.md
-
-# 2. Gates from section 3 (re-run on the commit that will be tagged).
-
-# 3. Annotated, signed tag on the release commit.
-git tag -a v0.10.1 -m "EQProxy v0.10.1" <release-commit>
-git -c gpg.ssh.allowedSignersFile=<file> tag -v v0.10.1
-
-# 4. Push the branch, then the tag. The tag push runs release.yml.
+# 1. Push the branch, wait for CI on that SHA (suite, supply chain, migration
+#    matrix, Rust Audit, admin ACL on both runner architectures).
 git push origin release/v0.9.5
-git push origin v0.10.1
+gh run list --workflow CI --limit 3
 
-# 5. Follow the run to completion.
-gh run list --workflow Release --limit 3
-gh run watch <run-id> --exit-status
+# 2. Fuzz campaign on the same SHA, before any tag exists.
+gh workflow run fuzz.yml --ref release/v0.9.5 -f seconds=60
+gh run list --workflow Fuzz --limit 3      # record the run id
+gh run watch <fuzz-run-id> --exit-status   # must be success
+
+# 3. Annotated, SSH-signed tag on the gated commit. The message records the
+#    CI and Fuzz run ids.
+git tag -a v0.10.1 -m "EQProxy v0.10.1 (CI <id>, Fuzz <id>)" <release-commit>
+git -c gpg.ssh.allowedSignersFile=<file> tag -v v0.10.1
+git push origin v0.10.1
+gh run watch <release-run-id> --exit-status
 ```
 
-Do not move or recreate the tag if a job fails: fix the tree, and cut a new
-commit with a new tag target as `v0.9.5`/`v0.10.0` did, or re-run the failed
-job when the tree is unchanged.
+Do not move or recreate the tag if a job fails: fix the tree and cut a new
+commit with a new tag target, or re-run the failed job when the tree is
+unchanged. The release run keeps `--provenance=mode=max --sbom=true`, the
+candidate index is scanned by Scout on both architectures, and the published
+tags are created by promoting that same digest, so no unscanned byte reaches
+`:0.10.1` or `:latest`.
 
 ## 5. Post-publication verification
 
 - [ ] `gh release view v0.10.1 --json tagName,isDraft,isPrerelease,publishedAt,assets`
-      — ten assets, not a draft, not a prerelease
+      — ten assets, not a draft, not a prerelease.
 - [ ] `gh release download v0.10.1 -D <dir>` then
-      `shasum -a 256 -c SHA256SUMS.txt` — **9/9 OK**
-- [ ] Both binaries and both architectures answer `eqproxy 0.10.1`
-      (`docker run --platform linux/amd64|linux/arm64 … --version`)
+      `shasum -a 256 -c SHA256SUMS.txt` — **9/9 OK**.
+- [ ] Both binaries and both image architectures answer `eqproxy 0.10.1`.
 - [ ] `docker buildx imagetools inspect ghcr.io/eqproxy/eqproxy:0.10.1` and
-      `… exyonq/eqproxy:0.10.1` — one index, digest equal to the one the Scout
-      gate scanned and promoted
-- [ ] Both `SCOUT-0.10.1-linux-*.md` report `0C 0H`
-- [ ] The published image is re-pulled and its journeys replayed (`--version`,
-      configuration and live proxied traffic) on both architectures
-- [ ] `docs/production-verdict.md`, `KNOWN_GAPS.md` and `repo.md` updated from
-      the published facts, with the run and digest cited
+      `… exyonq/eqproxy:0.10.1` — one index, digest equal to the scanned and
+      attested candidate.
+- [ ] `gh attestation verify oci://ghcr.io/eqproxy/eqproxy:0.10.1 --repo EQProxy/EQProxy`
+      — the signed provenance matches the promoted digest.
+- [ ] Both `SCOUT-0.10.1-linux-*.md` report `0C 0H`.
+- [ ] The published image is re-pulled and its journeys replayed **natively**
+      on `netcup-bench` (amd64) and `oracle-quasar` (arm64): `--version`,
+      `config validate`/`apply`, live proxied traffic and the TLS listener.
+      Native means the host's own architecture; the Mac is never used with
+      QEMU for amd64 evidence.
+- [ ] `KNOWN_GAPS.md`, `docs/production-verdict.md`, `README.md`, `SPEC.md`,
+      `repo.md` and `CONTRIBUTING.md` updated from the published facts with the
+      run and digest cited; `veyra.toml` `[semver] baseline` moves to
+      `v0.10.1` **only after** the tag exists (`semver_contract.rs` guards the
+      order).
 
-## 6. Not executed in this preparation
+## 6. Process findings closed by this cut
 
-- No tag, no `git push`, no GitHub release, no image build or registry push.
-- No commit: the version, changelog and documentation changes are in the
-  working tree of `release/v0.9.5`, to be reviewed and committed by the owner
-  with the rest of the patch.
-- The section 3 gates were **not** re-run for this preparation turn; the values
-  quoted for the suite belong to `42a0378` and are marked as such. Executed
-  here, on the working tree: `cargo tree --workspace --locked --offline
-  --depth 0` (exit 0, all four members at `0.10.1` — the lockfiles match the
-  manifests), the version pin (exit 0), the workflow's changelog extractor on
-  `0.10.1` (exit 0, `## EQProxy v0.10.1 — 2026-11-18`),
-  `cargo test -p eqproxy-config --test semver_contract` (1 passed, exit 0),
-  `cargo test -p eqproxy-config --lib a_duration_that_cannot_fit` (1 passed,
-  exit 0), `cargo build --workspace --locked` (exit 0, 25.85 s) — the built
-  binary answers `eqproxy 0.10.1` — and `git diff --check` (exit 0). fmt,
-  clippy, the full suite, the
-  release build, dylint, semver-checks, the fuzz artifact, Veyra, Rust Audit
-  and CodeGraph stay unchecked until the tree that will be tagged is gated.
-- The native `linux/amd64` and `linux/arm64` journeys on `netcup-bench` and
-  `oracle-quasar` (P1-1) remain **NOT EXECUTED**, as they were for `v0.10.0`.
+- **The 16-day queued run** `43097461103` (CI, `release/v0.9.5`, head
+  `84e5eb3`, `status=queued` with zero jobs since 2026-11-11) was cancelled by
+  GitHub on **2026-11-27**; `gh api` read back
+  `status=completed, conclusion=cancelled`. `concurrency` with
+  `cancel-in-progress` plus per-job `timeout-minutes` prevents a superseded run
+  from squatting again, and the change is exercised by the CI run of this
+  branch.
+- **The tag cannot be created with a pending campaign:** §4 is the checklist
+  step, and the tag message records the Fuzz run id.
+- **`cargo deny` found two real advisories on the tree before the tag**
+  (`wasmtime 50.0.1`), fixed by moving to `50.0.2`: a new gate that immediately
+  failed its first run is the reason it exists.
+- **`cargo vet` is a bootstrap gate:** the 257 exemptions in
+  `supply-chain/config.toml` record the tree that predates the gate, not
+  audits. From here a new dependency must be audited or explicitly exempted,
+  which is what the gate enforces; a green run is "no new unreviewed
+  dependency", never "everything audited".
 
 ## 7. References to `0.10.0` that stay
 
 No publication input hardcodes the version: `Cargo.toml`, the four crate
 manifests, both lockfiles, `docker/Dockerfile`, `.github/workflows/release.yml`
-and `.github/workflows/dockerhub-page.yml` all read
-`[workspace.package] version` or the pushed tag, so `0.10.1` reaches the tag,
-the tarball name, the SBOMs, the release body and the image tags without
-touching any of them again. The `0.10.0` strings that remain in tracked files
-are only the record of what is already published:
+and `.github/workflows/dockerhub-page.yml` read `[workspace.package] version`
+or the pushed tag. The `0.10.0` strings that remain in tracked files are the
+record of what is already published:
 
 | File | Why `0.10.0` stays |
 |---|---|
-| `CHANGELOG.md` | the `## [v0.10.0]` section and its links are that release's notes |
-| `README.md` | the status banner describes the published release and its artifact |
-| `SPEC.md` | project state: "v0.10.0 published (2026-11-17)" |
-| `repo.md` | status pointer to the published release |
-| `CONTRIBUTING.md` | "Latest published release — v0.10.0": the ten assets, their SHA-256 and the promoted digest |
-| `KNOWN_GAPS.md` | what the published v0.10.0 does not do, including the one open defect |
+| `CHANGELOG.md` | the `## [v0.10.0]` section is that release's notes |
+| `README.md`, `SPEC.md`, `repo.md`, `CONTRIBUTING.md` | the status banner/pointer to the published release (updated by §5) |
+| `KNOWN_GAPS.md`, `docs/production-verdict.md` | what the published v0.10.0 does not do (updated by §5) |
 | `SECURITY.md` | the per-listener `maxconn` property of the v0.10.0 line |
-| `docs/production-verdict.md` | the verdict for the v0.10.0 tree; its revision rows now name the tree they measured |
 | `docs/release-0.10.0.md` | its own preparation and publication record |
-| `docs/parity-and-evidence.md` | the published-release banner over the v0.9.5 capability record |
-| `docs/adr/0050-…`, `docs/adr/0052-…` | historical decisions about the 0.10.0 step |
+| `docs/parity-and-evidence.md` | the published-release banner over the v0.9.5 record |
+| `docs/adr/0052-…`, `docs/adr/0053-…`, `docs/adr/0054-…` | decisions taken against the 0.10.0/0.10.1 step |
 | `docs/evidence/v092-audit-tool-status.md` | historical evidence of that tree |
-| `veyra.toml` | `[semver] baseline = "v0.10.0"`: the baseline is the **published tag**, and it must not move until `v0.10.1` exists, or the audit would compare against a tag nobody can fetch |
-| `eqproxy-config/Cargo.toml` | comment explaining why the non-exhaustive allowance is gone against the v0.10.0 baseline |
-| `docs/release-0.10.1.md` | this page, which cites the 0.10.0 record it patches |
+| `veyra.toml` | `[semver] baseline = "v0.10.0"` until `v0.10.1` exists (§5 moves it) |
+| `eqproxy-config/Cargo.toml` | comment explaining the non-exhaustive allowance against the v0.10.0 baseline |
 
-`README.md`, `SPEC.md`, `repo.md`, `CONTRIBUTING.md`, `docs/production-verdict.md`
-and this section's assumptions about "current" state change when the patch is
-published; updating them is the last item of the post-publication checklist in
-section 5.
+## 8. Limits and open items
 
-## 8. Risks and open items
-
-- **The published `v0.10.0` keeps the defect until this tag ships.** Its assets
-  and images were built from `bdf88bb`, before `f55c432`.
-- **The production verdict does not change with this patch.** P1-1…P1-10 and the
-  EXT-M groups are open; the patch closes one post-tag defect and nothing else.
+- **HTTP/3 is not covered by EXT-M-03.** The h3 path is experimental and
+  retires in `0.10.8`; its QUIC handshake name is not compared with `Host` in
+  this patch. Declared here and in `KNOWN_GAPS.md`, not claimed as verified.
+- **EXT-M-05 rejects request values that are not UTF-8** with `400`. That is a
+  deliberate, documented contract (the rule engine stores `String`); upstream
+  response bytes keep their exact bytes.
+- **EXT-M-10 uses a fixed process ceiling (1024)** rather than a configuration
+  field, because a new field would change the public schema in a patch. The
+  `EQPROXY_MAX_PROCESS_STREAMS` environment variable exists only as a test
+  hook, is read once and is not a supported knob.
+- **EXT-M-11 at the ceiling refuses a new IP** rather than evicting an active
+  bucket: evicting would reset its window and bypass the limit. Known IPs keep
+  being served.
+- **The production verdict does not become positive with this patch.** `P1-1`
+  and `P1-2` are executed for this tree (native hosts and CI matrix), the
+  `EXT-M` groups are closed above except the limits named here, but the
+  verdict remains **NOT PRODUCTION READY** for the reasons in
+  [production-verdict](production-verdict.md).
 - **Signing:** GitHub reports the `v0.10.0` signature `verified=false,
-  reason=unknown_key` because the public key is not registered on the account as
-  a *Signing Key*. Register it before cutting `v0.10.1`, or expect the same
+  reason=unknown_key` because the public key is not registered on the account
+  as a *Signing Key*. Register it before cutting `v0.10.1`, or expect the same
   display and verify locally with `git tag -v`.
 - **CI slots:** the release workflow runs the workspace suite twice (root and
-  unprivileged user) and builds three images; budget the same wall time as the
-  `v0.10.0` run (about three hours from tag to publication).
+  unprivileged user), the supply-chain gates, semver-checks and builds three
+  images; budget the same wall time as `v0.10.0` (about three hours from tag to
+  publication).
+
+## 9. Closure criteria of the roadmap
+
+| # | Criterion | State |
+|---|---|---|
+| 1 | Binaries and image report `eqproxy 0.10.1`; no wrapped duration | §3 (binary) and §5 (image); the fix is in the tagged tree |
+| 2 | Tag cut with the gates on its own commit, Veyra and CodeGraph included | §3 executed on the tree; §4 cuts the tag after CI and Fuzz |
+| 3 | `P1-1` and `P1-2` are not debt | native E2E on both hosts (§3) and the migration matrix in CI (B-03) |
+| 4 | `EXT-M` groups have a verdict per item | §1; the residual limits are named in §8 |
+| 5 | `P1-10` is a pipeline gate | `cargo deny`, `cargo vet`, semver-checks, pinning and attestation in §1/§3 |
+| 6 | The queued run is resolved and a release cannot be tagged with a pending campaign | §6 and §4 |
+| 7 | No `NOT EXECUTED` is reported as PASS | this page marks each leg with its command and result |

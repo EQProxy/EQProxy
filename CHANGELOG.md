@@ -5,10 +5,85 @@ Fixed); versions are `vMAJOR.MINOR.PATCH` git tags.
 
 ## [Unreleased]
 
-## [v0.10.1] — 2026-11-18
+## [v0.10.1] — 2026-11-28
+
+### Security
+
+- **EXT-M-03: the TLS SNI and the HTTP `Host` must name the same server.** A
+  listener used to serve whichever virtual host the `Host` named after a
+  client had validated a certificate for a different SNI — domain fronting
+  between listeners. A request whose `Host` (or h2 `:authority`) does not
+  match the SNI the handshake carried is answered **`421 Misdirected
+  Request`** before rules, cache and backend selection; port, case and one
+  trailing dot are ignored, and a client without SNI keeps the previous
+  behaviour. Covered on HTTP/1.1 and HTTP/2; HTTP/3 is experimental and
+  retires in 0.10.8, so its QUIC path is declared a known limit. Decision and
+  migration: [ADR-0053](docs/adr/0053-sni-and-host-must-match.md).
+- **EXT-M-06: a WASM filter no longer blocks the async worker.** The guest is
+  CPU-bound and fuel/epoch bound, but running it inline stalled unrelated
+  requests on the same worker for up to its deadline (measured: a local `400`
+  waited 728 ms behind a 500 ms plugin). `PluginHost::run` now executes on
+  Tokio's blocking pool; each invocation keeps its own `Store`, the request
+  order and `on_error` policy are unchanged, and a panicking host task maps to
+  `Failed` instead of dropping the connection.
+  [ADR-0054](docs/adr/0054-wasm-runs-on-the-blocking-pool.md) supersedes the
+  execution model of ADR-0031 §4.
+- **EXT-M-10: one process-wide stream budget for HTTP/2 and HTTP/3.** The
+  per-connection `SETTINGS_MAX_CONCURRENT_STREAMS` (128) left the product
+  unbounded across sessions. Every accepted h2/h3 stream now reserves a slot
+  from a process ceiling of 1024 and releases it when the exchange ends; over
+  the ceiling the stream is answered `503` explicitly (not dropped, not
+  queued) and the connection and process keep serving.
+- **EXT-M-11: the rate-limiter bucket map has a hard ceiling.** At 65 536
+  tracked IPs it used to prune idle buckets and then insert anyway, growing
+  without bound. It now reclaims only idle buckets; with every bucket active a
+  **new** IP is refused (`429`) instead of evicting an active one, which would
+  reset its window and bypass the limit. `evicted()` and `over_capacity()`
+  expose both counters. Measured: 65 536 buckets, 200 000 refused IPs, RSS
+  +336 KiB.
+- **Supply chain is a gate.** `cargo deny check` (advisories, licenses, bans,
+  sources) and `cargo vet` run in CI and in the release guard; every GitHub
+  Action and the Docker Scout installer are pinned by commit SHA; the
+  candidate image carries a signed build-provenance attestation; and
+  `wasmtime` moves 50.0.1 → **50.0.2**, which clears two RustSec advisories
+  (`RUSTSEC-2026-0573` and the related wasmtime advisory) that made the new
+  `cargo deny` gate fail.
 
 ### Fixed
 
+- **EXT-M-01: a cache HIT no longer duplicates the rule/CORS headers.** The
+  stored entry already carries the origin's end-to-end CORS fields and the
+  served response appended the rule policy on top, so a HIT (and a MISS with
+  an origin CORS reply) advertised `Access-Control-Allow-Origin` twice — a
+  CORS failure in every browser. The policy is applied once, replacing the
+  representation's CORS fields and folding `Vary` into one line that keeps the
+  origin's tokens.
+- **EXT-M-02: HTTP/1 responses are sanitized before reaching the client.**
+  `Connection` and every header it nominates, `Proxy-Connection`,
+  `Keep-Alive`, `Proxy-Authenticate`, `Proxy-Authorization`, `TE`, `Trailer`
+  and `Upgrade` no longer cross the proxy in either direction; `Upgrade`
+  survives only in a negotiated `101`, `Transfer-Encoding` stays as framing,
+  and the client-facing `Connection` is the proxy's own.
+- **EXT-M-04: duplicated request fields have one representation.** Repeated
+  list-valued fields are combined into one `name: a, b` before the rules and
+  forwarding (`Cookie` keeps `; `, RFC 6265 §5.4), so a rule evaluates exactly
+  the value the backend receives; a duplicated singleton (`Host`,
+  `Content-Length`, `Transfer-Encoding`, `Connection`) is a `400`.
+- **EXT-M-05: a non-UTF-8 request field value is an explicit `400`,** not a
+  lossy recoding that made the rule's decision and the forwarded bytes
+  disagree. Upstream response values keep their bytes.
+- **EXT-M-13: a cache entry is measured by its real weight before it is
+  assembled.** `max_entry_bytes` used to be compared only with a declared
+  `Content-Length`, so the headers and the 256-byte overhead could push the
+  entry over `max_memory_bytes` and it was stored anyway. The planning step
+  now cuts before assembly, the store refuses an entry heavier than the
+  budget (including a `304` waiter's direct store), the client still receives
+  the whole body, and a chunked body — which this tree already streamed
+  without assembling — keeps streaming.
+- **EXT-M-14: every header line is bounded by `MAX_LINE_BYTES`.** The limit
+  applied to the request line only; one oversized field could consume the
+  whole head budget. A header line over the bound is a `431` before the field
+  is parsed (upstream, the existing contract maps it to `502`).
 - **`config_import`: a duration that cannot fit is reviewed, not wrapped.** The
   scheduled `Fuzz` run of 2026-11-18 found `attempt to add with overflow` in
   `convert_duration` (`eqproxy-config/src/import/mod.rs`): `1e400` parses to
@@ -18,13 +93,45 @@ Fixed); versions are `vMAJOR.MINOR.PATCH` git tags.
   accumulator now rejects a part that is not finite or does not fit
   (`checked_add`) and the existing «duración no reconocida» review classifies
   the directive. Regression: `a_duration_that_cannot_fit_is_reviewed_not_wrapped`.
-  Landed on `main` in `513f6c9` and prepared for this patch on
-  `release/v0.9.5` in `f55c432`; the `Fuzz` run on `main` after the fix
+  Landed on `main` in `513f6c9` and on this branch in `f55c432`; the `Fuzz`
+  run on `main` after the fix
   ([44324110633](https://github.com/EQProxy/EQProxy/actions/runs/44324110633))
   is green. Finding and red→green evidence:
   [docs/release-0.10.0.md](docs/release-0.10.0.md#post-tag-finding-fuzz-overflow-in-convert_duration).
-  Preparation record and checklist:
+
+### Changed
+
+- **B-08 / P1-9 rest: the importers give every per-server directive its own
+  verdict.** HAProxy `server ...` parameters that were silently dropped or
+  collapsed to the whole backend now either convert per server (`weight`,
+  `maxconn`, `backup`, `source`, uniform `ssl`/`check`, uniform
+  `send-proxy`) or are rejected/reviewed with a specific, actionable reason
+  (divergent TLS or check settings, `send-proxy` on only some servers,
+  `crt`/mTLS without a field, PROXY v2 TLVs, `maxqueue`, `minconn`, agents,
+  state hooks, nginx `max_fails`/`fail_timeout`/`slow_start`/`service` and
+  unknown parameters). The corpus gains no `Degraded` without a reason, and
+  `config import` is covered end to end over a mixed-backend fixture.
+- **CI executes the migration matrix and refuses to queue forever.** The
+  `migration` differential (14 cases × 5 real implementations) runs in CI
+  with real containers; `concurrency` cancels superseded runs; every job has
+  a `timeout-minutes`; the supply-chain and migration jobs run on every push.
+  This closes the process finding of the 16-day queued run `43097461103`
+  (GitHub cancelled it on 2026-11-27) and makes a queued run unable to squat.
+- **The fuzz campaign is a release step, not a post-tag finding.** The
+  checklist requires the `Fuzz` workflow to finish green on the candidate
+  commit **before** the tag is created; the run id is recorded in
   [docs/release-0.10.1.md](docs/release-0.10.1.md).
+
+### Notes
+
+- This release closes the `EXT-M` groups of the external audit of 2026-11-10
+  (P1-5…P1-9) except the limits named in [KNOWN_GAPS.md](KNOWN_GAPS.md); the
+  production verdict stays **NOT PRODUCTION READY** for the reasons on
+  [docs/production-verdict.md](docs/production-verdict.md).
+- Migration: a TLS client must send a `Host` that names the SNI it presented
+  (ADR-0053). Imported backends whose servers disagree on TLS, PROXY or check
+  settings are now rejected with the reason instead of being silently
+  collapsed.
 
 ## [v0.10.0] — 2026-11-16
 

@@ -5,9 +5,10 @@ Language: **English**.
 **What this page answers:** what the published v0.10.0 does not do, or does not
 prove yet, so a trial on a staging config starts from an honest list. It is not
 a roadmap; the reasons and the rejected alternatives are in the linked ADRs.
-Last reviewed 2026-11-18 against the `release/v0.9.5` tree at `8468162`; the
-published `v0.10.0` was cut from `bdf88bb` on 2026-11-17
-([release record](docs/release-0.10.0.md)).
+Last reviewed 2026-11-18 against the `release/v0.9.5` tree at `42a0378`, with
+the `0.10.1` preparation in the working tree (unpublished,
+[release preparation](docs/release-0.10.1.md)); the published `v0.10.0` was cut
+from `bdf88bb` on 2026-11-17 ([release record](docs/release-0.10.0.md)).
 
 ## Out of scope by decision
 
@@ -50,7 +51,8 @@ published `v0.10.0` was cut from `bdf88bb` on 2026-11-17
   saturates one part to `u64::MAX` and the next part wraps. A release build
   wraps the total — a wrong duration, not a crash — while any overflow-checked
   build aborts. The checked accumulation is on `main` (`513f6c9`) and on this
-  branch (`f55c432`), not in the tagged artifact; the next patch carries it
+  branch (`f55c432`), not in the tagged artifact; the prepared `0.10.1` patch
+  carries it ([preparation](docs/release-0.10.1.md)), and no tag exists yet
   ([finding and evidence](docs/release-0.10.0.md#post-tag-finding-fuzz-overflow-in-convert_duration)).
 - **No users outside the author yet.** v0.10.0 is not declared production
   ready; the Phase 9 gate is pending.

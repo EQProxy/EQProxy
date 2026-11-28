@@ -11,9 +11,9 @@ declaration.
 
 | Item | State |
 |---|---|
-| Branch | `release/v0.9.5`; `HEAD` = `8468162`, six commits after the tag target (the remote tip is `83011f9`); `v0.10.0` points at `bdf88bb` |
+| Branch | `release/v0.9.5`; measured at `HEAD` = `8468162`, six commits after the tag target. The branch tip is now `42a0378` and the working tree prepares `0.10.1` (unpublished, [release-0.10.1](release-0.10.1.md)); `v0.10.0` points at `bdf88bb` |
 | Source revision | `bdf88bb` — the tag target. It contains the 0.10.0 preparation, the six `EXT-H` fixes, `N-2`, `P1-9`/`EXT-M-08`/`EXT-M-09`, and the two commits the failed release runs produced (`6de908c`, `bdf88bb`); `v0.9.5` was published from `3451c19` |
-| Version | `0.10.0` in `Cargo.toml`; `CHANGELOG.md` has `## [v0.10.0]` |
+| Version | `0.10.0` in `Cargo.toml` at `bdf88bb`; `CHANGELOG.md` has `## [v0.10.0]`. The working tree is prepared at `0.10.1` (unpublished) |
 | Tag | **`v0.10.0`**, annotated and SSH-signed, object `fb56e28` → `bdf88bb`, remote. GitHub shows `verified=false, reason=unknown_key` until that public key is registered on the account as a *Signing Key*; local `git tag -v` verifies it. `v0.9.5` is annotated `fd65bee` → `3451c19`, published 2026-11-12 |
 | Release claims | **M-01**, **P0-8**, the six `EXT-H` findings (**P0-10**…**P0-15**), **N-2** and **P1-9**/**EXT-M-08**/**EXT-M-09**, each with executed evidence in [release-0.10.0](release-0.10.0.md). **P0-7** is not green (below); P1-1…P1-10 remain open |
 | Published artifact | **`v0.10.0`**, GitHub release 2026-11-17T21:47:23Z from run [44183459466](https://github.com/EQProxy/EQProxy/actions/runs/44183459466) (`success`), plus the multi-arch image index `sha256:f8eee767f805c085bd624d847b6844aaa8d7436741354d9110b05d1a2013aea5` on `ghcr.io/eqproxy/eqproxy` and `exyonq/eqproxy` (`:0.10.0`, `:latest`) |
@@ -196,5 +196,6 @@ published release. Until every one of those is executed, the verdict remains
 - [P0-5 trailer budget and RSS](evidence/v095-p0-5.md)
 - [P0-7/P1 fuzz, CI and audit record](evidence/v095-p1.md)
 - [EXT-H reproduction](evidence/v095-ext-h-repro.md)
-- [Current release preparation and publication status](release-0.10.0.md)
+- [Published release record and post-tag finding](release-0.10.0.md)
+- [Next patch preparation — 0.10.1, not published](release-0.10.1.md)
 - [Historical v0.9.5 preparation record](release-0.9.5.md)

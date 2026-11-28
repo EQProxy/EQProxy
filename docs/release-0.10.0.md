@@ -8,7 +8,9 @@ actually ran on this tree, and what was published from it. Every published
 number below was read back from the release, the registry and the run that
 produced them.
 
-- Version: **0.10.0**, from `[workspace.package] version` in `Cargo.toml`.
+- Version: **0.10.0**, from `[workspace.package] version` in `Cargo.toml` **at
+  `bdf88bb`**; the working tree now prepares `0.10.1`
+  ([release-0.10.1](release-0.10.1.md)), unpublished.
 - Tag: **`v0.10.0`**, annotated and SSH-signed, object `fb56e28` → commit
   `bdf88bb` on `release/v0.9.5`, pushed to origin; it is the tree the release
   run built. GitHub reports that signature as `verified=false,
@@ -17,9 +19,12 @@ produced them.
   gpg.ssh.allowedSignersFile=<file> tag -v v0.10.0` verifies it locally against
   `id_eqproxy.pub` (`Good "git" signature for toni with ED25519 key
   SHA256:CcbIhBxYmPf71LtEYCrMzAVOX/PtTdwwnvCTiTmR+WA`).
-- Current tree: `8468162`, six commits after the tag target and one after the
-  remote tip `83011f9` — the fuzz-overflow fix, the documents that record it and
-  the trimmed QUIC journey. The **published** artifact is still `bdf88bb`.
+- Tree measured for this record: `8468162`, six commits after the tag target —
+  the fuzz-overflow fix, the documents that record it and the trimmed QUIC
+  journey. The branch tip is `42a0378` (seven commits after the tag target, and
+  the remote tip), the last documentation alignment; on top of it the working
+  tree prepares `0.10.1` ([release-0.10.1](release-0.10.1.md), unpublished).
+  The **published** artifact is still `bdf88bb`.
 - Published releases: **`v0.10.0`** (2026-11-17T21:47:23Z; the
   [Publication](#publication--2026-11-18) section below) and, before it,
   **`v0.9.5`** (annotated tag `fd65bee` → commit `3451c19`, published
@@ -288,7 +293,9 @@ Verified against the real artifact and the real target:
 
 The published `v0.10.0` assets and images were built from `bdf88bb` and still
 carry the defect. The fix is on `main` (`513f6c9`) and cherry-picked onto this
-branch (`f55c432`), so the next patch carries it; no patch is cut yet.
+branch (`f55c432`), so the next patch carries it; that patch is prepared as
+`0.10.1` in [release-0.10.1](release-0.10.1.md) and is **not** cut or
+published.
 The release itself is published and its own gates are green, and the production
 verdict stays **NOT PRODUCTION READY** for the reasons on
 [production-verdict](production-verdict.md): P1-1…P1-10 are open, the published

@@ -5,6 +5,8 @@ Fixed); versions are `vMAJOR.MINOR.PATCH` git tags.
 
 ## [Unreleased]
 
+## [v0.10.1] — 2026-11-18
+
 ### Fixed
 
 - **`config_import`: a duration that cannot fit is reviewed, not wrapped.** The
@@ -16,11 +18,13 @@ Fixed); versions are `vMAJOR.MINOR.PATCH` git tags.
   accumulator now rejects a part that is not finite or does not fit
   (`checked_add`) and the existing «duración no reconocida» review classifies
   the directive. Regression: `a_duration_that_cannot_fit_is_reviewed_not_wrapped`.
-  Landed on `main` in `513f6c9` and on this branch in `f55c432`; the `Fuzz` run
-  on `main` after the fix
+  Landed on `main` in `513f6c9` and prepared for this patch on
+  `release/v0.9.5` in `f55c432`; the `Fuzz` run on `main` after the fix
   ([44324110633](https://github.com/EQProxy/EQProxy/actions/runs/44324110633))
-  is green. Details:
+  is green. Finding and red→green evidence:
   [docs/release-0.10.0.md](docs/release-0.10.0.md#post-tag-finding-fuzz-overflow-in-convert_duration).
+  Preparation record and checklist:
+  [docs/release-0.10.1.md](docs/release-0.10.1.md).
 
 ## [v0.10.0] — 2026-11-16
 

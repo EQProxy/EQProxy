@@ -3834,7 +3834,20 @@ impl RequestPrepPhase<'_, '_> {
         let mut plugin_remove: Vec<String> = Vec::new();
         if let Some(plugin) = cfg.plugin.as_ref() {
             metrics.plugin_requests.fetch_add(1, Ordering::Relaxed);
-            match plugin.run(head_bytes) {
+            // EXT-M-06: the guest is CPU-bound and fuel/epoch bound, not
+            // async. Running it on the async worker blocked every other task
+            // of that worker for up to the plugin deadline; the blocking pool
+            // keeps the reactor free. Each invocation builds its own Store,
+            // so parallel calls share no mutable guest state.
+            let plugin_host = Arc::clone(plugin);
+            let head = head_bytes.to_vec();
+            let outcome = match tokio::task::spawn_blocking(move || plugin_host.run(&head)).await {
+                Ok(outcome) => outcome,
+                Err(error) => crate::plugin::PluginOutcome::Failed {
+                    reason: format!("the plugin task could not run: {error}"),
+                },
+            };
+            match outcome {
                 crate::plugin::PluginOutcome::Allow { set, remove } => {
                     plugin_set = set;
                     plugin_remove = remove;

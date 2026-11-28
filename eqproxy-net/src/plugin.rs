@@ -241,8 +241,10 @@ impl PluginHost {
 
     /// Runs the filter for one request head.
     ///
-    /// This is synchronous and CPU-bound on purpose: the guest has no import
-    /// that can block, and fuel/epoch interrupt a loop. See ADR-0031 §4.
+    /// This is synchronous and CPU-bound: the guest has no import that can
+    /// block, and fuel/epoch interrupt a loop. Callers on the async path run
+    /// it on the blocking pool (EXT-M-06) so a plugin deadline cannot stall
+    /// the reactor; see ADR-0031 §4 and `docs/release-0.10.1.md`.
     ///
     /// # Panics
     ///

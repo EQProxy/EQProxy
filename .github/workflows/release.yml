@@ -35,15 +35,22 @@ env:
 permissions:
   contents: read
 
+# A release is never cancelled mid-publication: a queued duplicate waits, it
+# does not kill a run that may already have pushed a release or an image.
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   guard:
     name: Line gates pass before any build
     runs-on: ubuntu-latest
-    # The two suite runs and the gates must fit; a hung root test is a red
-    # build here, not a job squatting until the repository timeout.
-    timeout-minutes: 45
+    # The two suite runs, the supply-chain gates, semver-checks and the line
+    # gates must fit; a hung root test is a red build here, not a job
+    # squatting until the repository timeout.
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
@@ -78,7 +85,7 @@ jobs:
           rustup toolchain install "$channel" --profile minimal
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Self-test the citation detector
         run: python3 .github/scripts/check-evidence-test-citations.py --self-test
@@ -149,6 +156,36 @@ jobs:
           set -euo pipefail
           python3 .github/scripts/check-uid-skips.py --root-log /tmp/suite-root.log
 
+      # Supply chain is part of the tag gate (EXT-M-12 / P1-10), not a
+      # post-publication audit: a vulnerable or unvetted dependency must fail
+      # here, before linux/image build a byte.
+      - name: Install the pinned supply-chain tools
+        run: |
+          set -euo pipefail
+          cargo install cargo-deny --version 0.20.2 --locked
+          cargo install cargo-vet --version 0.10.2 --locked
+
+      - name: cargo deny check (advisories, licenses, bans, sources)
+        run: cargo deny check
+
+      - name: cargo vet (a new dependency needs an audit or an exemption)
+        run: cargo vet --locked
+
+      # Semver is a gate of the tag, not a number quoted in a document. The
+      # baseline is read from veyra.toml so it moves with the published tag
+      # instead of drifting in this file; A-05 moves it only after v0.10.1
+      # exists, so the tag run compares against its actual predecessor.
+      - name: Install cargo-semver-checks
+        run: cargo install cargo-semver-checks --version 0.50.0 --locked
+
+      - name: Semver against the published baseline
+        run: |
+          set -euo pipefail
+          baseline=$(sed -n 's/^baseline = "\(.*\)"/\1/p' veyra.toml)
+          test -n "$baseline" || { echo "veyra.toml has no semver baseline"; exit 1; }
+          echo "semver baseline: $baseline"
+          cargo semver-checks --baseline-rev "$baseline" --release-type major
+
       - name: Check version pin
         if: github.ref_type == 'tag'
         run: |
@@ -161,18 +198,19 @@ jobs:
     name: Binaries linux (build + E2E verify) + SBOM
     needs: guard
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Tests
         run: cargo test --workspace
 
-      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
 
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Build linux binaries
         run: |
@@ -267,13 +305,13 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: dist-linux
           path: dist/eqproxy-linux-*
           if-no-files-found: error
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: sbom
           path: sbom/*.cdx.json
@@ -287,12 +325,13 @@ jobs:
     # a release instead of shipping one next to an unverified image.
     needs: [linux, image]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: collect
 
@@ -501,18 +540,21 @@ jobs:
     name: Multi-arch image (build + Scout both archs + E2E + promote)
     needs: [linux]
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     # The GHCR package belongs to the repository owner, so the job can push
     # with its own GITHUB_TOKEN. `packages: write` is scoped to this job only;
     # the other jobs keep the top-level read-only permissions.
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
 
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       # The package is linked to this repository and lives in the same user
       # namespace as the repository owner, so the image job pushes with its
@@ -520,7 +562,7 @@ jobs:
       # a dry run builds without pushing.
       - name: Log in to GHCR (EQProxy package namespace)
         if: github.ref_type == 'tag'
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
           username: ${{ github.repository_owner }}
@@ -567,12 +609,24 @@ jobs:
           echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
           echo "candidate index: $REF@sha256:$DIGEST"
 
+      # Signed build provenance (EXT-M-12) for the exact index digest that
+      # Scout scans and the promotion below turns into :VERSION/:latest. The
+      # attestation is signed through GitHub's OIDC identity, so a consumer
+      # can verify it with `gh attestation verify oci://...` instead of
+      # trusting the tag. It runs only on a tag, like every registry step.
+      - name: Attest the candidate image (signed provenance)
+        if: github.ref_type == 'tag'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/eqproxy/eqproxy
+          subject-digest: sha256:${{ steps.candidate.outputs.digest }}
+
       # Scout needs an authenticated Docker Hub account to index the image.
       # Same secrets as the mirror step below; the gate only exists on the
       # path that can actually publish.
       - name: Log in to Docker Hub (Scout indexing and mirror)
         if: github.ref_type == 'tag'
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -587,7 +641,7 @@ jobs:
         if: github.ref_type == 'tag'
         run: |
           set -euo pipefail
-          curl -fsSL https://raw.githubusercontent.com/docker/scout-cli/main/install.sh \
+          curl -fsSL https://raw.githubusercontent.com/docker/scout-cli/c7ac4ce317eafa536bf2421d1c223908e2200dce/install.sh \
             | sh -s -- v1.25.0
           docker scout version
 
@@ -745,7 +799,7 @@ jobs:
               --platform "linux/$arch"
           done
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: github.ref_type == 'tag'
         with:
           name: scout-reports

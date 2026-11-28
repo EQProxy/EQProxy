@@ -21,6 +21,12 @@ env:
 permissions:
   contents: read
 
+# One campaign per ref: a newer dispatch or schedule supersedes a queued or
+# running campaign of the same ref instead of stacking behind it.
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   fuzz:
     name: ${{ matrix.target }} (short campaign)
@@ -37,7 +43,7 @@ jobs:
           - target: config_import
             seed_dir: docs/evidence/v085-config-import/raw
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       # cargo-fuzz requires the nightly compiler for the sanitizer and
       # libFuzzer instrumentation; the workspace itself stays on the pin in
@@ -49,7 +55,7 @@ jobs:
         run: cargo install cargo-fuzz --version 0.13.2 --locked
 
       - name: Cache fuzz build
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/registry
@@ -98,7 +104,7 @@ jobs:
 
       - name: Keep crash artifacts and log
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: fuzz-${{ matrix.target }}-failure
           path: |

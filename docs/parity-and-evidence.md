@@ -242,3 +242,18 @@ The v0.6 24h soak gate **passed** on
 netcup-bench (2026-10-18: 17.28M requests, 0 errors, steady RSS
 8.86 MiB / peak 9.32 MiB, clean SIGINT shutdown; budgets in
 [BENCHMARK_PLAN.md](../BENCHMARK_PLAN.md) §9).
+
+## The parity matrix is a local-only working document
+
+**Decision (C-03, 2026-11-28).** `PARITY_MATRIX.md` stays **local-only**: it is
+listed in `.git/info/exclude`, it is not published, and it is not part of any
+release, image or tarball. It is the maintainer's 120-row working record of
+capability parity against HAProxy, nginx and Envoy; keeping it out of the
+repository avoids shipping internal notes and a matrix that would need a
+release-by-release publication workflow to stay true.
+
+This is a decision, not debt: the published evidence cites the matrix as a
+**local source** where it used it (the ADRs linked below mark it
+`local-only`), and no published claim depends on a reader having that file.
+The same rule as `AGENTS.md`, `USER_PAIN_POINTS.md` and `scripts/` applies: the
+maintainer keeps it in the working tree, out of every commit and artifact.

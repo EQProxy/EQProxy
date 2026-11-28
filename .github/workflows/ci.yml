@@ -13,12 +13,22 @@ env:
 permissions:
   contents: read
 
+# A superseded run is cancelled, not queued. The v0.10.0 line left push run
+# 43097461103 queued with zero jobs from 2026-11-11 until GitHub cancelled it
+# on 2026-11-27: nothing ever cancelled it, and a queued run is not a run.
+# The group is the ref, so a pull request and its base branch never cancel
+# each other.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   linux-tier1:
     name: Linux x86_64 (tier-1)
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
@@ -45,7 +55,7 @@ jobs:
             || { echo "rust-toolchain.toml pins $channel but docker/Dockerfile builds with $builder"; exit 1; }
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Self-test the secret gate
         run: python3 .github/scripts/check-secrets.py --self-test
@@ -135,8 +145,9 @@ jobs:
   suite-as-root:
     name: Suite as root (uid-gated skips declared)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install Rust toolchain (pinned in rust-toolchain.toml)
         run: |
@@ -192,8 +203,9 @@ jobs:
   evidence-test-citations:
     name: Evidence test citations
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Self-test the citation detector
         run: python3 .github/scripts/check-evidence-test-citations.py --self-test
@@ -209,8 +221,9 @@ jobs:
   rust-audit:
     name: Rust Audit high gate
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install the pinned Rust Audit wheel
         run: |
@@ -260,8 +273,9 @@ jobs:
             arch: arm64
             machine: aarch64
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       # Same pin as the tier-1 job: the journey must everywhere be built by
       # one compiler, on both runner architectures.
@@ -273,7 +287,7 @@ jobs:
           rustup toolchain install "$channel" --profile minimal
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Build the binary for this runner
         run: cargo build --release --locked -p eqproxy-cli
@@ -297,3 +311,79 @@ jobs:
           # runs as root. It exits 1 if any observation differs.
           sudo env EQPROXY_BIN="$PWD/target/release/eqproxy" \
             bash .github/scripts/admin-unix-acl-e2e.sh
+
+  # Supply chain is a gate, not a list of uploaded artifacts (EXT-M-12 /
+  # P1-10). cargo-deny is the policy in deny.toml (advisories, licenses,
+  # bans, sources); cargo-vet turns a new dependency into an explicit
+  # decision: either it carries an audit, or it was exempted in
+  # supply-chain/config.toml with its reason. The 257 exemptions are the
+  # bootstrap of the existing tree, not audits: the gate's value is that the
+  # set cannot grow silently. `cargo deny check` was green locally with the
+  # pinned tools (0.20.2 / 0.10.2) after wasmtime moved to 50.0.2.
+  supply-chain:
+    name: Supply chain (cargo-deny + cargo-vet)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install Rust toolchain (pinned in rust-toolchain.toml)
+        run: |
+          set -euo pipefail
+          channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+          test -n "$channel"
+          rustup toolchain install "$channel" --profile minimal
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Install the pinned supply-chain tools
+        run: |
+          set -euo pipefail
+          cargo install cargo-deny --version 0.20.2 --locked
+          cargo install cargo-vet --version 0.10.2 --locked
+
+      - name: cargo deny check (advisories, licenses, bans, sources)
+        run: cargo deny check
+
+      - name: cargo vet (a new dependency needs an audit or an exemption)
+        run: cargo vet --locked
+
+  # P1-2 / EXT-M-16: the migration matrix is real containers, not a manual
+  # result quoted from a README. The harness starts HAProxy 3.4.6, operator
+  # nginx, the ingress-nginx data plane and Envoy 1.34.2, plus the five echo
+  # backends and one HTTPS-only origin, and asserts the declared outcome of
+  # every case on all five implementations (14 cases x 5 = 70 checks).
+  # `#[ignore]` because it needs Docker; CI is the place that has it.
+  migration-differential:
+    name: Migration matrix (real containers, 5 implementations)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install Rust toolchain (pinned in rust-toolchain.toml)
+        run: |
+          set -euo pipefail
+          channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+          test -n "$channel"
+          rustup toolchain install "$channel" --profile minimal
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Migration matrix (14 cases x 5 implementations)
+        run: |
+          set -euo pipefail
+          cargo test -p eqproxy-cli --test migration -- --ignored --nocapture \
+            2>&1 | tee /tmp/migration.log
+          grep -q '70 checks' /tmp/migration.log \
+            || { echo "the matrix log never states the 70 checks"; exit 1; }
+
+      - name: Keep the matrix log
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: migration-matrix-log
+          path: /tmp/migration.log
+          if-no-files-found: error

@@ -715,6 +715,14 @@ impl Cache {
             last_used: Mutex::new(now),
         });
         let weight = entry.weight();
+        // One entry can never be larger than the whole cache: evicting every
+        // other entry would still leave `max_memory_bytes` exceeded, so the
+        // store is refused before it touches the map (EXT-M-13). The planner
+        // already cuts this case before assembling; this guard keeps every
+        // store path (a direct store, a future caller) inside the budget.
+        if weight > self.settings.max_memory_bytes {
+            return;
+        }
         // Disk files are per variant (key + `Vary` values), so evicting one
         // variant never resurrects it from another variant's file.
         let variant_file = self.disk_file(&key, &entry.vary_values);
@@ -1487,11 +1495,33 @@ pub fn store_representation(
     if ttl.is_zero() && facts.etag.is_none() && facts.last_modified.is_none() {
         return None;
     }
+    let headers = end_to_end(&facts.headers);
+    let vary_values = vary_values(request_headers, &vary);
+    // The entry's weight is its body plus the headers it stores plus the fixed
+    // accounting overhead, and the cache may only keep what fits
+    // `max_memory_bytes`. Cutting here, before the assembly allocates a single
+    // byte, is what stops a body whose entry can never fit from being held in
+    // RAM and then evicted or, worse, kept over budget (EXT-M-13): a body at
+    // `max_entry_bytes` with headers is already heavier than the smallest
+    // legal memory budget. `max_entry_bytes` alone is not the budget — it is
+    // checked against the declared length, and one entry cannot spend more
+    // than the whole cache.
+    let weight = usize::try_from(len).ok()?
+        + headers
+            .iter()
+            .map(|(name, value)| name.len() + value.len())
+            .sum::<usize>()
+        + vary.iter().map(String::len).sum::<usize>()
+        + vary_values.iter().map(String::len).sum::<usize>()
+        + ENTRY_OVERHEAD_BYTES;
+    if weight > settings.max_memory_bytes {
+        return None;
+    }
     Some(StoredRepresentation {
         key: key.clone(),
-        vary_values: vary_values(request_headers, &vary),
+        vary_values,
         vary,
-        headers: end_to_end(&facts.headers),
+        headers,
         status: facts.status,
         reason: facts.reason,
         etag: facts.etag,
@@ -2434,5 +2464,75 @@ mod tests {
         assert!(
             store_representation(&small, &key(), &[], "GET", Some(2048), origin_head).is_none()
         );
+    }
+
+    /// EXT-M-13: one entry's weight is its body plus the headers it stores plus
+    /// the accounting overhead, and it can never spend more than the whole
+    /// cache. A body that fits `max_entry_bytes` but leaves no room for its own
+    /// headers is refused while planning — before the assembly allocates any
+    /// memory — so the process never holds an entry it could only evict.
+    #[test]
+    fn a_body_whose_entry_cannot_fit_the_memory_budget_is_not_planned() {
+        let budget = 64 * 1024;
+        let bounded = CacheSettings {
+            max_memory_bytes: budget,
+            max_entry_bytes: budget,
+            ..settings()
+        };
+        let head = b"HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncache-control: max-age=60\r\n";
+        // The body alone reaches the entry bound: headers + overhead push the
+        // entry over the memory budget, so no assembly may start.
+        assert!(
+            store_representation(&bounded, &key(), &[], "GET", Some(budget as u64), head).is_none(),
+            "a body at max_entry_bytes cannot fit max_memory_bytes once its headers count"
+        );
+        assert!(
+            store_representation(&bounded, &key(), &[], "GET", Some(budget as u64 - 1), head)
+                .is_none(),
+            "one byte less still leaves no room for the stored headers"
+        );
+        // A body that leaves room for its own headers is planned as usual.
+        assert!(
+            store_representation(
+                &bounded,
+                &key(),
+                &[],
+                "GET",
+                Some(budget as u64 - 4096),
+                head
+            )
+            .is_some(),
+            "the bound rejects entries that cannot fit, not normal ones"
+        );
+    }
+
+    /// EXT-M-13: the planner is not the only store path (a lock waiter's
+    /// direct fetch stores too), so the total budget is enforced again at
+    /// insertion: an entry heavier than `max_memory_bytes` is never kept.
+    #[tokio::test]
+    async fn a_direct_store_heavier_than_the_budget_is_refused() {
+        let budget = 64 * 1024;
+        let cache = Cache::load(
+            CacheSettings {
+                max_memory_bytes: budget,
+                max_entry_bytes: budget,
+                ..settings()
+            },
+            metrics(),
+        )
+        .expect("builds");
+        let mut stored = parts(200);
+        stored.body = vec![b'x'; budget];
+        cache.store_direct(key(), stored).await;
+        let snapshot = cache.snapshot();
+        assert_eq!(
+            snapshot.entries, 0,
+            "an entry heftier than the cache is not stored"
+        );
+        assert_eq!(
+            snapshot.bytes, 0,
+            "the stored bytes never exceed max_memory_bytes"
+        );
+        assert!(snapshot.bytes <= budget);
     }
 }

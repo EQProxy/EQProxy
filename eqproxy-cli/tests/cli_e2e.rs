@@ -11496,7 +11496,10 @@ fn run_verifies_the_declared_backend_hostname_not_its_ip() {
             ),
         )
     };
-    let request = b"GET / HTTP/1.1\r\nHost: shop.example.test\r\nConnection: close\r\n\r\n";
+    // EXT-M-03: the TLS origin below now answers 421 when the Host and the
+    // SNI differ; this journey is about backend TLS identity, so it names
+    // the server the certificate carries (`localhost`).
+    let request = b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
     // A backend given by name holds no balancer member until the name resolves,
     // and that window looks like the built-in "no server available" answer
     // (503, empty body). This journey is about the TLS identity, so it waits
@@ -11872,9 +11875,12 @@ fn backend_proxy_header_precedes_the_tls_handshake() {
         ),
     );
     let (mut child, addr, mut stderr) = spawn_run_and_wait(&proxy, "web");
+    // EXT-M-03: the TLS origin is an eqproxy listener for `localhost`, so the
+    // request must name the same server it validates; the PROXY header is what
+    // this journey asserts.
     let response = proxied(
         &addr,
-        b"GET / HTTP/1.1\r\nHost: shop.example.test\r\nConnection: close\r\n\r\n",
+        b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
     );
     wait_for_sigint_shutdown(&mut child, &proxy);
     let mut log = String::new();

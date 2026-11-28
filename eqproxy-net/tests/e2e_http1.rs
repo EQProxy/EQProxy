@@ -11,6 +11,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 
 use eqproxy_core::{Metrics, shutdown};
+use eqproxy_net::http1::MAX_LINE_BYTES;
 use eqproxy_net::{BoundProxy, ProxyMode, ResolvedListener, bind};
 
 mod common;
@@ -1884,4 +1885,264 @@ async fn request_trailer_over_budget_is_a_client_error() {
         .await
         .expect("serve stops")
         .expect("serve");
+}
+
+/// Backend that records every request head it receives (through the
+/// `\r\n\r\n` terminator) and answers an empty `200`, so a test can assert
+/// exactly what the origin saw — and whether it was dialed at all.
+async fn start_recording_backend() -> (SocketAddr, Arc<std::sync::Mutex<Vec<Vec<u8>>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind recorder");
+    let addr = listener.local_addr().expect("addr recorder");
+    let recorded: Arc<std::sync::Mutex<Vec<Vec<u8>>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = Arc::clone(&recorded);
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let recorded = Arc::clone(&recorded);
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                loop {
+                    let mut total = 0usize;
+                    let head_end = loop {
+                        match socket.read(&mut buf[total..]).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => total += n,
+                        }
+                        if let Some(pos) = buf[..total].windows(4).position(|w| w == b"\r\n\r\n") {
+                            break pos + 4;
+                        }
+                        if total == buf.len() {
+                            return;
+                        }
+                    };
+                    recorded
+                        .lock()
+                        .expect("recorded lock")
+                        .push(buf[..head_end].to_vec());
+                    if socket
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
+                    if buf[..head_end].windows(7).any(|w| w == b"close\r\n") {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    (addr, seen)
+}
+
+/// EXT-M-02: the origin's hop-by-hop fields never cross the proxy. The
+/// origin's `Connection` (and every field it nominates), `Keep-Alive`,
+/// `Proxy-Connection`, `Proxy-Authenticate`, `Proxy-Authorization`, `TE`,
+/// `Trailer` and `Upgrade` are removed before the head is forwarded. An
+/// HTTP/1.1 close needs no field (the proxy ends the exchange by closing the
+/// socket), so the client sees no `Connection` at all. End-to-end headers and
+/// the body are untouched.
+#[cfg_attr(
+    miri,
+    ignore = "needs TCP sockets: miri does not support networking (rust-lang/miri#3449)"
+)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn origin_hop_by_hop_fields_never_reach_the_client() {
+    let backend = start_scripted_backend(
+        vec![
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive, X-Hop\r\nX-Hop: secret\r\nKeep-Alive: timeout=5\r\nProxy-Connection: keep-alive\r\nProxy-Authenticate: Basic\r\nProxy-Authorization: Basic\r\nTE: trailers\r\nTrailer: x-trailer\r\nUpgrade: h2c\r\nX-Keep: yes\r\n\r\nok"
+                .to_vec(),
+        ],
+        false,
+    )
+    .await;
+    let metrics = Arc::new(Metrics::default());
+    let cfg = http_listener_cfg(
+        "127.0.0.1:0".parse().expect("addr"),
+        backend,
+        Duration::from_secs(5),
+        Duration::from_secs(5),
+    );
+    let (proxy_addr, handle, serve) = start_proxy(cfg, Arc::clone(&metrics)).await;
+
+    let response = send_and_read(
+        proxy_addr,
+        b"GET /hop HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(
+        response.starts_with("HTTP/1.1 200 OK"),
+        "response: {response:?}"
+    );
+    assert_eq!(
+        header_value(&response, "x-keep").as_deref(),
+        Some("yes"),
+        "an end-to-end header must survive: {response:?}"
+    );
+    // The client asked for `Connection: close` and the proxy closes the
+    // socket; it does not forward the origin's option nor synthesize its own
+    // (HTTP/1.1 needs no field to close). Nothing hop-by-hop reaches it.
+    assert_eq!(
+        header_value(&response, "connection"),
+        None,
+        "no connection option may reach the client: {response:?}"
+    );
+    for forbidden in [
+        "x-hop",
+        "keep-alive",
+        "proxy-connection",
+        "proxy-authenticate",
+        "proxy-authorization",
+        "te",
+        "trailer",
+        "upgrade",
+    ] {
+        assert!(
+            header_value(&response, forbidden).is_none(),
+            "{forbidden} reached the client: {response:?}"
+        );
+    }
+    assert!(
+        !response.to_ascii_lowercase().contains("keep-alive"),
+        "the origin's Connection value leaked: {response:?}"
+    );
+    assert!(
+        response.ends_with("\r\n\r\nok"),
+        "the body must be untouched: {response:?}"
+    );
+
+    handle.trigger();
+    tokio::time::timeout(WAIT, serve)
+        .await
+        .expect("serve finishes")
+        .expect("serve task without panic");
+}
+
+/// EXT-M-05: a non-UTF-8 field value cannot be represented in the rule
+/// engine's text form, so it is refused explicitly (400) before the origin is
+/// dialed — never truncated into U+FFFD and never forwarded with a divergent
+/// value. No panic, no silent recoding.
+#[cfg_attr(
+    miri,
+    ignore = "needs TCP sockets: miri does not support networking (rust-lang/miri#3449)"
+)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn non_utf8_header_value_is_refused_before_the_origin() {
+    let (backend, seen) = start_recording_backend().await;
+    let metrics = Arc::new(Metrics::default());
+    let cfg = http_listener_cfg(
+        "127.0.0.1:0".parse().expect("addr"),
+        backend,
+        Duration::from_secs(5),
+        Duration::from_secs(5),
+    );
+    let (proxy_addr, handle, serve) = start_proxy(cfg, Arc::clone(&metrics)).await;
+
+    let response = send_and_read(
+        proxy_addr,
+        b"GET /bad HTTP/1.1\r\nHost: t\r\nX-Tenant: \xff\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(
+        response.starts_with("HTTP/1.1 400"),
+        "a non-UTF-8 field value must be an explicit 400: {response:?}"
+    );
+    assert_eq!(
+        seen.lock().expect("recorded lock").len(),
+        0,
+        "the origin must never receive a value the rules could not evaluate"
+    );
+
+    handle.trigger();
+    tokio::time::timeout(WAIT, serve)
+        .await
+        .expect("serve finishes")
+        .expect("serve task without panic");
+}
+
+/// EXT-M-14: `MAX_LINE_BYTES` bounds every header line, not just chunk lines.
+/// A line at exactly the limit parses and is proxied; one byte more is refused
+/// with the documented 431 before the head is assigned to a request.
+#[cfg_attr(
+    miri,
+    ignore = "needs TCP sockets: miri does not support networking (rust-lang/miri#3449)"
+)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn header_line_bound_applies_at_the_exact_limit() {
+    // A dedicated origin whose head buffer is larger than the fixture: the
+    // bound under test is the proxy parser's, not the test backend's buffer.
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind big backend");
+    let backend = listener.local_addr().expect("addr big backend");
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 64 * 1024];
+                loop {
+                    let mut total = 0usize;
+                    let head_end = loop {
+                        match socket.read(&mut buf[total..]).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => total += n,
+                        }
+                        if let Some(pos) = buf[..total].windows(4).position(|w| w == b"\r\n\r\n") {
+                            break pos + 4;
+                        }
+                    };
+                    if socket
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
+                    if buf[..head_end].windows(7).any(|w| w == b"close\r\n") {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    let metrics = Arc::new(Metrics::default());
+    let cfg = http_listener_cfg(
+        "127.0.0.1:0".parse().expect("addr"),
+        backend,
+        Duration::from_secs(5),
+        Duration::from_secs(5),
+    );
+    let (proxy_addr, handle, serve) = start_proxy(cfg, Arc::clone(&metrics)).await;
+
+    let name = "x-long: ";
+    let exact_value = "a".repeat(MAX_LINE_BYTES - name.len());
+    let exact =
+        format!("GET /big HTTP/1.1\r\nHost: t\r\n{name}{exact_value}\r\nConnection: close\r\n\r\n");
+    assert_eq!(
+        exact.split("\r\n").nth(2).expect("header line").len(),
+        MAX_LINE_BYTES,
+        "the fixture must sit exactly on the boundary"
+    );
+    let over_value = "a".repeat(MAX_LINE_BYTES - name.len() + 1);
+    let over =
+        format!("GET /big HTTP/1.1\r\nHost: t\r\n{name}{over_value}\r\nConnection: close\r\n\r\n");
+
+    let response = send_and_read(proxy_addr, over.as_bytes()).await;
+    assert!(
+        response.starts_with("HTTP/1.1 431"),
+        "one byte over the header-line bound must be a 431: {response:?}"
+    );
+
+    let response = send_and_read(proxy_addr, exact.as_bytes()).await;
+    assert!(
+        response.starts_with("HTTP/1.1 200 OK"),
+        "a header line at the bound must still parse: {response:?}"
+    );
+
+    handle.trigger();
+    tokio::time::timeout(WAIT, serve)
+        .await
+        .expect("serve finishes")
+        .expect("serve task without panic");
 }

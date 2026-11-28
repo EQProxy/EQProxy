@@ -26,7 +26,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
@@ -2268,6 +2268,81 @@ impl Drop for ConnectionGuard {
     }
 }
 
+/// Process-wide ceiling on concurrently active HTTP/2 + HTTP/3 request
+/// streams (EXT-M-10).
+///
+/// The per-connection limits ([`crate::http2::MAX_CONCURRENT_STREAMS`] and
+/// [`crate::http3::MAX_CONCURRENT_STREAMS`]) bound one session; nothing
+/// bounded the number of sessions, so a peer opening N connections could
+/// multiply 128 by N and the process (one task and one bounded pipe per
+/// stream) grew without a ceiling. This is that ceiling: 1024 streams are at
+/// most eight fully-multiplexed 128-stream sessions, which leaves room for
+/// normal traffic while keeping the worst case finite.
+///
+/// It is a fixed constant instead of a configuration field on purpose: 0.10.1
+/// is a patch over v0.10.0 and adding a field would change the public
+/// configuration schema. A stream beyond the budget is refused **explicitly**
+/// (503, see `http2::serve_h2` and `http3::serve_connection`), never dropped
+/// silently; the connection and the process keep serving.
+pub(crate) const MAX_PROCESS_STREAMS: usize = 1024;
+
+/// Internal test hook: lowers [`MAX_PROCESS_STREAMS`] for one process so a
+/// test can reach the ceiling with a handful of streams. Not configuration:
+/// it is read once, at the first stream, and an absent or invalid value keeps
+/// the constant above. The budget is process-wide by design, which is why the
+/// test that uses it runs the proxy in its own process.
+const MAX_PROCESS_STREAMS_ENV: &str = "EQPROXY_MAX_PROCESS_STREAMS";
+
+/// The resolved limit, read once so every stream compares against the same
+/// value (an environment change after startup never moves the ceiling).
+static PROCESS_STREAM_LIMIT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+
+/// Streams holding a budget slot right now (atomic: the request path never
+/// takes a lock, and no lock is held across an `.await`).
+static PROCESS_STREAMS_ACTIVE: AtomicUsize = AtomicUsize::new(0);
+
+fn process_stream_limit() -> usize {
+    *PROCESS_STREAM_LIMIT.get_or_init(|| match std::env::var(MAX_PROCESS_STREAMS_ENV) {
+        Err(_) => MAX_PROCESS_STREAMS,
+        Ok(value) => match value.trim().parse::<usize>() {
+            Ok(limit) if limit > 0 => limit,
+            _ => {
+                eprintln!(
+                    "WARN {MAX_PROCESS_STREAMS_ENV}={value:?} is not a positive integer; \
+                     keeping the {MAX_PROCESS_STREAMS}-stream process budget"
+                );
+                MAX_PROCESS_STREAMS
+            }
+        },
+    })
+}
+
+/// One reserved slot of the process stream budget; the slot returns to the
+/// pool when the stream's exchange ends, whatever ended it (RAII).
+pub(crate) struct ProcessStreamGuard;
+
+/// Reserves one process stream slot, or `None` when the ceiling is reached.
+///
+/// Lock-free: one `try_update` on an atomic, so it is safe to call from the
+/// async accept loops without a blocking critical section.
+pub(crate) fn try_acquire_process_stream() -> Option<ProcessStreamGuard> {
+    let limit = process_stream_limit();
+    PROCESS_STREAMS_ACTIVE
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |active| {
+            (active < limit).then_some(active + 1)
+        })
+        .ok()?;
+    Some(ProcessStreamGuard)
+}
+
+impl Drop for ProcessStreamGuard {
+    fn drop(&mut self) {
+        let _ = PROCESS_STREAMS_ACTIVE.try_update(Ordering::AcqRel, Ordering::Acquire, |active| {
+            Some(active.saturating_sub(1))
+        });
+    }
+}
+
 /// Picks a server honoring active health state (B11) and excluding servers
 /// that already failed this exchange (B-H7: `pick_except`).
 ///
@@ -3944,5 +4019,17 @@ mod tests {
             "200 000 refused IPs grew RSS by {} KiB",
             after.saturating_sub(before)
         );
+    }
+
+    /// EXT-M-10: the process ceiling must leave room for normal traffic, so it
+    /// covers at least two fully-multiplexed sessions of either protocol (the
+    /// per-connection bound is 128; a ceiling equal to it would throttle the
+    /// second connection even with both sessions healthy).
+    #[test]
+    fn process_stream_budget_covers_several_full_connections() {
+        let h2 = usize::try_from(crate::http2::MAX_CONCURRENT_STREAMS).expect("fits");
+        let h3 = usize::try_from(crate::http3::MAX_CONCURRENT_STREAMS).expect("fits");
+        assert!(MAX_PROCESS_STREAMS >= 2 * h2);
+        assert!(MAX_PROCESS_STREAMS >= 2 * h3);
     }
 }

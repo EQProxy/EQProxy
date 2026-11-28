@@ -27,6 +27,10 @@
 //!   other `:protocol` value is refused with `501` (RFC 8441 §5).
 //! - A body truncated by the backend resets the stream instead of ending it
 //!   cleanly: a short body must never look complete to the client.
+//! - A process-wide budget (`proxy::MAX_PROCESS_STREAMS`, EXT-M-10) caps the
+//!   h2 + h3 streams running at once across every connection: a stream over
+//!   it is answered `503` immediately instead of queueing, and the connection
+//!   keeps serving the rest.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -270,10 +274,27 @@ async fn serve_h2_inner<IO>(
                 break;
             }
         };
+        // EXT-M-10: the per-connection limit above bounds one session; this
+        // budget bounds every h2/h3 session of the process. Over it the
+        // stream is answered 503 at once: an explicit refusal the client can
+        // observe, never a silent drop and never a queue (there is none).
+        // 503 instead of REFUSED_STREAM because the ceiling is process-wide:
+        // retrying the stream on another connection would hit the same
+        // budget, so asking the client to retry would only amplify load.
+        let Some(budget) = crate::proxy::try_acquire_process_stream() else {
+            metrics
+                .http_requests_rejected
+                .fetch_add(1, Ordering::Relaxed);
+            let mut respond = respond;
+            refuse(&mut respond, StatusCode::SERVICE_UNAVAILABLE);
+            continue;
+        };
         let stream_cfg = Arc::clone(&cfg);
         let stream_metrics = Arc::clone(&metrics);
         let stream_sni = sni.clone();
         tokio::spawn(async move {
+            // The slot lives exactly as long as the exchange.
+            let _budget = budget;
             exchange(
                 request,
                 respond,

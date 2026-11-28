@@ -27,6 +27,10 @@
 //!   equivalent); a gRPC request is translated to h1 like any other request.
 //! - Hop-by-hop h1 headers and h1 framing headers are stripped in both
 //!   directions (RFC 9114 §4.2 references the HTTP/2 rules).
+//! - A process-wide budget (`proxy::MAX_PROCESS_STREAMS`, EXT-M-10) caps the
+//!   h2 + h3 streams running at once across every connection: a stream over
+//!   it is answered `503` immediately instead of queueing, and the QUIC
+//!   session keeps serving the rest.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -214,6 +218,22 @@ async fn serve_connection(
                     return;
                 }
             };
+            // EXT-M-10: the QUIC transport advertises 128 concurrent streams
+            // per connection; the process-wide budget bounds every session
+            // (and every h2 session) together. h3 has no `REFUSED_STREAM`:
+            // its equivalent is resetting the stream, but the ceiling is
+            // process-wide, so retrying elsewhere would meet the same
+            // budget. A `503` is the explicit, observable refusal.
+            let Some(budget) = crate::proxy::try_acquire_process_stream() else {
+                stream_metrics
+                    .http_requests_rejected
+                    .fetch_add(1, Ordering::Relaxed);
+                let mut stream = stream;
+                refuse(&mut stream, StatusCode::SERVICE_UNAVAILABLE).await;
+                return;
+            };
+            // The slot lives exactly as long as the exchange.
+            let _budget = budget;
             exchange(request, stream, peer, local, stream_cfg, stream_metrics).await;
         });
     }

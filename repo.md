@@ -5,24 +5,25 @@ Language: **English**.
 Minimal-observability TCP/HTTP reverse proxy, written in safe Rust
 (`#![forbid(unsafe_code)]`).
 
-## Status — v0.10.0 «the six EXT-H fixes and the gRPC bypass»
+## Status — v0.10.1 «the EXT-M closure and native releases»
 
-Current version: **v0.10.0** (2026-11-16), released and published on
-2026-11-17: annotated, SSH-signed tag `fb56e28…` over `bdf88bb`, release run
-44183459466 green, the scanned image index `sha256:f8eee767…` served
-identically by GHCR and Docker Hub behind `:0.10.0` and `:latest`, 0 critical /
-0 high on both architectures ([release record](docs/release-0.10.0.md)). It
-closes the six `EXT-H` findings of the external audit: the PROXY header is
-written before the backend TLS handshake (P0-12), gRPC runs the WASM filter and
-`max_body_bytes` (P0-11), `maxconn` is scoped to the accepting listener instead
-of one process-wide counter (P0-15), a compressed cache HIT cannot mix two
-representations (P0-10), nginx `proxy_pass https://` keeps TLS to the backend
-(P0-13) and the backend certificate is verified by its declared name (P0-14).
-M-01 (HTTP/1.0 framing) is re-verified, P0-8 (`hdr`/`hdr_dom` stay distinct),
-N-2 (a degraded conversion cannot be reported as converted) and P1-9 (the
-import report carries no credential) are closed too. The version step is 0.10.0
-rather than a 0.9.6 patch because of one major-class semver change. It follows
-v0.9.5 — cache, framing and trailer fixes: AUD-01…ADV-02 and the bounded
+Current version: **v0.10.1** (2026-11-28), released and published the same
+day: annotated, SSH-signed tag over `2ba60d6`, release run
+[46171116793](https://github.com/EQProxy/EQProxy/actions/runs/46171116793)
+green, the scanned image index `sha256:bade2ce4…` served identically by GHCR
+and Docker Hub behind `:0.10.1` and `:latest`, 0 critical / 0 high on both
+architectures, checksums 9/9 ([release record](docs/release-0.10.1.md)). It
+closes the `EXT-M` groups of the external audit of 2026-11-10 — cache/HIT
+headers, h1 hop-by-hop, SNI/Host, duplicated and non-UTF-8 headers, WASM
+isolation, the process stream budget, the rate-limiter and cache budgets,
+header bounds and the per-server importer semantics — the post-tag
+`convert_duration` overflow, and turns the supply chain (`cargo deny`/`cargo
+vet`, SHA-pinned actions, signed provenance) and the migration matrix into CI
+gates. Every published artifact is now compiled on its own architecture: amd64
+on `netcup-bench`, arm64 on `oracle-quasar`, no QEMU anywhere. It followed
+v0.10.0 — the six `EXT-H` fixes, M-01, P0-8, N-2 and P1-9, with the version
+step to 0.10.0 rather than a 0.9.6 patch because of one major-class semver
+change — and v0.9.5: cache, framing and trailer fixes: AUD-01…ADV-02 and the bounded
 trailers on h1, h2 and h3 — and v0.9.4, which normalized one URI and Host
 before rules and forwarding, fixed HTTP/1.0 framing and closed the CONNECT,
 upgrade-negotiation and proxy-credential residuals; v0.9.3 moved the published
@@ -74,7 +75,7 @@ Multi-architecture (linux/amd64, linux/arm64) at `ghcr.io/eqproxy/eqproxy` and
 `exyonq/eqproxy`, with the same index digest in both:
 
 ```bash
-docker run --rm ghcr.io/eqproxy/eqproxy:0.10.0 --help
+docker run --rm ghcr.io/eqproxy/eqproxy:0.10.1 --help
 ```
 
 ## Audit limitations (v0.5 audit; applicability policy in ADR-0030)

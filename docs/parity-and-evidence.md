@@ -8,9 +8,10 @@ the measured performance including the losses, and the release gates. Moved
 from the README on 2026-11-01; only link targets were adjusted for this
 directory.
 
-> **Published release: v0.10.0 (2026-11-17).** This page keeps the v0.9.5
-> capability and evidence record it was written for. The 0.10.0 record is
-> [release-0.10.0.md](release-0.10.0.md) and the current verdict is
+> **Published release: v0.10.1 (2026-11-28).** This page keeps the v0.9.5
+> capability and evidence record it was written for. The current release
+> record is [release-0.10.1.md](release-0.10.1.md), the previous one
+> [release-0.10.0.md](release-0.10.0.md), and the verdict is
 > [production-verdict.md](production-verdict.md).
 
 > **TLS material (2026-11-04).** Test TLS and mTLS private keys are generated

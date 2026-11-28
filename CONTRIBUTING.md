@@ -177,30 +177,31 @@ git log origin/main..HEAD --format=%b | grep -iE '^co-authored-by:'
 
 ## Releases
 
-### Latest published release — v0.10.0
+### Latest published release — v0.10.1
 
-`v0.10.0` was published `2026-11-17T21:47:23Z` from the annotated, SSH-signed
-tag `v0.10.0` (`fb56e28…`, object) over commit `bdf88bb`. The tag run
-[44183459466](https://github.com/EQProxy/EQProxy/actions/runs/44183459466)
-finished `success`, after two earlier tag runs failed and each produced one of
-the commits the tag points at: `6de908c` repins the Wolfi base for
-`CVE-2026-84243`, and `bdf88bb` drops a semver-contract exception that no
-longer matched. Its `release` job produced the ten assets — two Linux
+`v0.10.1` was published `2026-11-28T17:59:20Z` from the annotated, SSH-signed
+tag `v0.10.1` over commit `2ba60d6`. The tag run
+[46171116793](https://github.com/EQProxy/EQProxy/actions/runs/46171116793)
+finished `success`. Its `release` job produced the ten assets — two Linux
 binaries, the source tarball, four CycloneDX SBOMs, the two Scout reports and
-`SHA256SUMS.txt` — and its image job built and scanned the
-`0.10.0-candidate` index and promoted that exact digest.
+`SHA256SUMS.txt` — and its image job compiled the amd64 half on `netcup-bench`
+and the arm64 half on `oracle-quasar` (native, no QEMU), scanned both
+architectures with Docker Scout (`0C 0H` on each), promoted the index
+`sha256:bade2ce48bd4ca99bb5bd618856c819810a06996d8f3b747633b72d078a571f6`
+to `:0.10.1` and `:latest` on GHCR and Docker Hub, and re-pulled and replayed
+the published image on both hosts.
 
 | Release asset | SHA-256 |
 |---|---|
-| `eqproxy-linux-amd64` | `f59b512e4f44a93f26d914ff613206c8c3259ac3ec2ad1dec1e2d087c409c658` |
-| `eqproxy-linux-arm64` | `ab02916787b11e6d63745ec42167950f4772a0dd9236ea34ce2da29f11d96bce` |
-| `eqproxy-0.10.0-src.tar.gz` | `46b07a1b6cf85cd4c2a57f3ea0b9523d0e57d384a29a25d8325841a050711775` |
-| `eqproxy-core.cdx.json` | `3abd2e610aabaad07fe2f447fb39af37bdeaba5e4638420163dbe4628e49eca8` |
-| `eqproxy-config.cdx.json` | `2f2460d6d0d734b449c6d8957a663fe45bffddc761aeaddfcffb20c50235cf12` |
-| `eqproxy-net.cdx.json` | `d222de4bfd77e35aee38a59f0d9d39aad1fddf3e7962d304797d57aaf1178e0f` |
-| `eqproxy-cli.cdx.json` | `45736cf1697e032e1ce9c48f5b5bef2766c5c6899c047cf09d33ecb1eeaa3159` |
-| `SCOUT-0.10.0-linux-amd64.md` | `566b60307ca616eb80b164929552cbc73342f919ec1d0ef992e602d156eca093` |
-| `SCOUT-0.10.0-linux-arm64.md` | `dc0bfff8432e45332a20185df8b51dc3d9add1b6bbfc067c89d1acff72a44259` |
+| `eqproxy-linux-amd64` | `a428c0395e3c396dccb22bcc6127691c6e47d4b4807834ec0037d0dd9bc64ee7` |
+| `eqproxy-linux-arm64` | `d6fd06e65b7950a0c4b30ca2b1d130000361f110e62e4cf312395794b21e44ef` |
+| `eqproxy-0.10.1-src.tar.gz` | `adfb5ca301d53d61bc421fe4f2a222aad172a16f769f006331a9d83204fd0c96` |
+| `eqproxy-core.cdx.json` | `105695045425cbac30de65723c784a116ff6e26a4cc22d9b7a0541b389207a50` |
+| `eqproxy-config.cdx.json` | `01709988e7d72eb44b9e138f715046928dbc8785189aac8761eed4552bc11b6d` |
+| `eqproxy-net.cdx.json` | `05b59581dc6fe105dac9f75cb99701602e349c51e4e4b576801760d0fb2f1f35` |
+| `eqproxy-cli.cdx.json` | `f75a39a71c43d1025cb93286190afcb077ba1640e703f40d0dfc91845653fbd4` |
+| `SCOUT-0.10.1-linux-amd64.md` | `d9123ff7473b7bb5810b8f92e4eee3194fa644f9bceeefe90c1b60d839e3ed4b` |
+| `SCOUT-0.10.1-linux-arm64.md` | `98270c4bcd98fe34cacda2e41eae13aa841edb785fecab0db751beb9ff5d0359` |
 
 Those nine lines are exactly what `SHA256SUMS.txt` checks in this release —
 `shasum -a 256 -c SHA256SUMS.txt` reads `9/9 OK` from this checkout — and the

@@ -1,8 +1,8 @@
-# Production verdict — EQProxy v0.10.0
+# Production verdict — EQProxy v0.10.1
 
 **Verdict: NOT PRODUCTION READY.**
 
-This page is the production verdict for the v0.10.0 hardening tree. It separates
+This page is the production verdict for the v0.10.1 tree. It separates
 what has actually been executed from what is still a hypothesis, a local-only
 result or a known open defect. A green local build is not a production
 declaration.
@@ -11,13 +11,13 @@ declaration.
 
 | Item | State |
 |---|---|
-| Branch | `release/v0.9.5`; measured at `HEAD` = `8468162`, six commits after the tag target. The branch tip is now `42a0378` and the working tree prepares `0.10.1` (unpublished, [release-0.10.1](release-0.10.1.md)); `v0.10.0` points at `bdf88bb` |
-| Source revision | `bdf88bb` — the tag target. It contains the 0.10.0 preparation, the six `EXT-H` fixes, `N-2`, `P1-9`/`EXT-M-08`/`EXT-M-09`, and the two commits the failed release runs produced (`6de908c`, `bdf88bb`); `v0.9.5` was published from `3451c19` |
-| Version | `0.10.0` in `Cargo.toml` at `bdf88bb`; `CHANGELOG.md` has `## [v0.10.0]`. The working tree is prepared at `0.10.1` (unpublished) |
-| Tag | **`v0.10.0`**, annotated and SSH-signed, object `fb56e28` → `bdf88bb`, remote. GitHub shows `verified=false, reason=unknown_key` until that public key is registered on the account as a *Signing Key*; local `git tag -v` verifies it. `v0.9.5` is annotated `fd65bee` → `3451c19`, published 2026-11-12 |
-| Release claims | **M-01**, **P0-8**, the six `EXT-H` findings (**P0-10**…**P0-15**), **N-2** and **P1-9**/**EXT-M-08**/**EXT-M-09**, each with executed evidence in [release-0.10.0](release-0.10.0.md). **P0-7** is not green (below); P1-1…P1-10 remain open |
-| Published artifact | **`v0.10.0`**, GitHub release 2026-11-17T21:47:23Z from run [44183459466](https://github.com/EQProxy/EQProxy/actions/runs/44183459466) (`success`), plus the multi-arch image index `sha256:f8eee767f805c085bd624d847b6844aaa8d7436741354d9110b05d1a2013aea5` on `ghcr.io/eqproxy/eqproxy` and `exyonq/eqproxy` (`:0.10.0`, `:latest`) |
-| Final local suite | `cargo test --workspace` → **884 passed, 0 failed, 2 ignored** on `HEAD` `8468162`, 2026-11-18 (after the trimmed QUIC journey; the tag target `bdf88bb` measured **883 passed, 0 failed, 2 ignored** the same day). fmt and clippy `-D warnings` exit 0 on `8468162`; `cargo dylint --all` and `cargo semver-checks --baseline-rev v0.10.0 --release-type major` exit 0 on `bdf88bb`; see [release-0.10.0](release-0.10.0.md) |
+| Branch | `release/v0.9.5`; `HEAD` = `2ba60d6`, the tag target. `v0.10.0` points at `bdf88bb` and is an ancestor |
+| Source revision | `2ba60d6` — the tag target. It carries the `EXT-M` closures, the `convert_duration` fix, the native release pipeline (no QEMU) and the documents of [release-0.10.1](release-0.10.1.md); `v0.10.0` was published from `bdf88bb` |
+| Version | `0.10.1` in `Cargo.toml`; `CHANGELOG.md` has `## [v0.10.1] — 2026-11-28` |
+| Tag | **`v0.10.1`**, annotated and SSH-signed over `2ba60d6`, pushed; local `git tag -v` verifies it. `v0.10.0` (`fb56e28` → `bdf88bb`) is the previous published tag |
+| Release claims | **EXT-M-01…M-14**, the per-server importer semantics (B-08), the post-tag `convert_duration` overflow, the supply-chain gates (`cargo deny`/`cargo vet`, SHA-pinned actions, signed provenance) and the CI migration matrix, each with executed evidence in [release-0.10.1](release-0.10.1.md) |
+| Published artifact | **`v0.10.1`**, GitHub release 2026-11-28T17:59:20Z from run [46171116793](https://github.com/EQProxy/EQProxy/actions/runs/46171116793) (`success`), ten assets with `SHA256SUMS.txt` verified 9/9, and the multi-arch index `sha256:bade2ce48bd4ca99bb5bd618856c819810a06996d8f3b747633b72d078a571f6` on `ghcr.io/eqproxy/eqproxy` and `exyonq/eqproxy` (`:0.10.1`, `:latest`); both architectures report `0C 0H 0M 0L` |
+| Final local suite | `cargo test --workspace` → **917 passed, 0 failed, 3 ignored** on macOS arm64 and **918 passed, 0 failed, 3 ignored** on native Linux amd64 (`netcup-bench`) and arm64 (`oracle-quasar`). fmt, clippy `-D warnings`, `cargo dylint --all`, `cargo semver-checks --baseline-rev v0.10.1 --release-type major`, Veyra **ACCEPTED** (`.veyra/evidence/20261128T171518Z`) and Rust Audit **PASS** on the tag commit |
 
 ## What the evidence actually shows
 
@@ -107,19 +107,41 @@ and green after it:
 The details, the exact red→green commands and the remaining caveats are in
 [release-0.10.0](release-0.10.0.md).
 
-The one defect found **after** the tag is the `convert_duration` overflow of
-P0-7 above: a panic under overflow checks and a wrong duration in the released
-build. It is fixed on `main` (`513f6c9`) and **not** in `v0.10.0`, whose assets
-were built from `bdf88bb`.
+The one defect found **after** the `v0.10.0` tag is the `convert_duration`
+overflow of P0-7 above: a panic under overflow checks and a wrong duration in
+the released build. It is fixed and **published** in `v0.10.1` (`checked_add`
+plus the existing review class), with the regression test and the fuzz-artifact
+reproduction as release gates.
 
-The EXT-M groups are still open: cache/HIT header duplication and h1
-hop-by-hop stripping (P1-5), SNI/Host and duplicate/non-UTF-8 header semantics
-(P1-6), WASM blocking and global h2/h3 stream budgets (P1-7), rate-limiter,
-cache-assembly and header limits (P1-8), the rest of the per-server importer
-semantics after `EXT-M-08`, `EXT-M-09` and `EXT-M-15` (P1-9), and
-supply-chain/CI evidence (P1-10).
+The EXT-M groups are **closed in v0.10.1** and verified on the tagged tree:
+cache/HIT header duplication (M-01) and h1 hop-by-hop stripping (M-02), SNI/Host
+and duplicate/non-UTF-8 header semantics (M-03/M-04/M-05), WASM isolation
+(M-06) and the process stream budget (M-10), the rate-limiter, cache-assembly
+and header limits (M-11/M-13/M-14), the per-server importer semantics (B-08) and
+the supply-chain/CI gates (M-12). The residual limits are the ones
+[KNOWN_GAPS](../KNOWN_GAPS.md) names: HTTP/3 is not covered by the SNI rule and
+remains experimental, a non-UTF-8 request field is a deliberate `400`, and the
+stream budget is a fixed 1024 with a test-only environment hook.
 
-### Audit and platform limits
+### Audit legs on the 0.10.1 tag (2026-11-28)
+
+- **Veyra Proof:** `veyra audit . --profile standard` exit 0, decision
+  **ACCEPTED**, evidence `.veyra/evidence/20261128T171518Z/`; 13 tools OK,
+  `cargo-geiger` INCONCLUSIVE (coverage warnings, pre-existing).
+- **Rust Audit:** `.github/scripts/rust-audit-gate.sh` exit 0 — 6 reviewed high
+  findings, 0 new, 0 extra, 0 stale.
+- **CodeGraph:** index rebuilt over the tagged tree — `graph_complete: true`,
+  `vector_index_ready: true`, 100 files, 105 853 lines, 11 547 nodes, 23 660
+  edges, 747 512 ms. `agent context`/`agent impact` were used as leads and
+  every cited `file:line` re-resolved with `rg`; two answers were corrected
+  against the source (`host_matches_sni` call site `http1.rs:4816-4823`, and the
+  h2 path reaching the same predicate via `serve_h2_with_sni` →
+  `serve_http_with_sni`).
+- **Native builders:** `netcup-bench` (amd64) and `oracle-quasar` (arm64) built
+  and ran their own binaries, images, journeys and the admin ACL E2E; the
+  GitHub runner only aggregates, scans and promotes.
+
+### Historical v0.10.0 audit and platform limits (that tree, kept as its record)
 
 - **Veyra Proof (2026-11-16, v0.10.0 tree): exit 0, decision ACCEPTED, 566.83 s
   in tools, evidence `.veyra/evidence/20261116T201501Z/`.** 13 tools OK,
@@ -166,28 +188,27 @@ supply-chain/CI evidence (P1-10).
   sentence that `rg` did not reproduce.
 - **HTTP/3** remains experimental; browser and `curl` h3 journeys and QUIC
   adversarial tests are not executed here.
-- **macOS** is the local build platform. The release image and both Linux
-  architectures were exercised by the release workflow's container journeys and
-  read back here with `--version`; the native hosts are P1-1, not executed.
-- **No users outside the author.** v0.10.0 has not been operated in production
+- **macOS** is the local build platform. Both Linux architectures are covered
+  natively by their own hosts (`netcup-bench`, `oracle-quasar`), and the
+  published image was re-pulled and replayed there; no amd64 evidence comes from
+  emulation.
+- **No users outside the author.** v0.10.1 has not been operated in production
   and does not claim production readiness.
 
 ## Conditions required before a production declaration
 
-Done for `0.10.0`: fix and E2E-verify EXT-H-01…06; execute the final
-Veyra/Rust Audit/CodeGraph legs on the final tree; run the fuzz workflow
-remotely and cite its artifacts (`P0-7` found a real crash, fixed on `main` in
-`513f6c9` and green in run `44324110633`); pass Docker Scout with zero
-critical/high on both
-architectures; publish and verify the image digest and checksums; re-run the
-complete suite on the tag target.
+Done by `0.10.1`: the `convert_duration` overflow is fixed and published; the
+EXT-M groups are fixed with regressions and E2E; both native hosts build,
+serve and replay their own architecture; the supply chain and the migration
+matrix are CI gates; the final Veyra/Rust Audit/CodeGraph legs ran on the tag
+tree; the fuzz campaign ran green before the tag; Scout reports `0C 0H` on both
+architectures; and the published image digest and checksums were read back.
 
-Still required: cut the patch that carries `513f6c9` (the `convert_duration`
-overflow is fixed on `main` but absent from the published `v0.10.0`); close the
-EXT-M groups; run native `linux/amd64` and `linux/arm64` binary and image
-journeys on the named hosts; and have someone other than the author operate the
-published release. Until every one of those is executed, the verdict remains
-**NOT PRODUCTION READY**.
+Still required for a production declaration: an operator other than the author
+running the published release under real traffic; the HTTP/3 SNI/Host rule and
+the QUIC adversarial tests (T19) that this patch does not cover; and a load
+and failure campaign on the native hosts with the published artifact. Until
+those are executed, the verdict remains **NOT PRODUCTION READY**.
 
 ## Evidence index
 
@@ -197,5 +218,5 @@ published release. Until every one of those is executed, the verdict remains
 - [P0-7/P1 fuzz, CI and audit record](evidence/v095-p1.md)
 - [EXT-H reproduction](evidence/v095-ext-h-repro.md)
 - [Published release record and post-tag finding](release-0.10.0.md)
-- [Next patch preparation — 0.10.1, not published](release-0.10.1.md)
+- [Published release record — 0.10.1](release-0.10.1.md)
 - [Historical v0.9.5 preparation record](release-0.9.5.md)

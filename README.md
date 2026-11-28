@@ -54,10 +54,12 @@ JSON Schema for editor completion; `doctor` and the
 
 ## Status
 
-**v0.10.0 · pre-1.0 · not production-ready.** The test suite is green — 884
-tests, 0 failed, 2 declared `#[ignore]` Docker harnesses, 41 result blocks —
-across real HTTP/1.1, HTTP/2 and HTTP/3 dataplanes, but no users outside the
-author yet. Try it on a staging config and tell me what breaks:
+**v0.10.1 · pre-1.0 · not production-ready.** The test suite is green — 917
+tests on macOS arm64 and 918 on Linux amd64 and arm64, 0 failed, 3 declared
+`#[ignore]`/resource harnesses, 42 result blocks — across real HTTP/1.1,
+HTTP/2 and HTTP/3 dataplanes, but no users outside the author yet. The
+published artifact is `v0.10.1` ([release record](docs/release-0.10.1.md)).
+Try it on a staging config and tell me what breaks:
 [KNOWN_GAPS.md](KNOWN_GAPS.md) · [open an issue](https://github.com/EQProxy/EQProxy/issues).
 
 ## What's in it

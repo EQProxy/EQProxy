@@ -2,13 +2,13 @@
 
 Language: **English**.
 
-**What this page answers:** what the published v0.10.0 does not do, or does not
+**What this page answers:** what the published v0.10.1 does not do, or does not
 prove yet, so a trial on a staging config starts from an honest list. It is not
 a roadmap; the reasons and the rejected alternatives are in the linked ADRs.
-Last reviewed 2026-11-18 against the `release/v0.9.5` tree at `42a0378`, with
-the `0.10.1` preparation in the working tree (unpublished,
-[release preparation](docs/release-0.10.1.md)); the published `v0.10.0` was cut
-from `bdf88bb` on 2026-11-17 ([release record](docs/release-0.10.0.md)).
+Last reviewed 2026-11-28 against the `release/v0.9.5` tree at `2ba60d6`, the
+`v0.10.1` tag target ([release record](docs/release-0.10.1.md)); the previous
+`v0.10.0` was cut from `bdf88bb` on 2026-11-17
+([record](docs/release-0.10.0.md)).
 
 ## Out of scope by decision
 
@@ -45,18 +45,23 @@ from `bdf88bb` on 2026-11-17 ([release record](docs/release-0.10.0.md)).
   `0.10.8`.** `eqproxy config import` replaces it; the script is
   maintainer-local (`ROADMAP EQPROXY/`, in `.git/info/exclude`) and is not part
   of any release artifact.
-- **The published v0.10.0 carries one open defect.** The `config_import` fuzz
-  target found an overflow in `convert_duration`
-  (`eqproxy-config/src/import/mod.rs`): a hostile duration such as `1e400`
-  saturates one part to `u64::MAX` and the next part wraps. A release build
-  wraps the total — a wrong duration, not a crash — while any overflow-checked
-  build aborts. The checked accumulation is on `main` (`513f6c9`) and on this
-  branch (`f55c432`), not in the tagged artifact; the prepared `0.10.1` patch
-  carries it ([preparation](docs/release-0.10.1.md)), and no tag exists yet
-  ([finding and evidence](docs/release-0.10.0.md#post-tag-finding-fuzz-overflow-in-convert_duration)).
-- **No users outside the author yet.** v0.10.0 is not declared production
+- **The `convert_duration` overflow is fixed in the published v0.10.1.** The
+  `config_import` fuzz target found it after `v0.10.0` was published: `1e400`
+  saturates one part to `u64::MAX` and the next part wraps (a wrong duration in
+  a release build, an abort when overflow checks are on). The accumulator now
+  rejects a part that is not finite or does not fit (`checked_add`) and leaves
+  the directive to the existing «duración no reconocida» review; the regression
+  `a_duration_that_cannot_fit_is_reviewed_not_wrapped` and the fuzz-artifact
+  reproduction are release gates ([record](docs/release-0.10.1.md)).
+- **HTTP/3 is not covered by the SNI/Host rule of v0.10.1.** The QUIC path is
+  experimental and retires in `0.10.8`; it does not compare the handshake name
+  with `Host` yet ([ADR-0053](docs/adr/0053-sni-and-host-must-match.md)).
+- **A request field value that is not UTF-8 is a `400` in v0.10.1**
+  (EXT-M-05): the rule engine stores text and the forwarded bytes must match
+  the decision. Upstream response bytes keep their exact bytes.
+- **No users outside the author yet.** v0.10.1 is not declared production
   ready; the Phase 9 gate is pending.
-- **The v0.10.0 release is Linux-only:** no Darwin binary is published, so macOS
+- **The v0.10.1 release is Linux-only:** no Darwin binary is published, so macOS
   users build from source. The macOS binaries verified locally during
   preparation were never shipped.
 

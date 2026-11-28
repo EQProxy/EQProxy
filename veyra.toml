@@ -9,8 +9,8 @@
 binaries = ["eqproxy"]
 timeout_seconds = 60
 
-# v0.10.0 is the published baseline: the tag was cut on 2026-11-17 over the
-# tree audited in `.veyra/evidence/20261117T173214Z` (ACCEPTED). The workspace
+# v0.10.1 is the published baseline: the tag was cut on 2026-11-28 over the
+# tree audited in `.veyra/evidence/20261128T171518Z` (ACCEPTED). The workspace
 # is not on crates.io, so without an explicit Git tag cargo-semver-checks would
 # skip the check. `release_type` uses cargo-semver-checks' own vocabulary,
 # where "major" means "breaking-class change"; the crate is pre-1.0, so that
@@ -21,7 +21,7 @@ timeout_seconds = 60
 # the 0.10.0 step. Against an identical tree the tool reports "no semver update
 # required", so a clean run on the tag proves the baseline resolves.
 [semver]
-baseline = "v0.10.0"
+baseline = "v0.10.1"
 release_type = "major"
 
 # Real happy path: a valid config is accepted and reports the summary.

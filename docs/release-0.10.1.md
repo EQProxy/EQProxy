@@ -180,29 +180,39 @@ candidate index is scanned by Scout on both architectures, and the published
 tags are created by promoting that same digest, so no unscanned byte reaches
 `:0.10.1` or `:latest`.
 
-## 5. Post-publication verification
+## 5. Post-publication verification — executed 2026-11-28
 
-- [ ] `gh release view v0.10.1 --json tagName,isDraft,isPrerelease,publishedAt,assets`
-      — ten assets, not a draft, not a prerelease.
-- [ ] `gh release download v0.10.1 -D <dir>` then
-      `shasum -a 256 -c SHA256SUMS.txt` — **9/9 OK**.
-- [ ] Both binaries and both image architectures answer `eqproxy 0.10.1`.
-- [ ] `docker buildx imagetools inspect ghcr.io/eqproxy/eqproxy:0.10.1` and
-      `… exyonq/eqproxy:0.10.1` — one index, digest equal to the scanned and
-      attested candidate.
-- [ ] `gh attestation verify oci://ghcr.io/eqproxy/eqproxy:0.10.1 --repo EQProxy/EQProxy`
-      — the signed provenance matches the promoted digest.
-- [ ] Both `SCOUT-0.10.1-linux-*.md` report `0C 0H`.
-- [ ] The published image is re-pulled and its journeys replayed **natively**
-      on `netcup-bench` (amd64) and `oracle-quasar` (arm64): `--version`,
-      `config validate`/`apply`, live proxied traffic and the TLS listener.
-      Native means the host's own architecture; the Mac is never used with
-      QEMU for amd64 evidence.
-- [ ] `KNOWN_GAPS.md`, `docs/production-verdict.md`, `README.md`, `SPEC.md`,
-      `repo.md` and `CONTRIBUTING.md` updated from the published facts with the
-      run and digest cited; `veyra.toml` `[semver] baseline` moves to
-      `v0.10.1` **only after** the tag exists (`semver_contract.rs` guards the
-      order).
+All items ran against the published `v0.10.1`
+(release `2026-11-28T17:59:20Z`, run
+[46171116793](https://github.com/EQProxy/EQProxy/actions/runs/46171116793)):
+
+- [x] **Release page:** `gh release view v0.10.1` — ten assets, not a draft, not
+      a prerelease (`gh release download` fetched all ten).
+- [x] **Checksums:** `sha256sum -c SHA256SUMS.txt` over the downloaded assets —
+      **9/9 OK** (the checksum file is the tenth asset and is not listed in
+      itself).
+- [x] **Binaries:** the published `eqproxy-linux-amd64` (`a428c039…`) runs
+      `eqproxy 0.10.1` on `netcup-bench`; the published `eqproxy-linux-arm64`
+      (`d6fd06e6…`) runs `eqproxy 0.10.1` on `oracle-quasar`. Both were executed
+      on their own architecture.
+- [x] **Image index:** `docker buildx imagetools inspect`/registry reads —
+      `sha256:bade2ce48bd4ca99bb5bd618856c819810a06996d8f3b747633b72d078a571f6`
+      on **both** `ghcr.io/eqproxy/eqproxy:0.10.1` and `exyonq/eqproxy:0.10.1`,
+      equal to the candidate index the run scanned and promoted. Per-arch
+      manifests: `sha256:e347f828…` (amd64), `sha256:1e18052a…` (arm64).
+- [x] **Signed provenance:** `gh attestation verify
+      oci://ghcr.io/eqproxy/eqproxy:0.10.1 --repo EQProxy/EQProxy` — exit 0.
+- [x] **Scout:** both published `SCOUT-0.10.1-linux-*.md` report
+      `critical: 0 · high: 0 · medium: 0 · low: 0`.
+- [x] **Native replay:** the release workflow re-pulled the published image
+      from both registries and replayed `--version`, `config validate`/`apply`,
+      the h2/h3 ALPN contract and live proxied traffic **on each host**
+      (`netcup-bench` amd64, `oracle-quasar` arm64). No emulation was used.
+- [x] **Docs realigned:** `KNOWN_GAPS.md`, `docs/production-verdict.md`,
+      `README.md`, `SPEC.md`, `repo.md`, `CONTRIBUTING.md` and
+      `docs/parity-and-evidence.md` now state the published facts, and
+      `veyra.toml` `[semver] baseline` moved to `v0.10.1` **after** the tag
+      existed (`cargo test -p eqproxy-config --test semver_contract` passes).
 
 ## 6. Process findings closed by this cut
 
@@ -285,3 +295,34 @@ record of what is already published:
 | 5 | `P1-10` is a pipeline gate | `cargo deny`, `cargo vet`, semver-checks, pinning and attestation in §1/§3 |
 | 6 | The queued run is resolved and a release cannot be tagged with a pending campaign | §6 and §4 |
 | 7 | No `NOT EXECUTED` is reported as PASS | this page marks each leg with its command and result |
+
+## 10. Publication record — 2026-11-28
+
+- **Tag:** `v0.10.1`, annotated and SSH-signed, over commit
+  `2ba60d6` on `release/v0.9.5`; `git tag -v` verifies it locally against
+  `gpg.ssh.allowedSignersFile`.
+- **GitHub Release:** published **2026-11-28T17:59:20Z** (`isDraft: false`,
+  `isPrerelease: false`), ten assets:
+  `eqproxy-linux-amd64`, `eqproxy-linux-arm64`, `eqproxy-0.10.1-src.tar.gz`,
+  four CycloneDX SBOMs, two Scout reports and `SHA256SUMS.txt`.
+- **Release run:** [46171116793](https://github.com/EQProxy/EQProxy/actions/runs/46171116793)
+  (`success`). The run was re-executed once after the build servers were fixed
+  (`buildx` on `oracle-quasar` lived only in the user's `~/.docker/cli-plugins`,
+  which the temporary `DOCKER_CONFIG` hid; it was installed system-wide). The
+  tagged tree did not change: the gate/`linux` jobs were reused, the image job
+  rebuilt the candidate and the promotion ran on the same digests.
+- **Native builds:** the amd64 half was compiled on `netcup-bench` and the arm64
+  half on `oracle-quasar` with their own `buildx`, no QEMU. Candidate index
+  `sha256:bade2ce4…`; per-arch manifests `sha256:b79cdbc0…` (amd64) and
+  `sha256:413de43d…` (arm64) as pushed by each host.
+- **Registries:** the same index promoted to `:0.10.1` and `:latest` on
+  `ghcr.io/eqproxy/eqproxy` and `exyonq/eqproxy`; the Docker Hub page was
+  re-rendered from the published facts and read back byte-identical.
+- **Gates before the tag:** CI [46168890756](https://github.com/EQProxy/EQProxy/actions/runs/46168890756)
+  (`success`), Fuzz [46168895450](https://github.com/EQProxy/EQProxy/actions/runs/46168895450)
+  (`success`, three targets, 60 s), release dry run
+  [46164008995](https://github.com/EQProxy/EQProxy/actions/runs/46164008995)
+  (`success`, native builds without publishing), Veyra **ACCEPTED**
+  (`.veyra/evidence/20261128T171518Z`), Rust Audit **PASS** (6 reviewed, 0
+  new), suite **917/0/3** on macOS arm64 and **918/0/3** on each native Linux
+  host.

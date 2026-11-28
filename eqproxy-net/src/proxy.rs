@@ -329,8 +329,15 @@ pub struct ResolvedAffinity {
 /// of one rule: `burst` tokens of capacity, refilled `rate` per `per`
 /// window. Buckets are per client IP and in-memory only — no network in
 /// the hot path (Q6); over the limit the caller rejects explicitly.
-/// `ponytail:` plain map + lazy prune by idleness (60s) at 64k tracked
-/// IPs — a real LRU if per-IP limits ever need more.
+///
+/// EXT-M-11: the bucket map has a **hard** ceiling of [`MAX_TRACKED_BUCKETS`]
+/// entries. At the ceiling an idle bucket (no request for
+/// [`BUCKET_IDLE_PRUNE`]) is reclaimed and counted as an eviction; if every
+/// bucket is active, a *new* IP is refused (429) instead of growing the map.
+/// Evicting an active bucket would reset its window and let a client bypass
+/// the limit, so refusal is the only bounded answer. Known IPs keep being
+/// served at the ceiling. `evicted()` and `over_capacity()` expose both
+/// counters so a test or an operator can observe the bound.
 #[derive(Debug)]
 pub struct RateLimiter {
     rate: u32,
@@ -338,13 +345,24 @@ pub struct RateLimiter {
     burst: u32,
     per_second: f64,
     capacity: f64,
-    buckets: std::sync::Mutex<HashMap<IpAddr, TokenBucket>>,
+    buckets: std::sync::Mutex<Buckets>,
+    evicted: AtomicU64,
+    over_capacity: AtomicU64,
 }
 
 #[derive(Debug)]
 struct TokenBucket {
     tokens: f64,
     last: tokio::time::Instant,
+}
+
+/// Bucket map plus the instant of the last idle sweep. Tracking the sweep
+/// keeps a full map from paying an O(tracked) scan on every refused IP: at
+/// the ceiling a flood of new addresses costs one sweep per idle window.
+#[derive(Debug)]
+struct Buckets {
+    map: HashMap<IpAddr, TokenBucket>,
+    last_prune: tokio::time::Instant,
 }
 
 const MAX_TRACKED_BUCKETS: usize = 65_536;
@@ -360,13 +378,23 @@ impl RateLimiter {
             burst,
             per_second: f64::from(rate) / per.as_secs_f64(),
             capacity: f64::from(burst),
-            buckets: std::sync::Mutex::new(HashMap::new()),
+            buckets: std::sync::Mutex::new(Buckets {
+                map: HashMap::new(),
+                last_prune: tokio::time::Instant::now(),
+            }),
+            evicted: AtomicU64::new(0),
+            over_capacity: AtomicU64::new(0),
         }
     }
 
     /// Consumes one token for `ip`; `false` = over the limit (429).
     pub fn try_acquire(&self, ip: IpAddr) -> bool {
-        let now = tokio::time::Instant::now();
+        self.try_acquire_at(ip, tokio::time::Instant::now())
+    }
+
+    /// [`Self::try_acquire`] at an explicit instant, so the ceiling and the
+    /// idle-reclaim path are testable without a paused clock.
+    fn try_acquire_at(&self, ip: IpAddr, now: tokio::time::Instant) -> bool {
         // A panic while the bucket map was held is logged by the panic hook;
         // the map is still consistent (every mutation is a single splice), so
         // recover it instead of turning a poisoned lock into a proxy panic.
@@ -374,10 +402,27 @@ impl RateLimiter {
             .buckets
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if buckets.len() >= MAX_TRACKED_BUCKETS {
-            buckets.retain(|_, bucket| now.duration_since(bucket.last) < BUCKET_IDLE_PRUNE);
+        if !buckets.map.contains_key(&ip) && buckets.map.len() >= MAX_TRACKED_BUCKETS {
+            if now.duration_since(buckets.last_prune) >= BUCKET_IDLE_PRUNE {
+                let before = buckets.map.len();
+                buckets
+                    .map
+                    .retain(|_, bucket| now.duration_since(bucket.last) < BUCKET_IDLE_PRUNE);
+                buckets.last_prune = now;
+                let evicted = before - buckets.map.len();
+                if evicted > 0 {
+                    self.evicted.fetch_add(evicted as u64, Ordering::Relaxed);
+                }
+            }
+            if buckets.map.len() >= MAX_TRACKED_BUCKETS {
+                // No idle bucket to reclaim: refuse the new IP. Evicting an
+                // active bucket would reset its token window and turn the
+                // limit into a bypass under flood.
+                self.over_capacity.fetch_add(1, Ordering::Relaxed);
+                return false;
+            }
         }
-        let bucket = buckets.entry(ip).or_insert(TokenBucket {
+        let bucket = buckets.map.entry(ip).or_insert(TokenBucket {
             tokens: self.capacity,
             last: now,
         });
@@ -390,6 +435,29 @@ impl RateLimiter {
         } else {
             false
         }
+    }
+
+    /// Buckets reclaimed at the ceiling because they were idle (EXT-M-11).
+    #[must_use]
+    pub fn evicted(&self) -> u64 {
+        self.evicted.load(Ordering::Relaxed)
+    }
+
+    /// New client IPs refused because the map was full of active buckets
+    /// (EXT-M-11). Each refusal is an explicit 429, never a silent growth.
+    #[must_use]
+    pub fn over_capacity(&self) -> u64 {
+        self.over_capacity.load(Ordering::Relaxed)
+    }
+
+    /// Current number of tracked buckets, for tests and operator views.
+    #[must_use]
+    pub fn tracked(&self) -> usize {
+        self.buckets
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .map
+            .len()
     }
 
     /// One-line summary for `config explain`.
@@ -3770,5 +3838,93 @@ mod tests {
         assert_eq!(find_duplicate_addr(&[z1, z2]), None);
         assert_eq!(find_duplicate_addr(&[a]), None);
         assert_eq!(find_duplicate_addr(&[]), None);
+    }
+
+    fn client_ip(index: u32) -> IpAddr {
+        IpAddr::V4(std::net::Ipv4Addr::from(0x0A00_0000 + index))
+    }
+
+    /// EXT-M-11: a flood of client IPs cannot grow the bucket map past the
+    /// ceiling. Red before the fix: 70 000 tracked buckets.
+    #[test]
+    fn rate_limiter_stops_at_the_tracked_bucket_ceiling() {
+        let limiter = RateLimiter::new(1_000_000, Duration::from_secs(1), 1_000_000);
+        let mut accepted = 0u32;
+        let mut refused = 0u32;
+        for i in 0..70_000u32 {
+            if limiter.try_acquire(client_ip(i)) {
+                accepted += 1;
+            } else {
+                refused += 1;
+            }
+        }
+        assert_eq!(limiter.tracked(), MAX_TRACKED_BUCKETS);
+        assert_eq!(accepted as usize, MAX_TRACKED_BUCKETS);
+        assert_eq!(refused as usize, 70_000 - MAX_TRACKED_BUCKETS);
+        assert_eq!(limiter.over_capacity(), u64::from(refused));
+        // A known IP keeps being served at the ceiling: only new ones are
+        // refused, and the refusal is explicit, never a silent growth.
+        assert!(limiter.try_acquire(client_ip(0)));
+    }
+
+    /// EXT-M-11: at the ceiling, idle buckets are reclaimed before a new IP
+    /// can be refused. The explicit instant ages the fill deterministically.
+    #[test]
+    fn rate_limiter_reclaims_idle_buckets_at_the_ceiling() {
+        let cap = u32::try_from(MAX_TRACKED_BUCKETS).expect("ceiling fits in u32");
+        let limiter = RateLimiter::new(1_000_000, Duration::from_secs(1), 1_000_000);
+        for i in 0..cap {
+            assert!(limiter.try_acquire(client_ip(i)));
+        }
+        let later = tokio::time::Instant::now() + BUCKET_IDLE_PRUNE * 2;
+        assert!(limiter.try_acquire_at(client_ip(0x0B00_0000), later));
+        assert_eq!(limiter.evicted(), MAX_TRACKED_BUCKETS as u64);
+        assert_eq!(limiter.tracked(), 1);
+        assert_eq!(limiter.over_capacity(), 0);
+    }
+
+    /// EXT-M-11 resource evidence: once the map is full, another 200 000
+    /// client IPs add no resident memory because they are refused, not
+    /// stored. Run alone (`--ignored --test-threads=1`) so the RSS reading
+    /// belongs to this test; the suite asserts the map bound above.
+    #[test]
+    #[cfg(unix)]
+    #[ignore = "resource evidence: measures the process RSS, run it alone"]
+    fn rate_limiter_bounds_rss_above_the_ceiling() {
+        fn rss_kib() -> u64 {
+            let out = std::process::Command::new("ps")
+                .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+                .output()
+                .expect("ps");
+            String::from_utf8_lossy(&out.stdout)
+                .trim()
+                .parse()
+                .expect("rss in KiB")
+        }
+        let cap = u32::try_from(MAX_TRACKED_BUCKETS).expect("ceiling fits in u32");
+        let limiter = RateLimiter::new(1_000_000, Duration::from_secs(1), 1_000_000);
+        for i in 0..cap {
+            assert!(limiter.try_acquire(client_ip(i)));
+        }
+        let before = rss_kib();
+        for i in cap..cap + 200_000 {
+            assert!(
+                !limiter.try_acquire(client_ip(i)),
+                "new IP refused at the ceiling"
+            );
+        }
+        let after = rss_kib();
+        eprintln!(
+            "rate limiter: {} buckets, 200 000 refused IPs, RSS {before} -> {after} KiB (delta {} KiB)",
+            limiter.tracked(),
+            after.saturating_sub(before)
+        );
+        assert_eq!(limiter.tracked(), MAX_TRACKED_BUCKETS);
+        assert_eq!(limiter.over_capacity(), 200_000);
+        assert!(
+            after.saturating_sub(before) < 8 * 1024,
+            "200 000 refused IPs grew RSS by {} KiB",
+            after.saturating_sub(before)
+        );
     }
 }

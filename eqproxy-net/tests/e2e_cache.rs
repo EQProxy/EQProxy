@@ -970,15 +970,18 @@ async fn authentication_challenges_are_never_stored_or_served() {
         assert_eq!(status, 200);
         assert_eq!(body, b"auth");
         assert_eq!(header(&head, "x-cache"), Some("MISS".to_owned()));
-        // The origin's own challenge reaches each direct response; what
-        // matters is that neither response came from the shared cache.
+        // `WWW-Authenticate` is end-to-end and reaches each direct response;
+        // `Proxy-Authenticate` is hop-by-hop and never crosses an
+        // intermediary (EXT-M-02). What matters is that neither response
+        // came from the shared cache.
         assert_eq!(
             header(&head, "www-authenticate").as_deref(),
             Some("Basic realm=\"private\"")
         );
         assert_eq!(
-            header(&head, "proxy-authenticate").as_deref(),
-            Some("Basic realm=\"proxy\"")
+            header(&head, "proxy-authenticate"),
+            None,
+            "a hop-by-hop proxy challenge must not be forwarded: {head:?}"
         );
     }
     assert_eq!(

@@ -66,19 +66,12 @@ pub(crate) const DATA_CHUNK: usize = 16 * 1024;
 /// throughput win; S-H2-01 remains Worse on RPS.
 const PIPE_BUFFER: usize = 16 * 1024;
 
-/// h1 headers that must not cross into h2 (RFC 9113 §8.2.2), plus the h1
-/// framing headers the translation replaces with DATA frames.
-const HOP_BY_HOP: [&str; 9] = [
-    "connection",
-    "keep-alive",
-    "proxy-connection",
-    "proxy-authenticate",
-    "proxy-authorization",
-    "transfer-encoding",
-    "upgrade",
-    "te",
-    "trailer",
-];
+/// h1 headers that must not cross into h2 (RFC 9113 §8.2.2). The one list
+/// lives in [`crate::http1::is_hop_by_hop_name`]; the h1→h2 translation adds
+/// `transfer-encoding`, which h2 replaces with DATA frames.
+pub(crate) fn is_hop_by_hop(name: &str) -> bool {
+    crate::http1::is_hop_by_hop_name(name) || name == "transfer-encoding"
+}
 
 /// Body framing of the h1 message synthesized for a stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,10 +136,6 @@ pub(crate) fn copy_error(err: CopyError) -> StreamError {
         // reaches the relay, cutting the stream is the only safe answer.
         CopyError::TrailerLimit => StreamError::TrailerLimit,
     }
-}
-
-pub(crate) fn is_hop_by_hop(name: &str) -> bool {
-    HOP_BY_HOP.contains(&name)
 }
 
 /// Appends the lowercased tokens of one `Connection` value, skipping empty

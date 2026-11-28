@@ -4,25 +4,39 @@
 //! analysis and forwarding** — every ambiguous message is rejected BEFORE
 //! touching the backend, and what is forwarded is the parser-validated
 //! message after hop-by-hop sanitization (F1): `Connection` and every header
-//! it names, `Proxy-Connection`, `Keep-Alive`, `TE` and `Trailer` never
-//! cross it, and `Upgrade` survives only for an upgrade request.
+//! it names, `Proxy-Connection`, `Keep-Alive`, `Proxy-Authenticate`,
+//! `Proxy-Authorization`, `TE`, `Trailer` and `Upgrade` never cross it in
+//! either direction (EXT-M-02: the origin's response head is sanitized too),
+//! and `Upgrade` survives only for a negotiated upgrade.
 //! - `Content-Length` and `Transfer-Encoding` together → 400 (T01).
 //! - duplicated `Content-Length` or `Transfer-Encoding` → 400 (T01).
+//! - duplicated `Host` or `Connection` → 400 (singleton fields, EXT-M-04).
 //! - `Transfer-Encoding` other than exact `chunked` → 400 (T01).
 //! - obs-fold, spaces in names, bare CR/LF, control characters → 400 (T02).
-//! - Per-message limits: header count, header and line size → 431 (T03).
+//! - a non-UTF-8 field value → 400 (EXT-M-05): the rule engine and the
+//!   forwarded bytes share one representation, so a value that cannot be
+//!   represented is refused instead of being recoded lossily.
+//! - repeated list-valued fields are combined into one `name: a, b` field
+//!   (RFC 9110 §5.3) before rules and forwarding (EXT-M-04), so a rule
+//!   evaluates exactly the value the backend receives; `Cookie` keeps its
+//!   `; ` separator (RFC 6265 §5.4).
+//! - Per-message limits: header count, head size and per-header-line size
+//!   (`MAX_LINE_BYTES`, EXT-M-14) → 431 (T03).
 //! - `CONNECT` and `Upgrade` (A7/A8): the handshake is forwarded and on
 //!   backend acceptance (101 / 2xx) the exchange becomes a raw
 //!   bidirectional tunnel; an unsolicited `101` is refused with 502.
 //! - `Expect` other than `100-continue` → 417; `Expect: 100-continue`
 //!   releases the client with a real interim `100` (RFC 9112 §10.1.2).
 //! - Interim (1xx) responses are never final: they are forwarded (RFC 9112
-//!   §6.2) and the loop keeps reading until the final response, so a stale
-//!   message is never left queued on a pooled connection.
+//!   §6.2) after the same hop-by-hop sanitization and the loop keeps reading
+//!   until the final response, so a stale message is never left queued on a
+//!   pooled connection.
 //!
 //! Connection semantics: one backend connection per exchange, reused
 //! through the bounded pool when the exchange was clean (A16); client
-//! keep-alive with `Connection`/version per RFC 9112.
+//! keep-alive with `Connection`/version per RFC 9112. The origin's
+//! `Connection` option never crosses the proxy: an HTTP/1.1 close is the
+//! socket closing, and only a granted HTTP/1.0 keep-alive is made explicit.
 //! A client abort closes the backend instantly (A19): the exchange
 //! aborted never leaves live tasks.
 
@@ -294,6 +308,11 @@ fn trim_ows(value: &[u8]) -> &[u8] {
 }
 
 /// Splits the head (without the `\r\n\r\n` terminator) into strict CRLF lines.
+///
+/// EXT-M-14: every header line (index 0 is the request/status line) is bounded
+/// by [`MAX_LINE_BYTES`] before it is handed to the field parser, so a single
+/// oversized field cannot consume the whole head budget. The request line
+/// keeps its own contract: it is bounded by the message head budget only.
 fn parse_lines(head: &[u8]) -> Result<Vec<&[u8]>, Reject> {
     let mut lines = Vec::new();
     let mut rest = head;
@@ -319,11 +338,18 @@ fn parse_lines(head: &[u8]) -> Result<Vec<&[u8]>, Reject> {
         lines.push(line);
         rest = &rest[pos + CRLF.len()..];
     }
+    if lines.iter().skip(1).any(|line| line.len() > MAX_LINE_BYTES) {
+        return Err(Reject {
+            status: 431,
+            reason: "header line too long",
+        });
+    }
     Ok(lines)
 }
 
-/// Validates a `name: value` line with strict rules (T02).
-pub(crate) fn parse_header_line(line: &[u8]) -> Result<(String, String), Reject> {
+/// Splits and validates a `name: value` line with strict rules (T02),
+/// returning the raw name and the OWS-trimmed value.
+fn split_header_line(line: &[u8]) -> Result<(&[u8], &[u8]), Reject> {
     if line.first().is_some_and(|b| *b == b' ' || *b == b'\t') {
         return Err(Reject {
             status: 400,
@@ -350,10 +376,67 @@ pub(crate) fn parse_header_line(line: &[u8]) -> Result<(String, String), Reject>
             reason: "control character in header value",
         });
     }
+    Ok((name, value))
+}
+
+/// Validates a `name: value` line with strict rules (T02).
+///
+/// The lossy text form is only used where the value is metadata (upstream
+/// response plumbing, trailers): request field values go through
+/// [`parse_request_header_line`], which refuses non-UTF-8 bytes instead of
+/// recoding them (EXT-M-05).
+pub(crate) fn parse_header_line(line: &[u8]) -> Result<(String, String), Reject> {
+    let (name, value) = split_header_line(line)?;
     Ok((
         String::from_utf8_lossy(name).to_ascii_lowercase(),
         String::from_utf8_lossy(value).into_owned(),
     ))
+}
+
+/// Request-field variant of [`parse_header_line`] with the UTF-8 contract of
+/// EXT-M-05: the rules evaluate [`RequestHead::headers`] as text and the
+/// backend receives the same bytes, so both sides must be one representation.
+/// A value that is not valid UTF-8 is refused with an explicit `400` — never
+/// truncated, recoded or forwarded with a divergent value.
+fn parse_request_header_line(line: &[u8]) -> Result<(String, String), Reject> {
+    let (name, value) = split_header_line(line)?;
+    let name = std::str::from_utf8(name).map_err(|_| bad_request("invalid header name"))?;
+    let value = std::str::from_utf8(value).map_err(|_| Reject {
+        status: 400,
+        reason: "non-UTF-8 header value",
+    })?;
+    Ok((name.to_ascii_lowercase(), value.to_owned()))
+}
+
+/// EXT-M-04: combines repeated list-valued request fields into one entry
+/// (`name: a, b`, RFC 9110 §5.3) before the rules see them. Forwarding applies
+/// the same combination to the raw head (see `combine_repeated_lines`), so the
+/// value a rule evaluates is exactly the value the backend receives.
+///
+/// Singleton fields (`Host`, `Content-Length`, `Transfer-Encoding`,
+/// `Connection`) are rejected by the parser and never reach this point.
+/// `Cookie` is the documented exception: RFC 6265 §5.4 defines `; ` as its
+/// list separator, and joining with `, ` would turn two cookies into one
+/// bogus pair.
+fn combine_repeated_fields(headers: Vec<(String, String)>) -> Vec<(String, String)> {
+    if headers.len() < 2 {
+        return headers;
+    }
+    let mut combined: Vec<(String, String)> = Vec::with_capacity(headers.len());
+    for (name, value) in headers {
+        match combined.iter_mut().find(|(seen, _)| *seen == name) {
+            Some((seen, first)) => {
+                first.push_str(if seen.as_str() == "cookie" {
+                    "; "
+                } else {
+                    ", "
+                });
+                first.push_str(&value);
+            }
+            None => combined.push((name, value)),
+        }
+    }
+    combined
 }
 
 /// Strict `Content-Length`: digits only, no leading zeros, no sign.
@@ -380,6 +463,7 @@ fn request_framing(
     let mut te_chunked = false;
     let mut te_count = 0usize;
     let mut host_count = 0usize;
+    let mut connection_count = 0usize;
     let mut connection_close = false;
     let mut connection_keep_alive = false;
     let mut connection_upgrade = false;
@@ -408,6 +492,11 @@ fn request_framing(
             }
             "host" => host_count += 1,
             "connection" => {
+                // EXT-M-04: `Connection` is a singleton field (RFC 9110
+                // §7.6.1): repeated lines could each nominate different
+                // fields and the parser must not have to guess which one
+                // wins, so the message is refused instead of combined.
+                connection_count += 1;
                 for token in value.split(',') {
                     match token.trim().to_ascii_lowercase().as_str() {
                         // A proxy must remove the headers named by Connection
@@ -455,6 +544,12 @@ fn request_framing(
         return Err(Reject {
             status: 400,
             reason: "duplicated host header",
+        });
+    }
+    if connection_count > 1 {
+        return Err(Reject {
+            status: 400,
+            reason: "duplicated connection header",
         });
     }
 
@@ -961,7 +1056,7 @@ pub fn parse_request_head(head: &[u8], limits: HeadLimits) -> Result<RequestHead
     }
     let mut headers = Vec::with_capacity(lines.len() - 1);
     for line in &lines[1..] {
-        headers.push(parse_header_line(line)?);
+        headers.push(parse_request_header_line(line)?);
     }
 
     let (framing, wants_close, wants_upgrade) = request_framing(&headers, version)?;
@@ -1014,6 +1109,10 @@ pub fn parse_request_head(head: &[u8], limits: HeadLimits) -> Result<RequestHead
     if let Some((_, value)) = headers.iter_mut().find(|(name, _)| name == "host") {
         value.clone_from(&host);
     }
+    // EXT-M-04: one list semantics before rules and forwarding. Every request
+    // header has been validated by now, so the combination cannot invent a
+    // framing or routing contradiction.
+    let headers = combine_repeated_fields(headers);
     Ok(RequestHead {
         method: String::from_utf8_lossy(method).into_owned(),
         target,
@@ -2169,33 +2268,33 @@ pub(crate) fn apply_rewrite(head: &[u8], rewrite: &ResolvedRewrite, target: &str
     joined
 }
 
-/// True when the response head carries a `Transfer-Encoding` field. The
-/// parser has already validated its value as exactly `chunked`; this scan is
-/// needed because bodyless responses (HEAD, 204, 304) keep the field in the
-/// head while their body framing is `None` (M-01).
-fn head_has_transfer_encoding(head: &[u8]) -> bool {
+/// True when the response head carries field `field` (case-insensitive). A
+/// scan over the raw head is needed because bodyless responses (HEAD, 204,
+/// 304) keep fields in the head while their body framing is `None` (M-01).
+fn head_has_field(head: &[u8], field: &str) -> bool {
     head.split(|&byte| byte == b'\n').skip(1).any(|line| {
         let line = line.strip_suffix(b"\r").unwrap_or(line);
         let name_end = line
             .iter()
             .position(|&byte| byte == b':')
             .unwrap_or(line.len());
-        line[..name_end].eq_ignore_ascii_case(b"transfer-encoding")
+        line[..name_end].eq_ignore_ascii_case(field.as_bytes())
     })
+}
+
+/// True when the response head carries a `Transfer-Encoding` field. The
+/// parser has already validated its value as exactly `chunked`; this scan is
+/// needed because bodyless responses (HEAD, 204, 304) keep the field in the
+/// head while their body framing is `None` (M-01).
+fn head_has_transfer_encoding(head: &[u8]) -> bool {
+    head_has_field(head, "transfer-encoding")
 }
 
 /// True when the response head carries `Content-Length` (already validated by
 /// the parser). A `304`/`HEAD` may keep it as metadata; the backend connection
 /// is then not pooled because the empty boundary is not proven (ADV-01).
 fn head_has_content_length(head: &[u8]) -> bool {
-    head.split(|&byte| byte == b'\n').skip(1).any(|line| {
-        let line = line.strip_suffix(b"\r").unwrap_or(line);
-        let name_end = line
-            .iter()
-            .position(|&byte| byte == b':')
-            .unwrap_or(line.len());
-        line[..name_end].eq_ignore_ascii_case(b"content-length")
-    })
+    head_has_field(head, "content-length")
 }
 
 /// Whether a bodyless response's legal `Content-Length` metadata forces the
@@ -2241,20 +2340,31 @@ fn join_head_lines(lines: &[Vec<u8>], capacity: usize) -> Vec<u8> {
     joined
 }
 
-/// True for the hop-by-hop fields a proxy must remove before forwarding
-/// (RFC 9110 §7.6.1). `Upgrade` is conditional and handled separately.
-fn is_hop_by_hop_header(name: &[u8]) -> bool {
+/// Hop-by-hop field names that never cross the proxy in either direction
+/// (RFC 9110 §7.6.1, F1/EXT-M-02). `Upgrade` is conditional and handled by the
+/// callers; the framing fields (`Content-Length`, `Transfer-Encoding`) are not
+/// in this list because each side is re-framed by the proxy.
+///
+/// One crate-wide list: [`crate::http2::is_hop_by_hop`] adds
+/// `transfer-encoding` on top for the h2/h3 translators.
+pub(crate) fn is_hop_by_hop_name(name: &str) -> bool {
     matches!(
         name,
-        b"connection"
-            | b"proxy-connection"
-            | b"proxy-authenticate"
-            | b"proxy-authorization"
-            | b"keep-alive"
-            | b"te"
-            | b"trailer"
-            | b"upgrade"
+        "connection"
+            | "proxy-connection"
+            | "proxy-authenticate"
+            | "proxy-authorization"
+            | "keep-alive"
+            | "te"
+            | "trailer"
+            | "upgrade"
     )
+}
+
+/// Byte form for a head field name (lowercased by the caller in
+/// [`apply_forwarded`]; every validated field name is ASCII).
+fn is_hop_by_hop_header(name: &[u8]) -> bool {
+    std::str::from_utf8(name).is_ok_and(is_hop_by_hop_name)
 }
 
 /// Header names listed by every `Connection` field, lowercased. The request
@@ -2274,6 +2384,63 @@ fn connection_tokens(lines: &[&[u8]]) -> Vec<Vec<u8>> {
         }
     }
     tokens
+}
+
+/// True for the singleton fields RFC 9110 §5.3 excludes from list
+/// combination (and that the request parser rejects when repeated).
+fn is_singleton_field(name: &[u8]) -> bool {
+    matches!(
+        name,
+        b"host" | b"content-length" | b"transfer-encoding" | b"connection"
+    )
+}
+
+/// Raw-head counterpart of [`combine_repeated_fields`] for the forwarded copy
+/// (EXT-M-04): repeated list-valued fields become one `name: a, b` line whose
+/// name casing comes from the first occurrence; values are OWS-trimmed exactly
+/// like the parser trims them, so the field value equals the one the rules
+/// evaluated. The request line and singleton fields are left untouched.
+fn combine_repeated_lines(lines: &[&[u8]]) -> Vec<Vec<u8>> {
+    let mut out: Vec<Vec<u8>> = Vec::with_capacity(lines.len());
+    // (lowercased name, index in `out`) of the line that first carried it.
+    let mut first_seen: Vec<(Vec<u8>, usize)> = Vec::with_capacity(lines.len());
+    for (index, line) in lines.iter().enumerate() {
+        if index == 0 {
+            out.push(line.to_vec());
+            continue;
+        }
+        let name_end = line.iter().position(|&b| b == b':').unwrap_or(line.len());
+        let name = line[..name_end].to_ascii_lowercase();
+        if name.is_empty() || is_singleton_field(&name) {
+            out.push(line.to_vec());
+            continue;
+        }
+        if let Some((_, slot)) = first_seen
+            .iter()
+            .find(|(seen, _)| seen.as_slice() == name.as_slice())
+        {
+            let separator: &[u8] = if name.as_slice() == b"cookie" {
+                b"; "
+            } else {
+                b", "
+            };
+            let slot_line = &mut out[*slot];
+            let slot_name_end = slot_line
+                .iter()
+                .position(|&b| b == b':')
+                .unwrap_or(slot_line.len());
+            let mut merged = slot_line[..slot_name_end].to_vec();
+            merged.extend_from_slice(b": ");
+            merged.extend_from_slice(trim_ows(&slot_line[slot_name_end + 1..]));
+            merged.extend_from_slice(separator);
+            merged.extend_from_slice(trim_ows(&line[name_end + 1..]));
+            *slot_line = merged;
+            continue;
+        }
+        first_seen.push((name, out.len()));
+        out.push(line.to_vec());
+    }
+    out
 }
 
 /// Applies `X-Forwarded-For`/`X-Real-IP`/`X-Forwarded-Proto` per
@@ -2310,18 +2477,21 @@ pub(crate) fn apply_forwarded(
     lines.push(rest);
 
     let nominated = connection_tokens(&lines);
+    // EXT-M-04: the origin receives the same combined value the rules
+    // evaluated (the raw head still carries the client's repeated lines).
+    let lines = combine_repeated_lines(&lines);
     let mut out: Vec<Vec<u8>> = Vec::with_capacity(lines.len() + 3);
     let mut xff_done = false;
     for (index, line) in lines.iter().enumerate() {
         if index == 0 {
-            out.push(line.to_vec());
+            out.push(line.clone());
             continue;
         }
         let name_end = line.iter().position(|&b| b == b':').unwrap_or(line.len());
         let name = line[..name_end].to_ascii_lowercase();
         if is_hop_by_hop_header(&name) {
             if keep_upgrade && name == b"upgrade" {
-                out.push(line.to_vec());
+                out.push(line.clone());
             }
             continue;
         }
@@ -2333,7 +2503,7 @@ pub(crate) fn apply_forwarded(
         }
         match name.as_slice() {
             b"x-forwarded-for" => match mode {
-                ForwardedMode::Off => out.push(line.to_vec()),
+                ForwardedMode::Off => out.push(line.clone()),
                 ForwardedMode::Replace => {} // dropped; rewritten below
                 ForwardedMode::Append => {
                     if !xff_done {
@@ -2353,7 +2523,7 @@ pub(crate) fn apply_forwarded(
             },
             b"x-real-ip" if matches!(mode, ForwardedMode::Replace) => {} // dropped
             b"x-forwarded-proto" if !matches!(mode, ForwardedMode::Off) => {} // dropped; rewritten below
-            _ => out.push(line.to_vec()),
+            _ => out.push(line.clone()),
         }
     }
     if keep_upgrade {
@@ -2369,6 +2539,64 @@ pub(crate) fn apply_forwarded(
         out.push(format!("x-forwarded-proto: {scheme}").into_bytes());
     }
     join_head_lines(&out, head.len() + 64)
+}
+
+/// Removes the hop-by-hop fields from an origin response head before it is
+/// forwarded to the client (EXT-M-02, RFC 9110 §7.6.1): `Connection` itself,
+/// every field it names, `Keep-Alive`, `Proxy-Connection`,
+/// `Proxy-Authenticate`, `Proxy-Authorization`, `TE`, `Trailer` and `Upgrade`.
+/// `Transfer-Encoding` is body framing, not hop-by-hop here: the client must
+/// receive the chunked advertisement the proxy re-frames (M-01).
+///
+/// `keep_upgrade` is the `101` of a client-requested switch: the handshake's
+/// `Connection: Upgrade` + `Upgrade: <protocol>` pair is what the client needs,
+/// so it survives (and only it: a `Connection` line is rewritten to the
+/// canonical option so other nominated tokens cannot ride along). Every other
+/// hop-by-hop field is removed either way, and every other line keeps its
+/// order and bytes.
+fn strip_response_hop_by_hop(head: &[u8], keep_upgrade: bool) -> Vec<u8> {
+    let mut lines: Vec<&[u8]> = Vec::new();
+    let mut rest = head;
+    while let Some(pos) = rest.windows(2).position(|w| w == b"\r\n") {
+        lines.push(&rest[..pos]);
+        rest = &rest[pos + 2..];
+    }
+    lines.push(rest);
+
+    let mut nominated = connection_tokens(&lines);
+    if keep_upgrade {
+        nominated.retain(|token| token.as_slice() != b"upgrade");
+    }
+    let mut out: Vec<Vec<u8>> = Vec::with_capacity(lines.len());
+    for (index, line) in lines.iter().enumerate() {
+        if index == 0 {
+            out.push(line.to_vec());
+            continue;
+        }
+        let name_end = line.iter().position(|&b| b == b':').unwrap_or(line.len());
+        let name = line[..name_end].to_ascii_lowercase();
+        if keep_upgrade {
+            // The switch pair is the one hop-by-hop exception (A7): the
+            // client asked for it and the backend accepted it.
+            if name == b"connection" {
+                out.push(b"connection: Upgrade".to_vec());
+                continue;
+            }
+            if name == b"upgrade" {
+                out.push(line.to_vec());
+                continue;
+            }
+        }
+        if is_hop_by_hop_header(&name)
+            || nominated
+                .iter()
+                .any(|token| token.as_slice() == name.as_slice())
+        {
+            continue;
+        }
+        out.push(line.to_vec());
+    }
+    join_head_lines(&out, head.len())
 }
 
 /// Renders a rule's header action values for one request (B-E17).
@@ -3828,9 +4056,13 @@ where
                 // backend's redundant one is consumed, never forwarded.
                 continue;
             }
+            // An interim response is forwarded to the client like the final
+            // one: hop-by-hop fields of an informational message are just as
+            // non-forwardable (EXT-M-02), and a `101` never reaches here.
+            let interim_head = strip_response_hop_by_hop(&head_bytes, false);
             if write_with_timeout(
                 &mut *self.client_write,
-                &head_bytes,
+                &interim_head,
                 self.h1.cfg.idle_timeout,
             )
             .await
@@ -5284,6 +5516,12 @@ async fn serve_http_inner<CR, CW>(
                 record.status(response.status);
             }
 
+            // EXT-M-02 (F1): the origin's hop-by-hop fields stop here. The
+            // switch pair survives only for the `101` of a client-requested
+            // upgrade, where it is the handshake itself (A7).
+            let keep_upgrade = response.status == 101 && request.wants_upgrade;
+            let response_head_bytes = strip_response_hop_by_hop(&response_head_bytes, keep_upgrade);
+
             // A7/A8 upgrade tunnel: the client asked (Upgrade or CONNECT) and
             // the backend accepted (101 / 2xx). The switch head is forwarded
             // verbatim (no proxy additions on a protocol switch) and the
@@ -5378,6 +5616,19 @@ async fn serve_http_inner<CR, CW>(
                 request.version == 10 && head_has_transfer_encoding(&response_head_bytes);
             if http10_te {
                 response_head_bytes = dechunk_head_for_http10(&response_head_bytes);
+            }
+            // EXT-M-02: the origin's `Connection` field is gone, and the
+            // proxy does not synthesize a closing one — an HTTP/1.1 client
+            // keeps the connection by default and a closing proxy ends it by
+            // closing the socket. The one case that needs an explicit field
+            // is an HTTP/1.0 client that *was* granted keep-alive (1.0
+            // defaults to close).
+            if request.version == 10 && !request.wants_close && !response.wants_close && !http10_te
+            {
+                response_head_bytes = append_response_headers(
+                    &response_head_bytes,
+                    &["connection: keep-alive".to_owned()],
+                );
             }
             // Response compression (B-N6/H6): the decision happens once, before a
             // byte of the head is sent, so nothing has to be unwound later. The
@@ -6248,5 +6499,189 @@ mod tests {
         assert!(!host_matches_sni("a.example.com", "b.example.com"));
         assert!(!host_matches_sni("example.com", "example.com.evil"));
         assert!(!host_matches_sni("example.com", "[::1]:443"));
+    }
+
+    // --- EXT-M-02: response hop-by-hop sanitization -----------------------
+
+    #[test]
+    fn response_hop_by_hop_fields_and_nominated_names_are_stripped() {
+        let head = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive, X-Hop\r\nX-Hop: secret\r\nKeep-Alive: timeout=5\r\nProxy-Connection: keep-alive\r\nProxy-Authenticate: Basic\r\nProxy-Authorization: Basic\r\nTE: trailers\r\nTrailer: x-trailer\r\nUpgrade: h2c\r\nX-Keep: yes";
+        let text = String::from_utf8(strip_response_hop_by_hop(head, false)).expect("ascii head");
+        let lower = text.to_ascii_lowercase();
+        for forbidden in [
+            "\r\nconnection:",
+            "\r\nx-hop:",
+            "\r\nkeep-alive:",
+            "\r\nproxy-connection:",
+            "\r\nproxy-authenticate:",
+            "\r\nproxy-authorization:",
+            "\r\nte:",
+            "\r\ntrailer:",
+            "\r\nupgrade:",
+        ] {
+            assert!(
+                !lower.contains(forbidden),
+                "{forbidden:?} survived: {text:?}"
+            );
+        }
+        // The status line, framing and end-to-end headers keep their bytes.
+        assert!(text.starts_with("HTTP/1.1 200 OK\r\n"), "{text:?}");
+        assert!(text.contains("\r\nContent-Length: 2"), "{text:?}");
+        assert!(text.contains("\r\nX-Keep: yes"), "{text:?}");
+    }
+
+    #[test]
+    fn upgrade_switch_keeps_exactly_the_connection_pair() {
+        let head = b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade, X-Hop, keep-alive\r\nX-Hop: secret\r\nKeep-Alive: timeout=5";
+        let text = String::from_utf8(strip_response_hop_by_hop(head, true)).expect("ascii head");
+        let lower = text.to_ascii_lowercase();
+        assert!(lower.contains("\r\nupgrade: websocket"), "{text:?}");
+        assert!(lower.contains("\r\nconnection: upgrade"), "{text:?}");
+        for forbidden in ["keep-alive", "x-hop", "timeout=5"] {
+            assert!(!lower.contains(forbidden), "{forbidden:?}: {text:?}");
+        }
+    }
+
+    // --- EXT-M-04: repeated list fields ----------------------------------
+
+    #[test]
+    fn duplicate_list_fields_are_combined_for_rules_and_forwarding() {
+        let head = b"GET / HTTP/1.1\r\nHost: x\r\nX-Tenant: a\r\nX-Tenant: b\r\nCookie: a=1\r\nCookie: b=2";
+        let request = parse_request_head(head, HeadLimits::default()).expect("parse");
+        let tenant: Vec<(&str, &str)> = request
+            .headers
+            .iter()
+            .filter(|(name, _)| name == "x-tenant")
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        assert_eq!(
+            tenant,
+            vec![("x-tenant", "a, b")],
+            "the rule engine must see one combined value: {:?}",
+            request.headers
+        );
+        let cookie: Vec<(&str, &str)> = request
+            .headers
+            .iter()
+            .filter(|(name, _)| name == "cookie")
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        assert_eq!(
+            cookie,
+            vec![("cookie", "a=1; b=2")],
+            "cookies keep their RFC 6265 separator: {:?}",
+            request.headers
+        );
+
+        // The forwarded head carries exactly the value the rule evaluated.
+        let peer: SocketAddr = "127.0.0.1:4567".parse().expect("peer");
+        let forwarded = String::from_utf8(apply_forwarded(
+            head,
+            peer,
+            ForwardedMode::Off,
+            "http",
+            false,
+        ))
+        .expect("ascii head");
+        let lines: Vec<&str> = forwarded
+            .lines()
+            .filter(|line| line.to_ascii_lowercase().starts_with("x-tenant:"))
+            .collect();
+        assert_eq!(lines, vec!["X-Tenant: a, b"], "{forwarded:?}");
+        assert_eq!(
+            lines[0].split_once(':').expect("colon").1.trim(),
+            tenant[0].1,
+            "the rule value and the forwarded value must be the same"
+        );
+    }
+
+    #[test]
+    fn duplicate_singleton_fields_are_rejected() {
+        let corpus: &[(&str, &str)] = &[
+            (
+                "GET / HTTP/1.1\r\nHost: x\r\nHost: y\r\n",
+                "exactly one host header is required in HTTP/1.1",
+            ),
+            (
+                "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 1\r\nContent-Length: 1\r\n",
+                "duplicated content-length",
+            ),
+            (
+                "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n",
+                "only a single chunked transfer-encoding is accepted",
+            ),
+            (
+                "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\nConnection: close\r\n",
+                "duplicated connection header",
+            ),
+        ];
+        for (head, reason) in corpus {
+            let error = req(head).expect_err(head);
+            assert_eq!(error.status, 400, "case: {head:?}");
+            assert_eq!(error.reason, *reason, "case: {head:?}");
+        }
+    }
+
+    // --- EXT-M-05: non-UTF-8 field values --------------------------------
+
+    #[test]
+    fn non_utf8_request_field_value_is_rejected_explicitly() {
+        let error = parse_request_head(
+            b"GET / HTTP/1.1\r\nHost: x\r\nX-Tenant: \xff\r\n",
+            HeadLimits::default(),
+        )
+        .expect_err("a non-UTF-8 value must not be recoded");
+        assert_eq!(error.status, 400);
+        assert_eq!(error.reason, "non-UTF-8 header value");
+        // The same byte in an upstream response root is not the request
+        // text contract: it stays a 502 at the h1 response boundary only
+        // when the *field name* is invalid. A valid name with obs-text is
+        // metadata for the proxy, so the parser keeps accepting it.
+        let parsed = parse_response_head(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nX-Meta: \xff\r\n",
+            false,
+            HeadLimits::default(),
+        );
+        assert!(parsed.is_ok(), "response metadata stays lossy-tolerant");
+    }
+
+    // --- EXT-M-14: per-header-line bound --------------------------------
+
+    #[test]
+    fn header_line_bound_is_exact_and_leaves_the_request_line_alone() {
+        let name = "x-long: ";
+        let exact_line = format!("{name}{}", "a".repeat(MAX_LINE_BYTES - name.len()));
+        assert_eq!(exact_line.len(), MAX_LINE_BYTES);
+        let at_limit = format!("GET / HTTP/1.1\r\nHost: x\r\n{exact_line}");
+        assert!(
+            parse_request_head(at_limit.as_bytes(), HeadLimits::default()).is_ok(),
+            "a header line at the bound must parse"
+        );
+
+        let over_line = format!("{name}{}", "a".repeat(MAX_LINE_BYTES - name.len() + 1));
+        let over = format!("GET / HTTP/1.1\r\nHost: x\r\n{over_line}");
+        let error = parse_request_head(over.as_bytes(), HeadLimits::default())
+            .expect_err("one byte over the header-line bound");
+        assert_eq!(error.status, 431);
+        assert_eq!(error.reason, "header line too long");
+
+        // The same bound refuses an upstream head as a 502 (the response
+        // contract maps every head limit to bad gateway).
+        let response = format!("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n{over_line}");
+        assert_eq!(
+            parse_response_head(response.as_bytes(), false, HeadLimits::default())
+                .expect_err("upstream line over the bound")
+                .status,
+            502
+        );
+
+        // A long request line is bounded by the head budget, not by the
+        // per-header-line limit (the request line is not a header line).
+        let long_target = format!("/{}", "a".repeat(MAX_LINE_BYTES + 64));
+        let long_request = format!("GET {long_target} HTTP/1.1\r\nHost: x");
+        assert!(
+            parse_request_head(long_request.as_bytes(), HeadLimits::default()).is_ok(),
+            "the request line keeps its own contract"
+        );
     }
 }

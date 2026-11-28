@@ -1843,3 +1843,122 @@ async fn request_mirror_copies_the_request_and_never_changes_the_client_answer()
     handle.trigger();
     serve.await.expect("serve ends");
 }
+
+/// Backend that records every request head (through `\r\n\r\n`) and answers
+/// with a fixed body, so a test can assert both the routing decision and the
+/// exact field lines the origin received.
+async fn start_recording_identity_backend(
+    id: &'static str,
+) -> (SocketAddr, std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind recording identity backend");
+    let addr = listener
+        .local_addr()
+        .expect("addr recording identity backend");
+    let recorded: std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = std::sync::Arc::clone(&recorded);
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let recorded = std::sync::Arc::clone(&recorded);
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                loop {
+                    let mut total = 0usize;
+                    let head_end = loop {
+                        match socket.read(&mut buf[total..]).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => total += n,
+                        }
+                        if let Some(pos) = buf[..total].windows(4).position(|w| w == b"\r\n\r\n") {
+                            break pos + 4;
+                        }
+                        if total == buf.len() {
+                            return;
+                        }
+                    };
+                    recorded
+                        .lock()
+                        .expect("recorded lock")
+                        .push(buf[..head_end].to_vec());
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{}",
+                        id.len(),
+                        id
+                    );
+                    if socket.write_all(response.as_bytes()).await.is_err() {
+                        return;
+                    }
+                    if buf[..head_end].windows(7).any(|w| w == b"close\r\n") {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    (addr, seen)
+}
+
+/// EXT-M-04: repeated list-valued request fields are combined into one
+/// comma-separated field **before** rules run, and the origin receives
+/// exactly that same single field (RFC 9110 §5.3). The rule matches the
+/// combined value (`a, b`), so the decision and the forwarded bytes agree;
+/// a first-value-only or duplicated-line backend would fail both halves.
+#[cfg_attr(
+    miri,
+    ignore = "needs TCP sockets: miri does not support networking (rust-lang/miri#3449)"
+)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn duplicate_header_lines_are_combined_before_rule_and_backend() {
+    let (matched, seen) = start_recording_identity_backend("matched").await;
+    let fallback = start_identity_backend("fallback").await;
+    let routes = vec![rule(
+        RuleSpec {
+            name: "tenant".to_owned(),
+            headers: vec![HeaderSpec::exact("x-tenant", "a, b")],
+            ..RuleSpec::default()
+        },
+        "matched",
+        matched,
+    )];
+    let cfg = routing_listener("127.0.0.1:0".parse().expect("addr"), fallback, routes);
+    let metrics = Arc::new(Metrics::default());
+    let (proxy_addr, handle, serve) = start_proxy(cfg, Arc::clone(&metrics)).await;
+
+    let response = request_response(
+        proxy_addr,
+        "GET /dup HTTP/1.1\r\nHost: t\r\nX-Tenant: a\r\nX-Tenant: b\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(
+        response.starts_with("HTTP/1.1 200 OK"),
+        "response: {response:?}"
+    );
+    assert!(
+        response.ends_with("matched"),
+        "the rule must see the combined value: {response:?}"
+    );
+
+    let heads = seen.lock().expect("recorded lock").clone();
+    assert_eq!(heads.len(), 1, "the matched backend was dialed once");
+    let head = String::from_utf8_lossy(&heads[0]);
+    let tenant_lines: Vec<&str> = head
+        .lines()
+        .filter(|line| {
+            line.split_once(':')
+                .is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case("x-tenant"))
+        })
+        .collect();
+    assert_eq!(
+        tenant_lines,
+        vec!["X-Tenant: a, b"],
+        "the origin must receive one combined field, exactly what the rule evaluated: {head:?}"
+    );
+
+    handle.trigger();
+    tokio::time::timeout(WAIT, serve)
+        .await
+        .expect("serve finishes")
+        .expect("serve task without panic");
+}

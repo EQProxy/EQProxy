@@ -1,5 +1,11 @@
 # Release notes carry only their own version
 
+> **Superseded in part (2026-11-28):** one version section is still too
+> long for a release page (v0.10.1 was 138 lines), so the body now comes
+> from `docs/release-notes/vX.Y.Z.md` — a short, scannable file validated by
+> `.github/scripts/check-release-notes.py`. This document is kept as the
+> record of the 2026-10-21 fix (whole changelog → one version).
+
 Language: **English**. Evidence for the release-pipeline change of 2026-10-21
 (commit `b993dc5`). Host: macOS 26 arm64, `gh` authenticated as the
 maintainer.

@@ -114,6 +114,16 @@ jobs:
       - name: Release image builds select the runtime stage
         run: python3 .github/scripts/check-docker-build-target.py
 
+      # The GitHub release body is docs/release-notes/vX.Y.Z.md: short,
+      # scannable bullets in the style of nginx's CHANGES and OpenLiteSpeed's
+      # release notes, with the full record left in CHANGELOG.md. The
+      # self-test runs first so a rotted gate cannot pass by finding nothing.
+      - name: Self-test the release-notes gate
+        run: python3 .github/scripts/check-release-notes.py --self-test
+
+      - name: Release notes stay concise
+        run: python3 .github/scripts/check-release-notes.py
+
       # The malformed-registry, count and duplicate branches that a green run
       # never reaches.
       - name: Self-test the uid-skip detector

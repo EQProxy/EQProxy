@@ -230,6 +230,16 @@ jobs:
           test "v$VER" = "$GITHUB_REF_NAME" \
             || { echo "tag $GITHUB_REF_NAME does not match the workspace version $VER in Cargo.toml"; exit 1; }
 
+      # The GitHub release body is docs/release-notes/vX.Y.Z.md, not the full
+      # CHANGELOG section. A tag without it, or with notes that are not short
+      # and scannable, fails here — before the suites and builds — instead of
+      # publishing a wall of text.
+      - name: Release notes exist and stay concise
+        if: github.ref_type == 'tag'
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/check-release-notes.py
+
   linux:
     name: Binaries linux (build + E2E verify) + SBOM
     needs: guard
@@ -474,31 +484,14 @@ jobs:
             test "v$VERSION" = "$GITHUB_REF_NAME" \
               || { echo "tag $GITHUB_REF_NAME does not match Cargo.toml $VERSION"; exit 1; }
           fi
-          python3 - "$VERSION" <<'PY' > release-notes.md
-          import re, sys
-          version = sys.argv[1]
-          lines = open("CHANGELOG.md", encoding="utf-8").read().splitlines()
-          head = re.compile(
-              r"^##\s+\[?v?" + re.escape(version)
-              + r"\]?(\s*[\u2014-]\s*(?P<date>\d{4}-\d{2}-\d{2}))?\s*$"
-          )
-          start = next((i for i, l in enumerate(lines) if head.match(l)), None)
-          if start is None:
-              sys.exit(f"CHANGELOG.md has no section for {version}")
-          date = head.match(lines[start]).group("date")
-          end = next(
-              (i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")),
-              len(lines),
-          )
-          body = lines[start + 1:end]
-          while body and not body[0].strip():
-              body.pop(0)
-          while body and (not body[-1].strip() or body[-1].strip() == "---"):
-              body.pop()
-          print(f"## EQProxy v{version}" + (f" \u2014 {date}" if date else ""))
-          print()
-          print("\n".join(body))
-          PY
+          NOTES="docs/release-notes/v$VERSION.md"
+          # The release page is the short file, not the whole CHANGELOG
+          # section: nginx publishes a terse CHANGES entry and OpenLiteSpeed a
+          # handful of one-line bullets, and that is what a user can scan.
+          test -f "$NOTES" \
+            || { echo "missing $NOTES: write the short release notes before tagging"; exit 1; }
+          python3 .github/scripts/check-release-notes.py --notes "$NOTES" --version "$VERSION"
+          cp "$NOTES" release-notes.md
           grep -q "^## EQProxy v$VERSION" release-notes.md \
             || { echo "release notes do not start with the version heading"; exit 1; }
           echo "==> release-notes.md: $(wc -l < release-notes.md | tr -d ' ') lines for v$VERSION"

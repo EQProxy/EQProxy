@@ -257,6 +257,26 @@ To rotate the Docker Hub token, create a new token on the `exyonq` account
 with write access to `exyonq/eqproxy`, update the `DOCKERHUB_TOKEN` secret, and
 re-run the failed tag. Revoke the old token afterwards.
 
+### Release notes — short by design
+
+The GitHub release body is **not** the CHANGELOG section. It is
+`docs/release-notes/vX.Y.Z.md`, copied verbatim by the `release` job and
+validated by `python3 .github/scripts/check-release-notes.py`; the `guard` job
+fails the tag without it and CI runs the same gate. The format follows what
+operators already read elsewhere: nginx publishes a terse `CHANGES` entry per
+version and OpenLiteSpeed a themed title with a handful of one-line bullets.
+The v0.10.1 page was rewritten to this format on 2026-11-28 (it had 138 lines).
+
+- Heading `## EQProxy vX.Y.Z — YYYY-MM-DD` (the CHANGELOG date), one summary
+  sentence, `### Highlights` with **3–6 single-line** bullets prefixed
+  `**Security:**`, `**Bugfix:**`, `**Feature:**`, `**Change:**` or
+  `**Performance:**`, then `### Upgrade` with the `docker pull` line and one
+  line of artifacts, image digest and verification.
+- At most 30 non-empty lines and 320 words; links to `CHANGELOG.md` and
+  `docs/release-X.Y.Z.md` pinned at the tag.
+- `docs/release-notes/TEMPLATE.md` has the skeleton. If a change needs more
+  than that, it belongs in the CHANGELOG or the release record.
+
 ### Post-release sync — automatic
 
 A published tag whose commit is not an ancestor of `main` leaves the default

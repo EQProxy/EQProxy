@@ -14,6 +14,13 @@ Fixed); versions are `vMAJOR.MINOR.PATCH` git tags.
   (ABI v1) stays after ADR-0054 moved it off the async worker. No runtime or
   configuration change. The `eqproxy_migrate.py` retirement is unaffected.
   [ADR-0055](docs/adr/0055-http3-and-wasm-stay.md).
+- **The GitHub release body is the short `docs/release-notes/vX.Y.Z.md`
+  file**, not the whole CHANGELOG section: 3–6 one-line bullets in the
+  style of nginx's `CHANGES` and OpenLiteSpeed's release notes, at most 30
+  lines. `release.yml` copies it and validates it with
+  `.github/scripts/check-release-notes.py` (the `guard` job and CI run the
+  same gate), and `v0.10.1`'s published notes were rewritten to it. The
+  CHANGELOG keeps the full record.
 
 ## [v0.10.1] — 2026-11-28
 

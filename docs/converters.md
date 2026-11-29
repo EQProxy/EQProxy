@@ -186,3 +186,37 @@ import: nginx.conf (nginx) → eqproxy.toml: 4 converted, 1 degraded (proxy_ssl_
   de cambiar; el resumen distingue cuál de los dos motivó la salida.
 - `1`: no se escribió nada (entrada ilegible, sintaxis inválida o la salida no
   valida con el propio parser de EQProxy).
+
+## Qué cubre la conversión
+
+El importador lee YAML en estilo bloque y en estilo *flow* (`{ address: …,
+port_value: … }` y `[{ name: … }]`, anidados a cualquier profundidad). En cada
+dialecto traduce, además de lo documentado arriba:
+
+- **Envoy:** `direct_response` con `inline_string`; `redirect` con
+  `path_redirect`, `host_redirect`, `https_redirect` y `response_code`; y las
+  condiciones de ruta `:method` (a `methods`), `cookie` y cabeceras
+  `exact_match`, `safe_regex_match`, `present_match`, `prefix_match`,
+  `suffix_match` y `contains_match`. El virtual host `*` queda como respaldo al
+  final y una ruta exacta precede al prefijo que la contiene.
+- **nginx:** `location ^~` es un prefijo, no una expresión regular, y conserva
+  su `rewrite ^/prefijo/(.*)$ /destino/$1 break` como `path_prefix_rewrite`;
+  `limit_req_zone` + `limit_req` por IP pasan a `rate_limit`
+  (rate/per/burst). Una zona con otra clave se rechaza: EQProxy limita por IP.
+- **HAProxy:** la cadena `hdr(host),lower,field(1,:)`; `cook(nombre)`;
+  `use_backend` con ACLs positivas y con negaciones `!{ path_beg … }` (que se
+  emiten como `not_path_prefix`); y `http-request return`, `redirect` y
+  `set-path` con `regsub` de prefijo.
+
+## Ficheros y páginas de error
+
+El importador **no copia** certificados, claves, CAs ni páginas de error:
+
+- `error_page` de nginx con fichero y `errorfile` de HAProxy se clasifican como
+  **rechazados** y no se emiten, porque el TOML no puede referenciar un fichero
+  que el conversor no ha colocado. El informe conserva los códigos y la ruta:
+  copie el fichero junto al TOML y declare `[[listener.*.error_pages]]` a mano.
+  El TOML generado valida; la página no se pierde en silencio.
+- Las rutas de certificado se conservan tal cual. `config validate` comprueba
+  que existan en la máquina donde se ejecutará el TOML; el importador no puede
+  garantizar esa existencia por ti.

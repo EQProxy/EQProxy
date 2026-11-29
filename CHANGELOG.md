@@ -7,6 +7,16 @@ Fixed); versions are `vMAJOR.MINOR.PATCH` git tags.
 
 ### Added
 
+- **Safe public deployments: listener `default_response` and an abuse-scan
+  check.** `[listener.*].default_response` answers requests that match no rule
+  locally (the recommended `404` above) instead of forwarding every path to
+  the fallback backend; it coexists with `backend`, is exclusive with
+  `redirect`, and `config explain` shows it. A public listener (`0.0.0.0`/`::`)
+  without rules and without a 4xx default makes `doctor` warn, and
+  `doctor --probe-backends` (opt-in) requests a random path from each
+  reachable plain-HTTP backend and warns when it answers `200`.
+  [Public deployment guide](docs/public-deployment.md).
+
 - **Caddy importer, first slice (`0.10.2` batch `a`).** `eqproxy config import
   --from caddy` parses the Caddyfile grammar (site addresses, nested blocks,
   quoted arguments, heredocs, comments and `{placeholders}` kept as text) and
@@ -24,6 +34,25 @@ Fixed); versions are `vMAJOR.MINOR.PATCH` git tags.
   fallback Caddy would answer with `404`. Source detection recognises the
   Caddyfile and Caddy's native JSON. Scope, refusals and the staged plan:
   [ADR-0056](docs/adr/0056-caddy-importer-scope.md).
+
+### Fixed
+
+- **The importer keeps the promise for the configurations it is handed
+  (0.10.2).** Envoy bootstraps with flow-style YAML (`{ address: … }` and
+  `[{ name: … }]`, nested) parse instead of failing; route `direct_response`
+  (with `inline_string`), `redirect` (`path_redirect`/`host_redirect`/
+  `https_redirect`/`response_code`) and header conditions (`:method`,
+  `cookie`, exact/regex/present/prefix/suffix/contains) are emitted instead of
+  silently dropped, with exact paths ahead of the prefix that would swallow
+  them and the `*` virtual host last. nginx `location ^~` is a prefix (not a
+  regex) and keeps its `rewrite … break`; `limit_req_zone`/`limit_req` become
+  `rate_limit`. HAProxy's `hdr(host),lower,field(1,:)`, `cook(…)`, named and
+  inline ACLs, negated `!{ path_beg … }` (`not_path_prefix`, a new rule
+  condition), `http-request return` (with its `content-type`)/`redirect` and
+  `set-path` with a literal `regsub` translate. File-based error pages (`error_page`, `errorfile`) are
+  rejected with their path in the report instead of emitting a TOML that
+  `config validate` rejects; the three `docs/migration` references are now part
+  of the import corpus gate.
 
 ### Changed
 

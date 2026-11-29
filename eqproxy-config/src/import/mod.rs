@@ -392,6 +392,8 @@ struct Rule {
     use_backend: Option<String>,
     path_prefix: Option<String>,
     path: Option<String>,
+    path_regex: Option<String>,
+    not_path_prefix: Vec<String>,
     host: Option<String>,
     host_prefix: Option<String>,
     host_regex: Option<String>,
@@ -405,6 +407,7 @@ struct Rule {
     add_headers: Vec<HeaderOp>,
     response_headers: Vec<HeaderOp>,
     direct_response: Option<(u16, Option<String>)>,
+    direct_response_content_type: Option<String>,
     redirect: Option<(Option<u16>, String)>,
     /// `CorsConfig.allow_origin` (ingress-nginx `enable-cors`).
     cors_origin: Option<String>,

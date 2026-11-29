@@ -832,17 +832,45 @@ fn listener(conv: &mut Conv, listener: &Value) -> Result<(), ImportError> {
         return Ok(());
     }
 
-    // Envoy matches the most specific route; EQProxy the first match.
+    // Envoy evaluates its route table in order, but EQProxy's first match must
+    // still put the catch-all virtual host last and an exact path before the
+    // prefix that would otherwise swallow it (`/healthz` before `/`).
     rules.sort_by_key(|rule| {
+        let host_rank = if rule.host.is_some() {
+            0
+        } else if rule.host_prefix.is_some() {
+            1
+        } else if rule.host_regex.is_some() {
+            2
+        } else {
+            3
+        };
         (
+            host_rank,
             rule.host.clone().unwrap_or_default(),
-            std::cmp::Reverse(rule.path_prefix.as_deref().unwrap_or_default().len()),
+            rule.path.is_none(),
+            std::cmp::Reverse(
+                rule.path
+                    .as_deref()
+                    .or(rule.path_prefix.as_deref())
+                    .unwrap_or_default()
+                    .len(),
+            ),
         )
     });
     let fallback = backend_name.clone().or_else(|| {
         rules
             .iter()
-            .find(|rule| rule.path_prefix.as_deref() == Some("/"))
+            .find(|rule| {
+                rule.host.is_none()
+                    && rule.host_regex.is_none()
+                    && rule.path_prefix.as_deref() == Some("/")
+            })
+            .or_else(|| {
+                rules
+                    .iter()
+                    .find(|rule| rule.path_prefix.as_deref() == Some("/"))
+            })
             .or_else(|| rules.first())
             .and_then(|rule| rule.use_backend.clone())
     });
@@ -1007,7 +1035,6 @@ fn route_rule(
             return None;
         }
     };
-    let action = route.get("route")?;
     let mut rule = Rule {
         name: format!(
             "{}{path}",
@@ -1024,75 +1051,166 @@ fn route_rule(
     {
         rule.host_regex = Some(regex.clone());
     }
-    if let Some(cluster) = action.get("cluster").and_then(Value::text) {
-        let resolved = super::sanitize_name(cluster);
-        if conv.has_backend(&resolved) {
-            rule.use_backend = Some(resolved);
+    if !apply_match_headers(conv, matched, &mut rule, &path, context) {
+        return None;
+    }
+    let mut classified = false;
+    // Envoy's Route is a oneof: `route`, `redirect` or `direct_response`.
+    if let Some(action) = route.get("route") {
+        if let Some(cluster) = action.get("cluster").and_then(Value::text) {
+            let resolved = super::sanitize_name(cluster);
+            if conv.has_backend(&resolved) {
+                rule.use_backend = Some(resolved);
+            } else {
+                conv.reject(
+                    1,
+                    format!("route {path}"),
+                    context,
+                    format!("el cluster «{cluster}» no existe: la ruta no se emite"),
+                );
+                return None;
+            }
+        } else if action.get("weighted_clusters").is_some() {
+            conv.gap(
+                1,
+                format!("route {path} weighted_clusters"),
+                context,
+                "reparto ponderado: EQProxy tiene split, el conversor no emite los pesos",
+            );
+            return None;
         } else {
-            conv.reject(
+            conv.review(
                 1,
                 format!("route {path}"),
                 context,
-                format!("el cluster «{cluster}» no existe: la ruta no se emite"),
+                "ruta sin cluster: revísela a mano",
             );
             return None;
         }
-    } else if action.get("weighted_clusters").is_some() {
-        conv.gap(
-            1,
-            format!("route {path} weighted_clusters"),
-            context,
-            "reparto ponderado: EQProxy tiene split, el conversor no emite los pesos",
-        );
-        return None;
-    } else if let Some(redirect) = action.get("redirect") {
-        let location = redirect
-            .get("https_redirect")
-            .is_some()
-            .then(|| "https://$host$request_uri".to_owned())
-            .or_else(|| {
-                redirect
-                    .get("path_redirect")
-                    .and_then(Value::text)
-                    .map(str::to_owned)
-            })
-            .or_else(|| {
-                redirect
-                    .get("host_redirect")
-                    .and_then(Value::text)
-                    .map(|host| format!("https://{host}$request_uri"))
-            });
-        if let Some(location) = location {
-            rule.redirect = Some((None, location));
+        classified = true;
+        if let Some(policy) = action.get("retry_policy") {
+            conv.review(
+                1,
+                format!("route {path} retry_policy"),
+                context,
+                format!(
+                    "[backend.*].retries (num_retries = {})",
+                    policy
+                        .get("num_retries")
+                        .and_then(Value::text)
+                        .unwrap_or("?")
+                ),
+            );
+        }
+        if action.get("timeout").is_some() {
+            conv.review(
+                1,
+                format!("route {path} timeout"),
+                context,
+                "[listener.*].max_stream_duration (duración total, no solo inactividad)",
+            );
+        }
+        if action.get("prefix_rewrite").is_some() || action.get("host_rewrite_literal").is_some() {
+            if let Some(prefix) = action.get("prefix_rewrite").and_then(Value::text) {
+                rule.rewrite_prefix = Some(prefix.to_owned());
+            }
             conv.done(
                 1,
-                format!("route {path} redirect"),
+                format!("route {path} rewrite"),
                 context,
-                "regla con redirect (302 por defecto; fije el código en el TOML)",
+                "[[listener.*.rules]].rewrite",
             );
-        } else {
-            conv.gap(
-                1,
-                format!("route {path} redirect"),
-                context,
-                "redirección con plantilla de Envoy sin traducción",
-            );
-            return None;
         }
-    } else if let Some(direct) = action.get("direct_response") {
+    } else if let Some(redirect) = route.get("redirect") {
+        let status = match redirect.get("response_code").and_then(Value::text) {
+            None => Some(301),
+            Some(code) => redirect_status(code),
+        };
+        let location = if redirect
+            .get("https_redirect")
+            .and_then(Value::text)
+            .is_some_and(|value| value == "true")
+        {
+            Some("https://$host$request_uri".to_owned())
+        } else if let Some(path) = redirect.get("path_redirect").and_then(Value::text) {
+            Some(path.to_owned())
+        } else {
+            redirect
+                .get("host_redirect")
+                .and_then(Value::text)
+                .map(|host| format!("https://{host}$request_uri"))
+        };
+        match (status, location) {
+            (Some(status), Some(location)) => {
+                rule.redirect = Some((Some(status), location));
+                conv.done(
+                    1,
+                    format!("route {path} redirect"),
+                    context,
+                    format!("regla con redirect {status}"),
+                );
+                classified = true;
+            }
+            (None, _) => {
+                conv.gap(
+                    1,
+                    format!("route {path} redirect"),
+                    context,
+                    "código de redirección de Envoy sin traducción",
+                );
+                return None;
+            }
+            (_, None) => {
+                conv.gap(
+                    1,
+                    format!("route {path} redirect"),
+                    context,
+                    "redirección con plantilla de Envoy sin traducción",
+                );
+                return None;
+            }
+        }
+    } else if let Some(direct) = route.get("direct_response") {
         let status = direct
             .get("status")
             .and_then(Value::text)
             .and_then(|text| text.parse::<u16>().ok())
             .unwrap_or(200);
-        rule.direct_response = Some((status, None));
+        if direct.get("body_format").is_some() {
+            conv.gap(
+                1,
+                format!("route {path} direct_response"),
+                context,
+                "body_format (text_format/json_format) no se ejecuta: escriba el texto resuelto",
+            );
+            return None;
+        }
+        let body = match direct.get("body") {
+            None => None,
+            Some(body) => {
+                if let Some(text) = body.get("inline_string").and_then(Value::text) {
+                    Some(text.to_owned())
+                } else {
+                    conv.gap(
+                        1,
+                        format!("route {path} direct_response body"),
+                        context,
+                        "cuerpo de direct_response que no es inline_string: no se puede leer el fichero desde la importación",
+                    );
+                    return None;
+                }
+            }
+        };
+        rule.direct_response = Some((status, body));
         conv.done(
             1,
             format!("route {path} direct_response"),
             context,
             format!("regla con direct_response {status}"),
         );
-    } else {
+        classified = true;
+    }
+    if !classified {
         conv.review(
             1,
             format!("route {path}"),
@@ -1101,40 +1219,113 @@ fn route_rule(
         );
         return None;
     }
-    if let Some(policy) = action.get("retry_policy") {
-        conv.review(
-            1,
-            format!("route {path} retry_policy"),
-            context,
-            format!(
-                "[backend.*].retries (num_retries = {})",
-                policy
-                    .get("num_retries")
-                    .and_then(Value::text)
-                    .unwrap_or("?")
-            ),
-        );
-    }
-    if action.get("timeout").is_some() {
-        conv.review(
-            1,
-            format!("route {path} timeout"),
-            context,
-            "[listener.*].max_stream_duration (duración total, no solo inactividad)",
-        );
-    }
-    if action.get("prefix_rewrite").is_some() || action.get("host_rewrite_literal").is_some() {
-        if let Some(prefix) = action.get("prefix_rewrite").and_then(Value::text) {
-            rule.rewrite_prefix = Some(prefix.to_owned());
-        }
-        conv.done(
-            1,
-            format!("route {path} rewrite"),
-            context,
-            "[[listener.*.rules]].rewrite",
-        );
-    }
     Some(rule)
+}
+
+/// Applies Envoy's route header matches to the rule. `:method` becomes
+/// `methods`; every other header (including `cookie`) becomes a header
+/// condition. An unsupported match drops the route instead of widening it.
+fn apply_match_headers(
+    conv: &mut Conv,
+    matched: &Value,
+    rule: &mut Rule,
+    path: &str,
+    context: &str,
+) -> bool {
+    for header in matched
+        .get("headers")
+        .map_or_else(Default::default, Value::items)
+    {
+        let Some(name) = header.get("name").and_then(Value::text) else {
+            conv.gap(
+                1,
+                format!("route {path} header"),
+                context,
+                "condición de cabecera sin nombre",
+            );
+            return false;
+        };
+        let mut condition = super::HeaderCondition {
+            name: name.to_owned(),
+            ..super::HeaderCondition::default()
+        };
+        let supported = if let Some(value) = header.get("exact_match").and_then(Value::text) {
+            condition.exact = Some(value.to_owned());
+            true
+        } else if let Some(regex) = header
+            .get("safe_regex_match")
+            .and_then(|matcher| matcher.get("regex"))
+            .and_then(Value::text)
+        {
+            condition.regex = Some(regex.to_owned());
+            true
+        } else if header.get("present_match").and_then(Value::text) == Some("true") {
+            condition.present = true;
+            true
+        } else if let Some(value) = header.get("prefix_match").and_then(Value::text) {
+            condition.regex = Some(format!("^{}", regex_escape(value)));
+            true
+        } else if let Some(value) = header.get("suffix_match").and_then(Value::text) {
+            condition.regex = Some(format!("{}$", regex_escape(value)));
+            true
+        } else if let Some(value) = header.get("contains_match").and_then(Value::text) {
+            condition.regex = Some(regex_escape(value));
+            true
+        } else {
+            false
+        };
+        if !supported {
+            conv.gap(
+                1,
+                format!("route {path} header {name}"),
+                context,
+                "condición de cabecera de Envoy sin traducción (se admiten exact, safe_regex, present, prefix, suffix y contains)",
+            );
+            return false;
+        }
+        if name.eq_ignore_ascii_case(":method") {
+            let Some(method) = condition.exact else {
+                conv.gap(
+                    1,
+                    format!("route {path} :method"),
+                    context,
+                    "el método de Envoy solo se traduce con exact_match",
+                );
+                return false;
+            };
+            rule.methods.push(method.to_ascii_uppercase());
+        } else {
+            rule.headers.push(condition);
+        }
+    }
+    true
+}
+
+/// Envoy `RedirectAction.response_code`: the enum names and the numeric form.
+fn redirect_status(code: &str) -> Option<u16> {
+    match code.to_ascii_uppercase().as_str() {
+        "301" | "MOVED_PERMANENTLY" => Some(301),
+        "302" | "FOUND" => Some(302),
+        "303" | "SEE_OTHER" => Some(303),
+        "307" | "TEMPORARY_REDIRECT" => Some(307),
+        "308" | "PERMANENT_REDIRECT" => Some(308),
+        _ => None,
+    }
+}
+
+/// Escapes a literal so it can be embedded in an unanchored regex.
+fn regex_escape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for character in value.chars() {
+        if matches!(
+            character,
+            '\\' | '.' | '^' | '$' | '*' | '+' | '?' | '(' | ')' | '[' | ']' | '{' | '}' | '|'
+        ) {
+            out.push('\\');
+        }
+        out.push(character);
+    }
+    out
 }
 
 /// Extra keys of a cluster with a known place in `eqproxy.toml`.
@@ -1241,5 +1432,43 @@ mod tests {
         let mut conv = Conv::default();
         let error = convert(&mut conv, "").expect_err("empty bootstrap");
         assert!(error.message.contains("vacío"), "{}", error.message);
+    }
+    #[test]
+    fn the_migration_fixture_keeps_routes_actions_and_order() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/migration/envoy.yaml");
+        let text = std::fs::read_to_string(&path).expect("read the Envoy fixture");
+        let outcome = super::super::convert(super::super::Source::Envoy, &text)
+            .expect("the repository's own Envoy fixture must import");
+        let toml = &outcome.toml;
+        assert!(
+            toml.contains("direct_response = { status = 200, body = \"ok\" }"),
+            "{toml}"
+        );
+        assert!(
+            toml.contains("redirect = { status = 301, location = \"/blog\" }"),
+            "{toml}"
+        );
+        assert!(toml.contains("methods = [\"POST\"]"), "{toml}");
+        assert!(toml.contains("name = \"cookie\""), "{toml}");
+        let healthz = toml.find("path = \"/healthz\"").expect("healthz rule");
+        let shop_root = toml
+            .find("name = \"shop.example.com/\"")
+            .expect("shop prefix rule");
+        assert!(
+            healthz < shop_root,
+            "an exact path must precede the `/` prefix:\n{toml}"
+        );
+        let catch_all = toml.find("name = \"-/\"").expect("catch-all rule");
+        let last_host = toml
+            .rfind("host = \"shop.example.com\"")
+            .expect("last host rule");
+        assert!(
+            catch_all > last_host,
+            "the catch-all virtual host must be last:\n{toml}"
+        );
+        let parsed = crate::parse_str(toml, &path).expect("generated TOML parses");
+        let check = crate::validate::check(&parsed, toml, &path);
+        assert!(check.is_valid(), "{check:?}");
     }
 }

@@ -840,3 +840,27 @@ fn caddy_fixture_converts_with_a_report_that_names_every_directive() {
         );
     }
 }
+
+/// The repository's own migration references must be importable: they are the
+/// configs the project promises to translate, so a converter change that
+/// rejects one of them fails here before it reaches a release.
+#[test]
+fn the_migration_reference_configs_import_and_validate() {
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/migration");
+    for (name, source) in [
+        ("haproxy.cfg", Source::Haproxy),
+        ("nginx.conf", Source::Nginx),
+        ("envoy.yaml", Source::Envoy),
+    ] {
+        let path = docs.join(name);
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+        let outcome = import::convert(source, &text)
+            .unwrap_or_else(|err| panic!("{name} must import: {}", err.message));
+        let parsed = eqproxy_config::parse_str(&outcome.toml, &path)
+            .unwrap_or_else(|err| panic!("{name}: the TOML must parse: {}", err.cause));
+        let check = eqproxy_config::validate::check(&parsed, &outcome.toml, &path);
+        assert!(check.is_valid(), "{name}: {check:?}");
+        assert!(!outcome.report.is_empty(), "{name}: empty report");
+    }
+}

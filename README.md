@@ -139,6 +139,7 @@ meaningful when the container is started with `run --config …`.
 | Document | Contents |
 |---|---|
 | [Documentation index](docs/README.md) | Current release, reference pages and dated release records |
+| [Public deployment](docs/public-deployment.md) | TLS, admin socket and the safe default-404 demo |
 | [Migration matrix](docs/migration/README.md) | 70/70: four real source configs and their translation |
 | [Differential corpus](docs/differential-corpus.md) | 31/31 against HAProxy, nginx, ingress-nginx, Envoy |
 | [SPEC.md](SPEC.md) · [THREAT_MODEL.md](THREAT_MODEL.md) | Goals, architecture, non-protections |

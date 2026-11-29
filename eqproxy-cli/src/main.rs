@@ -108,6 +108,11 @@ enum Command {
         /// TOML configuration file to check readiness for
         #[arg(short, long)]
         config: Option<PathBuf>,
+        /// Opt-in: request a random path from every reachable fallback/rule
+        /// backend and warn when it answers 200 (a public catch-all can be
+        /// misclassified by abuse scanners)
+        #[arg(long)]
+        probe_backends: bool,
     },
     /// Probes a running dataplane for container health checks.
     ///
@@ -227,7 +232,10 @@ async fn main() -> ExitCode {
             metrics_interval,
         } => run(config, metrics_interval).await,
         Command::Config { command } => config_command(command).await,
-        Command::Doctor { config } => doctor(config.as_deref()),
+        Command::Doctor {
+            config,
+            probe_backends,
+        } => doctor(config.as_deref(), probe_backends),
         Command::Healthcheck { config, timeout_ms } => healthcheck(&config, timeout_ms).await,
     };
     #[cfg(feature = "profile")]
@@ -934,15 +942,19 @@ fn plan_report(config: &Config, listeners: &[ResolvedListener]) -> String {
             }
         };
         let quic = if listener.quic { " quic=h3/udp" } else { "" };
-        let fallback = listener.redirect.as_ref().map_or_else(
-            || format!("backend=\"{}\"", listener.backend_name),
-            |redirect| {
-                format!(
-                    "redirect={} location=\"{}\"",
-                    redirect.status, redirect.location
-                )
-            },
-        );
+        let fallback = if let Some(default) = &listener.default_response {
+            format!("default_response={}", default.status)
+        } else {
+            listener.redirect.as_ref().map_or_else(
+                || format!("backend=\"{}\"", listener.backend_name),
+                |redirect| {
+                    format!(
+                        "redirect={} location=\"{}\"",
+                        redirect.status, redirect.location
+                    )
+                },
+            )
+        };
         let _ = writeln!(
             out,
             "listener \"{}\": bind {} mode={} maxconn={} tls={} {}{}",
@@ -1592,7 +1604,7 @@ fn loopback_for(mut addr: SocketAddr) -> SocketAddr {
 ///
 /// Exit 0 unless the config gate fails or any check errors; warnings
 /// (e.g. a tight FD budget) never fail the run.
-fn doctor(path: Option<&Path>) -> u8 {
+fn doctor(path: Option<&Path>, probe_backends: bool) -> u8 {
     let Some(path) = path else {
         let mut report = DoctorReport::new("environment only (no --config)".to_owned());
         report.push_fd(None);
@@ -1630,11 +1642,105 @@ fn doctor(path: Option<&Path>) -> u8 {
     for listener in &listeners {
         report.push_bind(listener);
         report.push_tls(listener);
+        report.push_public_fallback(listener);
+    }
+    if probe_backends {
+        let mut seen = std::collections::BTreeSet::new();
+        for listener in &listeners {
+            let mut backends: Vec<&eqproxy_net::ResolvedBackend> = Vec::new();
+            if let Some(backend) = &listener.backend {
+                backends.push(backend);
+            }
+            for route in &listener.routes {
+                if let eqproxy_net::RouteAction::Backend { backend, .. } = &route.action {
+                    backends.push(backend);
+                }
+            }
+            for backend in backends {
+                for server in &backend.servers {
+                    if !seen.insert(format!("{}|{}", backend.name, server.addr)) {
+                        continue;
+                    }
+                    match &server.addr {
+                        eqproxy_net::ServerAddr::Ip(addr) => {
+                            if backend.tls.is_some() {
+                                report.info(format!(
+                                    "probe {addr} backend \"{}\": TLS to the origin, skipped by the plain-HTTP probe",
+                                    backend.name
+                                ));
+                            } else {
+                                let result = probe_backend_http(
+                                    *addr,
+                                    std::time::Duration::from_secs(2),
+                                );
+                                report.push_backend_probe(
+                                    &listener.name,
+                                    &backend.name,
+                                    *addr,
+                                    result,
+                                );
+                            }
+                        }
+                        eqproxy_net::ServerAddr::Name { host, port } => report.info(format!(
+                            "probe {host}:{port} backend \"{}\": hostname backend, skipped (resolve and probe by hand)",
+                            backend.name
+                        )),
+                        eqproxy_net::ServerAddr::Unix(path) => report.info(format!(
+                            "probe unix:{} backend \"{}\": Unix backend, skipped",
+                            path.display(),
+                            backend.name
+                        )),
+                    }
+                }
+            }
+        }
     }
     report.push_fd(Some(&listeners));
     let code = report.exit_code();
     print!("{report}");
     code
+}
+
+/// Requests an unlikely path from one backend server (plain HTTP/1.1) and
+/// returns its status. Used only by `doctor --probe-backends`, which is
+/// opt-in and best-effort: TLS, hostname and Unix backends are skipped by the
+/// caller.
+fn probe_backend_http(
+    addr: std::net::SocketAddr,
+    timeout: std::time::Duration,
+) -> Result<u16, String> {
+    let mut stream = std::net::TcpStream::connect_timeout(&addr, timeout)
+        .map_err(|err| format!("connect: {err}"))?;
+    stream
+        .set_read_timeout(Some(timeout))
+        .map_err(|err| format!("read timeout: {err}"))?;
+    stream
+        .set_write_timeout(Some(timeout))
+        .map_err(|err| format!("write timeout: {err}"))?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    let path = format!("/eqproxy-doctor-{:x}-{:x}", std::process::id(), nanos);
+    let request =
+        format!("GET {path} HTTP/1.1\r\nHost: eqproxy-doctor\r\nConnection: close\r\n\r\n");
+    std::io::Write::write_all(&mut stream, request.as_bytes())
+        .map_err(|err| format!("write: {err}"))?;
+    let mut buffer = [0_u8; 2048];
+    let read =
+        std::io::Read::read(&mut stream, &mut buffer).map_err(|err| format!("read: {err}"))?;
+    http_status(&buffer[..read]).ok_or_else(|| format!("no HTTP status in {read} bytes"))
+}
+
+/// Parses the status code of an HTTP/1.x response head.
+fn http_status(response: &[u8]) -> Option<u16> {
+    let text = String::from_utf8_lossy(response);
+    let line = text.lines().next()?;
+    let mut parts = line.split_whitespace();
+    let version = parts.next()?;
+    if !version.starts_with("HTTP/") {
+        return None;
+    }
+    parts.next()?.parse().ok()
 }
 
 /// One `ok:`/`warn:`/`err:`/`info:` line.
@@ -1677,6 +1783,62 @@ impl DoctorReport {
             level: "err",
             detail,
         });
+    }
+
+    fn info(&mut self, detail: String) {
+        self.lines.push(DoctorLine {
+            level: "info",
+            detail,
+        });
+    }
+
+    /// Warn when a public listener forwards every path to a fallback without
+    /// a `default_response`: if that backend answers 200 to arbitrary paths,
+    /// a path-probing abuse scanner can misclassify the deployment.
+    fn push_public_fallback(&mut self, listener: &ResolvedListener) {
+        if !listener.listen.ip().is_unspecified() || !listener.routes.is_empty() {
+            return;
+        }
+        let status = listener
+            .default_response
+            .as_ref()
+            .map(|default| default.status);
+        if status.is_some_and(|status| status >= 400) {
+            return;
+        }
+        let answer = status.map_or_else(
+            || {
+                listener.backend.as_ref().map_or_else(
+                    || "no fallback".to_owned(),
+                    |backend| format!("backend \"{}\"", backend.name),
+                )
+            },
+            |status| format!("default_response {status}"),
+        );
+        self.warn(format!(
+            "listener \"{}\" listens on {} without rules: every unmatched path answers {answer}; if that is 200 (or the backend returns 200 for arbitrary paths), path-probing scanners can misclassify the deployment — set [listener.{}] default_response = {{ status = 404, body = \"not found\" }} or add a catch-all 404 rule",
+            listener.name, listener.listen, listener.name
+        ));
+    }
+
+    fn push_backend_probe(
+        &mut self,
+        listener: &str,
+        backend: &str,
+        addr: std::net::SocketAddr,
+        result: Result<u16, String>,
+    ) {
+        match result {
+            Ok(200) => self.warn(format!(
+                "probe {addr} backend \"{backend}\" (listener \"{listener}\"): answers 200 to a random path — a public catch-all that does this can be misclassified as abuse; return 404 for unknown paths"
+            )),
+            Ok(status) => self.ok(format!(
+                "probe {addr} backend \"{backend}\" (listener \"{listener}\"): answers {status} to a random path"
+            )),
+            Err(err) => self.warn(format!(
+                "probe {addr} backend \"{backend}\" (listener \"{listener}\"): {err} (backend down, TLS-only, or not HTTP)"
+            )),
+        }
     }
 
     /// Momentary TCP bind: proves the port is free and permitted.
@@ -1999,19 +2161,27 @@ fn explain_report(
         out,
         "route_decision: {}",
         chosen.map_or_else(
-            || match (&listener.backend, &listener.redirect) {
-                (Some(backend), _) =>
-                    format!("no rule matched -> default backend \"{}\"", backend.name),
-                (None, Some(redirect)) => {
-                    let rendered =
-                        eqproxy_core::rules::render_location(&redirect.location, host, req_path)
-                            .unwrap_or_else(|why| format!("(invalid template: {why})"));
-                    format!(
-                        "no rule matched -> redirect {} -> {rendered:?}",
-                        redirect.status
-                    )
+            || if let Some(default) = &listener.default_response {
+                format!("no rule matched -> default_response {}", default.status)
+            } else {
+                match (&listener.backend, &listener.redirect) {
+                    (Some(backend), _) => {
+                        format!("no rule matched -> default backend \"{}\"", backend.name)
+                    }
+                    (None, Some(redirect)) => {
+                        let rendered = eqproxy_core::rules::render_location(
+                            &redirect.location,
+                            host,
+                            req_path,
+                        )
+                        .unwrap_or_else(|why| format!("(invalid template: {why})"));
+                        format!(
+                            "no rule matched -> redirect {} -> {rendered:?}",
+                            redirect.status
+                        )
+                    }
+                    (None, None) => "no rule matched -> no fallback".to_owned(),
                 }
-                (None, None) => "no rule matched -> no fallback".to_owned(),
             },
             |action| format!(
                 "first matching rule -> {}{}",
@@ -3085,12 +3255,7 @@ fn resolve_with(
                     listener.server_header_timeout,
                 )
                 .with_backend(Arc::clone(backend))
-            } else {
-                let redirect = listener.redirect.as_ref().ok_or_else(|| {
-                    format!(
-                        "listener.{name}: set exactly one of backend or redirect"
-                    )
-                })?;
+            } else if let Some(redirect) = &listener.redirect {
                 ResolvedListener::redirect(
                     name.clone(),
                     listen,
@@ -3103,7 +3268,32 @@ fn resolve_with(
                     listener.client_header_timeout,
                     listener.server_header_timeout,
                 )
+            } else if listener.default_response.is_some() {
+                ResolvedListener::respond(
+                    name.clone(),
+                    listen,
+                    mode,
+                    listener.maxconn,
+                    listener.connect_timeout,
+                    listener.idle_timeout,
+                    listener.client_header_timeout,
+                    listener.server_header_timeout,
+                )
+            } else {
+                return Err(format!(
+                    "listener.{name}: set exactly one of backend, redirect or default_response"
+                ));
             };
+            if let Some(default) = &listener.default_response {
+                resolved = resolved.with_default_response(eqproxy_net::proxy::LocalResponse {
+                    status: default.status,
+                    content_type: default
+                        .content_type
+                        .clone()
+                        .unwrap_or_else(|| "text/plain".to_owned()),
+                    body: default.body.clone().unwrap_or_default(),
+                });
+            }
             // Routing rules (B-H3/B-H4): compiled once here (the gate and
             // the runtime share the matcher grammar), order preserved.
             let mut routes = Vec::with_capacity(listener.rules.len());
@@ -4209,6 +4399,82 @@ mod tests {
             "{shown}"
         );
         assert_eq!(report.exit_code(), 1);
+    }
+
+    fn public_listener(default_status: Option<u16>) -> ResolvedListener {
+        let mut listener = ResolvedListener::new(
+            "web",
+            "0.0.0.0:8080"
+                .parse::<std::net::SocketAddr>()
+                .expect("listen"),
+            "api",
+            "127.0.0.1:9000"
+                .parse::<std::net::SocketAddr>()
+                .expect("server"),
+            eqproxy_net::ProxyMode::Http,
+            1,
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(1),
+        );
+        if let Some(status) = default_status {
+            listener = listener.with_default_response(eqproxy_net::proxy::LocalResponse {
+                status,
+                content_type: "text/plain".to_owned(),
+                body: "not found".to_owned(),
+            });
+        }
+        listener
+    }
+
+    #[test]
+    fn doctor_warns_about_a_public_catch_all() {
+        let mut report = DoctorReport::new("test".to_owned());
+        report.push_public_fallback(&public_listener(None));
+        let shown = report.to_string();
+        assert!(shown.contains("without rules"), "{shown}");
+        assert!(shown.contains("misclassify"), "{shown}");
+        assert!(
+            shown.contains("default_response = { status = 404"),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn doctor_accepts_a_public_listener_with_a_404_default() {
+        let mut report = DoctorReport::new("test".to_owned());
+        report.push_public_fallback(&public_listener(Some(404)));
+        assert!(!report.to_string().contains("without rules"));
+    }
+
+    #[test]
+    fn doctor_probe_warns_only_when_the_backend_answers_200() {
+        let mut report = DoctorReport::new("test".to_owned());
+        report.push_backend_probe(
+            "web",
+            "api",
+            "127.0.0.1:9000".parse().expect("addr"),
+            Ok(200),
+        );
+        report.push_backend_probe(
+            "web",
+            "api",
+            "127.0.0.1:9001".parse().expect("addr"),
+            Ok(404),
+        );
+        let shown = report.to_string();
+        assert!(shown.contains("answers 200 to a random path"), "{shown}");
+        assert!(shown.contains("answers 404 to a random path"), "{shown}");
+        assert!(shown.contains("(1 ok, 1 warn, 0 err)"), "{shown}");
+    }
+
+    #[test]
+    fn http_status_reads_the_status_line() {
+        assert_eq!(http_status(b"HTTP/1.1 200 OK\r\n"), Some(200));
+        assert_eq!(http_status(b"HTTP/1.0 404 Not Found\r\n"), Some(404));
+        assert_eq!(http_status(b"not http"), None);
+        assert_eq!(http_status(b""), None);
     }
 
     // `push_fd` reads the soft NOFILE limit through `rlimit::getrlimit`

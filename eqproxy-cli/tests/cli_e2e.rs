@@ -177,6 +177,27 @@ fn start_body_echo_origin() -> std::net::SocketAddr {
     addr
 }
 
+/// Origin that answers every request with one fixed status.
+fn start_http_status_backend(status: u16) -> std::net::SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind status backend");
+    let addr = listener.local_addr().expect("addr status backend");
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { break };
+            std::thread::spawn(move || {
+                use std::io::Read;
+                let mut buf = [0_u8; 2048];
+                let _ = stream.read(&mut buf);
+                let response = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                );
+                let _ = stream.write_all(response.as_bytes());
+            });
+        }
+    });
+    addr
+}
+
 fn curl_stdout(args: &[&str]) -> String {
     let output = Command::new("curl")
         .args(["-sS", "--max-time", "15", "-D", "-"])
@@ -3825,6 +3846,71 @@ fn doctor_passes_for_a_free_port() {
             "missing {expected:?} in: {stdout}"
         );
     }
+}
+
+#[cfg_attr(
+    miri,
+    ignore = "needs processes and TCP sockets: miri does not support them (rust-lang/miri#3449)"
+)]
+#[test]
+fn doctor_warns_about_a_public_catch_all() {
+    let config = temp_config(
+        "doctor-public-catch-all",
+        "schema_version = 1\n[listener.web]\nlisten = \"0.0.0.0:0\"\nbackend = \"api\"\n[backend.api]\nserver = \"127.0.0.1:9\"\n",
+    );
+    let config_str = config.to_string_lossy().into_owned();
+    let output = run_doctor(&["--config", &config_str]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    remove_temp(&config);
+    assert!(
+        output.status.success(),
+        "doctor must pass with a warning: {stdout}"
+    );
+    assert!(stdout.contains("without rules"), "{stdout}");
+    assert!(stdout.contains("misclassify"), "{stdout}");
+    assert!(
+        stdout.contains("default_response = { status = 404"),
+        "{stdout}"
+    );
+}
+
+#[cfg_attr(
+    miri,
+    ignore = "needs processes and TCP sockets: miri does not support them (rust-lang/miri#3449)"
+)]
+#[test]
+fn doctor_accepts_a_public_listener_with_a_404_default() {
+    let config = temp_config(
+        "doctor-public-404",
+        "schema_version = 1\n[listener.web]\nlisten = \"0.0.0.0:0\"\nmode = \"http\"\nbackend = \"api\"\n[listener.web.default_response]\nstatus = 404\nbody = \"not found\\n\"\ncontent_type = \"text/plain\"\n[backend.api]\nserver = \"127.0.0.1:9\"\n",
+    );
+    let config_str = config.to_string_lossy().into_owned();
+    let output = run_doctor(&["--config", &config_str]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    remove_temp(&config);
+    assert!(output.status.success(), "{stdout}");
+    assert!(!stdout.contains("without rules"), "{stdout}");
+}
+
+#[cfg_attr(
+    miri,
+    ignore = "needs processes and TCP sockets: miri does not support them (rust-lang/miri#3449)"
+)]
+#[test]
+fn doctor_probe_backends_warns_when_a_backend_answers_200() {
+    let backend = start_http_status_backend(200);
+    let config = temp_config(
+        "doctor-probe-200",
+        &format!(
+            "schema_version = 1\n[listener.web]\nlisten = \"127.0.0.1:0\"\nbackend = \"api\"\n[backend.api]\nserver = \"{backend}\"\n"
+        ),
+    );
+    let config_str = config.to_string_lossy().into_owned();
+    let output = run_doctor(&["--config", &config_str, "--probe-backends"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    remove_temp(&config);
+    assert!(output.status.success(), "{stdout}");
+    assert!(stdout.contains("answers 200 to a random path"), "{stdout}");
 }
 
 #[cfg_attr(

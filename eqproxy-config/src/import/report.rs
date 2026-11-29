@@ -231,6 +231,16 @@ pub fn emit_toml(conv: &Conv) -> String {
             if let Some(path) = &rule.path {
                 let _ = writeln!(out, "path = {}", toml_string(path));
             }
+            if let Some(regex) = &rule.path_regex {
+                let _ = writeln!(out, "path_regex = {}", toml_string(regex));
+            }
+            if !rule.not_path_prefix.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "not_path_prefix = {}",
+                    string_list(&rule.not_path_prefix)
+                );
+            }
             if let Some(host) = &rule.host {
                 let _ = writeln!(out, "host = {}", toml_string(host));
             }
@@ -297,16 +307,25 @@ pub fn emit_toml(conv: &Conv) -> String {
                 );
             }
             if let Some((status, body)) = &rule.direct_response {
+                let content_type = rule
+                    .direct_response_content_type
+                    .as_ref()
+                    .map_or_else(String::new, |value| {
+                        format!(", content_type = {}", toml_string(value))
+                    });
                 match body {
                     Some(body) => {
                         let _ = writeln!(
                             out,
-                            "direct_response = {{ status = {status}, body = {} }}",
+                            "direct_response = {{ status = {status}, body = {}{content_type} }}",
                             toml_string(body)
                         );
                     }
                     None => {
-                        let _ = writeln!(out, "direct_response = {{ status = {status} }}");
+                        let _ = writeln!(
+                            out,
+                            "direct_response = {{ status = {status}{content_type} }}"
+                        );
                     }
                 }
             }

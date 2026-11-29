@@ -92,6 +92,15 @@ mode = "tcp"                # "tcp" (tunnel) or "http" (strict HTTP/1.1)
 #[listener.web.redirect]
 #status = 301               # 301/302/303/307/308 (default 301)
 #location = "https://$host$request_uri"  # $host, $uri, $request_uri
+# Safe public demo: answer unmatched requests locally instead of forwarding
+# them to the fallback backend (mode = "http" required). Coexists with
+# `backend` (rules still use it); mutually exclusive with `redirect`. Use 404
+# so a path-probing scanner does not see a catch-all 200 (see
+# docs/public-deployment.md).
+#[listener.web.default_response]
+#status = 404
+#content_type = "text/plain"
+#body = "not found\n"
 maxconn = 1024              # concurrent connections; newcomers are refused when full
 connect_timeout = "5s"      # connect to the backend
 idle_timeout = "60s"        # inactivity per tunnel direction
@@ -241,7 +250,7 @@ max_stream_duration = "0s"
 # Routing rules (B-H3/B-H4; mode = "http" only): ordered, first match
 # wins; the listener's `backend` or `redirect` is the fallback when no rule matches.
 # Conditions AND together: host/host_prefix/host_regex (case-insensitive,
-# port-free), path/path_prefix/path_regex (matched against the normalized
+# port-free), path/path_prefix/path_regex/not_path_prefix (matched against the normalized
 # path: `.`/`..` resolved, `//` collapsed, unreserved `%XX` decoded),
 # methods, headers (exact/regex/present), cookies (exact/regex/present,
 # B-I11; RFC 6265 pair parsing, names case-insensitive), ip (CIDR
@@ -250,6 +259,7 @@ max_stream_duration = "0s"
 #[[listener.web.rules]]
 #name = "api-v1"
 #path_prefix = "/v1/"
+#not_path_prefix = ["/admin"]        # excludes these prefixes (HAProxy `!`)
 #use_backend = "api"
 ## Optional rewrite of the forwarded request (only with use_backend):
 #[listener.web.rules.rewrite]

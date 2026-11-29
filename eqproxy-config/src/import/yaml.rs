@@ -1,11 +1,12 @@
 //! Minimal YAML reader for the importer.
 //!
 //! Covers the subset a Kubernetes manifest and an Envoy bootstrap use: block
-//! mappings and sequences, quoted and plain scalars, inline sequences
-//! (`["h2", "http/1.1"]`), empty inline maps (`{}`), block scalars (`|`, `>`)
-//! and multi-document files (`---`). Anchors, aliases, tags, merge keys and
-//! flow mappings with content are **rejected with a message** — the importer
-//! must not silently read a manifest it does not understand.
+//! mappings and sequences, quoted and plain scalars, flow sequences
+//! (`["h2", "http/1.1"]`) and flow mappings (`{ address: 127.0.0.1,
+//! port_value: 9901 }`), nested to any depth, block scalars (`|`, `>`) and
+//! multi-document files (`---`). Anchors, aliases, tags and merge keys are
+//! **rejected with a message** — the importer must not silently read a
+//! manifest it does not understand.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Value {
@@ -332,7 +333,24 @@ fn scalar_value(raw: &str) -> Result<Value, String> {
         return Ok(Value::Seq(items));
     }
     if raw.starts_with('{') {
-        return Err(format!("mapa en línea no soportado: «{raw}»"));
+        if !raw.ends_with('}') {
+            return Err(format!("mapa en línea sin cerrar: «{raw}»"));
+        }
+        let inner = &raw[1..raw.len() - 1];
+        let mut entries = Vec::new();
+        for part in split_flow(inner) {
+            let part = part.trim();
+            if part.is_empty() {
+                continue;
+            }
+            let Some((key, value)) = split_flow_key(part) else {
+                return Err(format!(
+                    "mapa en línea: se esperaba «clave: valor» en «{part}»"
+                ));
+            };
+            entries.push((key, scalar_value(&value)?));
+        }
+        return Ok(Value::Map(entries));
     }
     if raw.starts_with('&') || raw.starts_with('*') || raw.starts_with('!') {
         return Err(format!(
@@ -389,6 +407,7 @@ fn split_flow(inner: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut current = String::new();
     let mut quote: Option<char> = None;
+    let mut depth = 0i32;
     for ch in inner.chars() {
         match quote {
             Some(q) if ch == q => {
@@ -401,7 +420,15 @@ fn split_flow(inner: &str) -> Vec<String> {
                     quote = Some(ch);
                     current.push(ch);
                 }
-                ',' => {
+                '[' | '{' => {
+                    depth += 1;
+                    current.push(ch);
+                }
+                ']' | '}' => {
+                    depth -= 1;
+                    current.push(ch);
+                }
+                ',' if depth == 0 => {
                     out.push(std::mem::take(&mut current));
                 }
                 _ => current.push(ch),
@@ -412,6 +439,40 @@ fn split_flow(inner: &str) -> Vec<String> {
         out.push(current);
     }
     out
+}
+
+/// Splits one flow-mapping entry (`key: value`) at its top-level colon. A
+/// leading colon belongs to the key (`:method` in an Envoy header match), so
+/// the separator is the next colon that is followed by a value.
+fn split_flow_key(content: &str) -> Option<(String, String)> {
+    let mut quote: Option<char> = None;
+    let mut depth = 0i32;
+    for (index, ch) in content.char_indices() {
+        match quote {
+            Some(q) if ch == q => quote = None,
+            Some(_) => {}
+            None => match ch {
+                '"' | '\'' => quote = Some(ch),
+                '[' | '{' => depth += 1,
+                ']' | '}' => depth -= 1,
+                ':' if depth == 0 && index > 0 => {
+                    let rest = &content[index + 1..];
+                    let separator = rest.is_empty()
+                        || rest.starts_with(char::is_whitespace)
+                        || rest.starts_with('"')
+                        || rest.starts_with('\'')
+                        || rest.starts_with('{')
+                        || rest.starts_with('[');
+                    if separator {
+                        let key = content[..index].trim().trim_matches(['"', '\'']).to_owned();
+                        return Some((key, rest.trim_start().to_owned()));
+                    }
+                }
+                _ => {}
+            },
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -492,8 +553,48 @@ mod tests {
     #[test]
     fn unsupported_constructs_are_errors_not_guesses() {
         assert!(documents("a: &anchor valor\n").is_err());
-        assert!(documents("a: {x: 1}\n").is_err());
+        assert!(documents("a: {x 1}\n").is_err(), "flow map without colon");
+        assert!(documents("a: {x: 1\n").is_err(), "unterminated flow map");
         assert!(documents("a:\n   b: 1\n  c: 2\n").is_err());
+    }
+
+    #[test]
+    fn flow_mappings_nest_and_keep_colons_in_keys() {
+        let doc = parse(
+            "address: { address: 127.0.0.1, port_value: 9901 }\n\
+             headers: [{ name: \":method\", exact_match: \"POST\" }]\n\
+             nested: { a: { b: [1, { c: two }] }, list: [x, y] }\n\
+             body: { status: 200, body: { inline_string: \"ok\" } }\n",
+        );
+        let address = doc.get("address").expect("address");
+        assert_eq!(
+            address.get("address").and_then(Value::text),
+            Some("127.0.0.1")
+        );
+        assert_eq!(
+            address.get("port_value").and_then(Value::text),
+            Some("9901")
+        );
+        let header = &doc.get("headers").expect("headers").items()[0];
+        assert_eq!(header.get("name").and_then(Value::text), Some(":method"));
+        assert_eq!(
+            header.get("exact_match").and_then(Value::text),
+            Some("POST")
+        );
+        let nested = doc.get("nested").expect("nested");
+        assert_eq!(
+            nested.get("a").and_then(|a| a.get("b")).expect("b").items()[1]
+                .get("c")
+                .and_then(Value::text),
+            Some("two")
+        );
+        assert_eq!(
+            doc.get("body")
+                .and_then(|b| b.get("body"))
+                .and_then(|b| b.get("inline_string"))
+                .and_then(Value::text),
+            Some("ok")
+        );
     }
 
     #[test]

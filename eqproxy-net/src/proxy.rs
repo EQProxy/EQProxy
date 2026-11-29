@@ -931,6 +931,10 @@ pub struct ResolvedListener {
     /// Default local redirect, used when no rule matches and there is no
     /// backend. The two fallbacks are mutually exclusive.
     pub redirect: Option<ListenerRedirect>,
+    /// Local response for requests that match no rule, instead of the
+    /// fallback backend (safe public demo: a `404`). Takes precedence over
+    /// `redirect` and `backend` when present.
+    pub default_response: Option<LocalResponse>,
     /// Ordered routing rules (`http` only, B-H3/B-H4): first match wins.
     pub routes: Vec<ResolvedRoute>,
     pub mode: ProxyMode,
@@ -1051,6 +1055,34 @@ impl ResolvedListener {
         listener
     }
 
+    /// Builds a listener whose default action is a local response, with no
+    /// backend at all (public demo: `404` for every unmatched path).
+    #[allow(clippy::too_many_arguments)]
+    #[must_use]
+    pub fn respond(
+        name: impl Into<String>,
+        listen: SocketAddr,
+        mode: ProxyMode,
+        maxconn: u32,
+        connect_timeout: Duration,
+        idle_timeout: Duration,
+        client_header_timeout: Duration,
+        server_header_timeout: Duration,
+    ) -> Self {
+        let mut listener = Self::bare(
+            name,
+            listen,
+            mode,
+            maxconn,
+            connect_timeout,
+            idle_timeout,
+            client_header_timeout,
+            server_header_timeout,
+        );
+        "default_response".clone_into(&mut listener.backend_name);
+        listener
+    }
+
     /// Shared field initialisation for [`Self::new`] and [`Self::redirect`].
     #[allow(clippy::too_many_arguments)]
     fn bare(
@@ -1069,6 +1101,7 @@ impl ResolvedListener {
             backend_name: String::new(),
             backend: None,
             redirect: None,
+            default_response: None,
             routes: Vec::new(),
             mode,
             maxconn,
@@ -1174,6 +1207,17 @@ impl ResolvedListener {
         facts: &eqproxy_core::rules::RequestFacts<'_>,
     ) -> (RouteDecision<'_>, Option<&str>) {
         let Some(route) = self.routes.iter().find(|route| route.rule.matches(facts)) else {
+            if let Some(default) = &self.default_response {
+                return (
+                    RouteDecision::Direct {
+                        status: default.status,
+                        content_type: &default.content_type,
+                        body: &default.body,
+                        headers: None,
+                    },
+                    None,
+                );
+            }
             if let Some(redirect) = &self.redirect {
                 return (
                     RouteDecision::Redirect {
@@ -1312,6 +1356,14 @@ impl ResolvedListener {
     #[must_use]
     pub fn with_local_response(mut self, local: LocalResponse) -> Self {
         self.local_response = Some(local);
+        self
+    }
+
+    /// Local response for requests that match no rule, instead of the
+    /// fallback backend (public-demo `404`).
+    #[must_use]
+    pub fn with_default_response(mut self, response: LocalResponse) -> Self {
+        self.default_response = Some(response);
         self
     }
 
@@ -3913,6 +3965,47 @@ mod tests {
             Duration::from_secs(1),
             Duration::from_secs(1),
         )
+    }
+
+    #[test]
+    fn default_response_answers_unmatched_requests_before_the_backend() {
+        let addr: SocketAddr = "127.0.0.1:8080".parse().expect("addr");
+        let listener = ResolvedListener::respond(
+            "web",
+            addr,
+            ProxyMode::Http,
+            1,
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+        )
+        .with_default_response(LocalResponse {
+            status: 404,
+            content_type: "text/plain".to_owned(),
+            body: "not found\n".to_owned(),
+        });
+        let facts = eqproxy_core::rules::RequestFacts {
+            method: "GET",
+            host: "demo.example",
+            path: "/supershell/login/",
+            headers: &[],
+            peer: "127.0.0.1".parse().expect("peer"),
+            maps: eqproxy_core::MapRegistry::empty(),
+        };
+        match listener.decide(&facts) {
+            RouteDecision::Direct {
+                status,
+                content_type,
+                body,
+                ..
+            } => {
+                assert_eq!(status, 404);
+                assert_eq!(content_type, "text/plain");
+                assert_eq!(body, "not found\n");
+            }
+            other => panic!("expected the default response, got {other:?}"),
+        }
     }
 
     #[test]

@@ -538,29 +538,13 @@ pub(super) fn convert(conv: &mut Conv, text: &str) -> Result<(), ImportError> {
             let text = args.join(" ");
             let keyword = args[0].to_ascii_lowercase();
             match keyword.as_str() {
-                "errorfile" => match (
-                    args.get(1).and_then(|code| code.parse::<u16>().ok()),
-                    args.get(2),
-                ) {
-                    (Some(code), Some(file)) => {
-                        defaults.errorfiles.insert(code, file.clone());
-                        conv.done(
-                            1,
-                            &text,
-                            context,
-                            format!(
-                                "[[listener.*.error_pages]] codes = [{code}], file = \"{file}\", format = \"raw\" en cada listener"
-                            ),
-                        );
-                    }
-                    _ => conv.review(
-                        1,
-                        &text,
-                        context,
-                        "errorfile sin código y ruta: transcríbalo a [[listener.*.error_pages]]",
-                    ),
-                },
-                "errorloc" | "errorloc302" | "errorloc303" => match (
+                "errorfile" => conv.gap(
+                    1,
+                    &text,
+                    context,
+                    "[[listener.*.error_pages]] con format = \"raw\": el conversor no copia el fichero; cópielo junto al TOML y declare la página a mano",
+                ),
+                                "errorloc" | "errorloc302" | "errorloc303" => match (
                     args.get(1).and_then(|code| code.parse::<u16>().ok()),
                     args.get(2),
                 ) {
@@ -1666,6 +1650,7 @@ fn frontend(
     let mut set_headers: Vec<HeaderOp> = Vec::new();
     let mut deny_rules: Vec<Rule> = Vec::new();
     let mut path_rules: Vec<Rule> = Vec::new();
+    let mut pending_rewrites: Vec<Rule> = Vec::new();
     // Inherited `errorfile`/`errorloc` directives (defaults) plus the ones
     // declared here. A frontend declaration for a code replaces the
     // inherited one instead of duplicating it.
@@ -1724,42 +1709,13 @@ fn frontend(
                 }
                 None => conv.review(1, &text, &context, "maxconn no numérico: se usa 1024"),
             },
-            "errorfile" => {
-                match (
-                    args.get(1).and_then(|code| code.parse::<u16>().ok()),
-                    args.get(2),
-                ) {
-                    (Some(code), Some(file)) => {
-                        upsert_error_page(
-                            &mut error_pages,
-                            super::ErrorPageIr {
-                                codes: vec![code],
-                                file: Some(file.clone()),
-                                body: None,
-                                location: None,
-                                raw: true,
-                                status: None,
-                                intercept: false,
-                            },
-                        );
-                        conv.done(
-                            1,
-                            &text,
-                            &context,
-                            format!(
-                                "[[listener.*.error_pages]] codes = [{code}], file = \"{file}\", format = \"raw\""
-                            ),
-                        );
-                    }
-                    _ => conv.review(
-                        1,
-                        &text,
-                        &context,
-                        "errorfile sin código y ruta: transcríbalo a [[listener.*.error_pages]]",
-                    ),
-                }
-            }
-            "errorloc" | "errorloc302" | "errorloc303" => {
+            "errorfile" => conv.gap(
+                1,
+                &text,
+                &context,
+                "[[listener.*.error_pages]] con format = \"raw\": el conversor no copia el fichero; cópielo junto al TOML y declare la página a mano",
+            ),
+                        "errorloc" | "errorloc302" | "errorloc303" => {
                 match (
                     args.get(1).and_then(|code| code.parse::<u16>().ok()),
                     args.get(2),
@@ -1835,6 +1791,26 @@ fn frontend(
                                     &context,
                                     format!("regla [[listener.*.rules]] → «{resolved}»"),
                                 );
+                                // A `set-path` whose replacement is this rule's
+                                // prefix needs a rule for the *source* prefix that
+                                // rewrites into it: it is the same backend, one
+                                // step earlier in the chain.
+                                let mut rewritten = Vec::new();
+                                for pending in &pending_rewrites {
+                                    if pending.host == rule.host
+                                        && pending.rewrite_prefix.is_some()
+                                        && pending.rewrite_prefix == rule.path_prefix
+                                        && pending.path_prefix.is_some()
+                                    {
+                                        let mut clone = rule.clone();
+                                        clone.path_prefix.clone_from(&pending.path_prefix);
+                                        clone.path = None;
+                                        clone.rewrite_prefix.clone_from(&pending.rewrite_prefix);
+                                        clone.name = format!("{} (rewrite)", rule.name);
+                                        rewritten.push(clone);
+                                    }
+                                }
+                                path_rules.extend(rewritten);
                                 path_rules.push(rule);
                             }
                             (Some(_), None) => conv.reject(
@@ -1911,6 +1887,8 @@ fn frontend(
                     &context,
                     &mut set_headers,
                     &mut deny_rules,
+                    &mut path_rules,
+                    &mut pending_rewrites,
                     &mut forwarded,
                 );
             }
@@ -2221,6 +2199,13 @@ fn frontend(
         let mut rules: Vec<Rule> = Vec::new();
         rules.extend(deny_rules.iter().cloned());
         for mut rule in path_rules.iter().cloned() {
+            if let Some(pending) = pending_rewrites.iter().find(|pending| {
+                pending.host == rule.host
+                    && pending.path_prefix.is_some()
+                    && pending.path_prefix == rule.path_prefix
+            }) {
+                rule.rewrite_prefix.clone_from(&pending.rewrite_prefix);
+            }
             if !set_headers.is_empty() {
                 rule.set_headers.extend(set_headers.iter().cloned());
             }
@@ -2264,12 +2249,15 @@ fn frontend(
 
 /// `http-request {action}` in a frontend.
 #[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments)]
 fn http_request(
     conv: &mut Conv,
     args: &[String],
     context: &str,
     set_headers: &mut Vec<HeaderOp>,
     deny_rules: &mut Vec<Rule>,
+    path_rules: &mut Vec<Rule>,
+    pending_rewrites: &mut Vec<Rule>,
     forwarded: &mut bool,
 ) {
     let text = args.join(" ");
@@ -2365,18 +2353,124 @@ fn http_request(
                 }
             }
         }
-        "redirect" => conv.review(
-            1,
-            &text,
-            context,
-            "[[listener.*.rules]].redirect cubre redirecciones; el conversor no traslada la plantilla de HAProxy",
-        ),
-        "return" => conv.review(
-            1,
-            &text,
-            context,
-            "[[listener.*.rules]].direct_response cubre respuestas locales; transcríbalo a mano",
-        ),
+        "redirect" => {
+            let position = args.iter().position(|arg| arg == "if" || arg == "unless");
+            let condition =
+                position.and_then(|position| condition_rule(&args[position + 1..], ""));
+            let mut status = 302u16;
+            let mut location = None;
+            let mut index = 2;
+            while index < position.unwrap_or(args.len()) {
+                match args[index].as_str() {
+                    "code" => {
+                        status = args
+                            .get(index + 1)
+                            .and_then(|value| value.parse::<u16>().ok())
+                            .unwrap_or(302);
+                        index += 2;
+                    }
+                    "location" => {
+                        location = args.get(index + 1).cloned();
+                        index += 2;
+                    }
+                    _ => index += 1,
+                }
+            }
+            match (condition, location) {
+                (Some(mut rule), Some(location)) => {
+                    rule.redirect = Some((Some(status), location));
+                    conv.done(
+                        1,
+                        &text,
+                        context,
+                        format!("regla [[listener.*.rules]] con redirect {status}"),
+                    );
+                    path_rules.push(rule);
+                }
+                _ => conv.review(
+                    1,
+                    &text,
+                    context,
+                    "http-request redirect sin condición o location traducibles: revíselo a mano",
+                ),
+            }
+        }
+        "return" => {
+            let position = args.iter().position(|arg| arg == "if" || arg == "unless");
+            let condition =
+                position.and_then(|position| condition_rule(&args[position + 1..], ""));
+            let mut status = None;
+            let mut body = None;
+            let mut content_type = None;
+            let mut index = 2;
+            while index < position.unwrap_or(args.len()) {
+                match args[index].as_str() {
+                    "status" => {
+                        status = args
+                            .get(index + 1)
+                            .and_then(|value| value.parse::<u16>().ok());
+                        index += 2;
+                    }
+                    "string" => {
+                        body = args.get(index + 1).cloned();
+                        index += 2;
+                    }
+                    "content-type" => {
+                        content_type = args.get(index + 1).cloned();
+                        index += 2;
+                    }
+                    _ => index += 1,
+                }
+            }
+            match (condition, status) {
+                (Some(mut rule), Some(status)) => {
+                    rule.direct_response = Some((status, body));
+                    rule.direct_response_content_type = content_type;
+                    conv.done(
+                        1,
+                        &text,
+                        context,
+                        format!("regla [[listener.*.rules]] con direct_response {status}"),
+                    );
+                    path_rules.push(rule);
+                }
+                _ => conv.review(
+                    1,
+                    &text,
+                    context,
+                    "http-request return sin condición o status traducibles: revíselo a mano",
+                ),
+            }
+        }
+        "set-path" => {
+            let position = args.iter().position(|arg| arg == "if" || arg == "unless");
+            let condition =
+                position.and_then(|position| condition_rule(&args[position + 1..], ""));
+            let expression = args.get(2).cloned().unwrap_or_default();
+            match (condition, regsub_prefix(&expression)) {
+                (Some(mut rule), Some((prefix, replacement)))
+                    if rule.path_prefix.as_deref() == Some(prefix.as_str()) =>
+                {
+                    rule.rewrite_prefix = Some(replacement.clone());
+                    conv.done(
+                        1,
+                        &text,
+                        context,
+                        format!(
+                            "regla con rewrite.path_prefix_rewrite = \"{replacement}\""
+                        ),
+                    );
+                    pending_rewrites.push(rule);
+                }
+                _ => conv.gap(
+                    1,
+                    &text,
+                    context,
+                    "set-path: solo se traduce %[path,regsub(^PREFIJO/,DESTINO/)] cuando la regla \
+                     casa exactamente ese prefijo; el resto necesita una reescritura a mano",
+                ),
+            }
+        }
         "replace-path" | "replace-uri" | "replace-header" | "del-header" | "set-uri" => conv.review(
             1,
             &text,
@@ -2403,6 +2497,7 @@ enum Fetch {
     Source,
     Method,
     UrlBeg,
+    Cookie(String),
 }
 
 /// Parses `hdr(<name>)`, `hdr_dom(<name>)` and the simple fetch names the
@@ -2411,6 +2506,27 @@ enum Fetch {
 /// Host rule.
 fn parse_fetch(token: &str) -> Option<Fetch> {
     let lower = token.to_ascii_lowercase();
+    // `hdr(host),lower,field(1,:)` is the common HAProxy idiom for the
+    // port-free host: the rule engine's `host` is already lowercased and
+    // port-free, so the whole converter chain maps to it.
+    let compact = lower.replace(' ', "");
+    if matches!(
+        compact.as_str(),
+        "hdr(host),lower,field(1,:)" | "hdr(host),field(1,:)" | "hdr(host),lower"
+    ) {
+        return Some(Fetch::Host);
+    }
+    if lower.starts_with("cook(") && lower.ends_with(')') {
+        let name = &token[5..token.len() - 1];
+        if name.is_empty()
+            || name.contains('(')
+            || name.contains(')')
+            || name.contains(char::is_whitespace)
+        {
+            return None;
+        }
+        return Some(Fetch::Cookie(name.to_owned()));
+    }
     match lower.as_str() {
         "path" => return Some(Fetch::Path),
         "path_beg" => return Some(Fetch::PathBeg),
@@ -2443,6 +2559,21 @@ fn parse_fetch(token: &str) -> Option<Fetch> {
     } else {
         Some(Fetch::Header(name.to_owned()))
     }
+}
+
+/// Recognizes `HAProxy`'s `%[path,regsub(^PREFIX,REPLACEMENT)]` prefix rewrite
+/// and returns the literal prefix and replacement.
+fn regsub_prefix(expression: &str) -> Option<(String, String)> {
+    let inner = expression
+        .strip_prefix("%[path,regsub(")?
+        .strip_suffix(")]")?;
+    let (pattern, replacement) = inner.split_once(',')?;
+    let prefix = pattern.strip_prefix('^')?;
+    (!prefix.is_empty()
+        && prefix.starts_with('/')
+        && replacement.starts_with('/')
+        && !replacement.contains('$'))
+    .then(|| (prefix.to_owned(), replacement.to_owned()))
 }
 
 /// Escapes a literal so it can be embedded in a `regex` condition.
@@ -2547,22 +2678,41 @@ fn condition_rule(args: &[String], backend: &str) -> Option<Rule> {
         ..Rule::default()
     };
     let mut tokens: Vec<&str> = Vec::new();
-    let mut negate = false;
+    let mut negated: Vec<bool> = Vec::new();
+    let mut negate_next = false;
     for arg in args {
         match arg.as_str() {
             "{" | "}" => {}
-            token if token.starts_with('!') => negate = true,
-            token => tokens.push(token),
+            "!" => negate_next = true,
+            token if token.starts_with('!') => {
+                let rest = &token[1..];
+                if rest == "{" || rest == "}" {
+                    negate_next = true;
+                } else {
+                    tokens.push(rest);
+                    negated.push(true);
+                    negate_next = false;
+                }
+            }
+            token => {
+                tokens.push(token);
+                negated.push(negate_next);
+                negate_next = false;
+            }
         }
     }
-    if negate {
+    if negate_next {
         return None;
     }
     let mut index = 0;
     let mut seen = 0usize;
     while index < tokens.len() {
         let fetch = parse_fetch(tokens[index])?;
+        let fetch_negated = negated.get(index).copied().unwrap_or(false);
         index += 1;
+        if fetch_negated && !matches!(fetch, Fetch::PathBeg | Fetch::UrlBeg) {
+            return None;
+        }
         let mut insensitive = false;
         let mut method = "str".to_owned();
         while index < tokens.len() {
@@ -2588,17 +2738,27 @@ fn condition_rule(args: &[String], backend: &str) -> Option<Rule> {
         }
         match fetch {
             Fetch::Path => {
-                if insensitive || method != "str" {
+                if insensitive {
                     return None;
                 }
-                rule.path = Some(tokens.get(index)?.to_string());
+                let value = tokens.get(index)?.to_string();
+                match method.as_str() {
+                    "str" => rule.path = Some(value),
+                    "reg" => rule.path_regex = Some(value),
+                    _ => return None,
+                }
                 index += 1;
             }
             Fetch::PathBeg | Fetch::UrlBeg => {
                 if insensitive || method != "str" {
                     return None;
                 }
-                rule.path_prefix = Some(tokens.get(index)?.to_string());
+                let value = tokens.get(index)?.to_string();
+                if fetch_negated {
+                    rule.not_path_prefix.push(value);
+                } else {
+                    rule.path_prefix = Some(value);
+                }
                 index += 1;
             }
             Fetch::Host => {
@@ -2656,6 +2816,24 @@ fn condition_rule(args: &[String], backend: &str) -> Option<Rule> {
                 rule.methods = vec![tokens.get(index)?.to_string()];
                 index += 1;
             }
+            Fetch::Cookie(name) => {
+                if method != "str" {
+                    return None;
+                }
+                let value = tokens.get(index)?;
+                let flag = if insensitive { "(?i)" } else { "" };
+                let literal = regex_literal(value);
+                rule.headers.push(super::HeaderCondition {
+                    name: "cookie".to_owned(),
+                    regex: Some(format!(
+                        "{flag}(?:^|;\\s*){}=(?:{})(?:;|$)",
+                        regex_literal(&name),
+                        literal
+                    )),
+                    ..super::HeaderCondition::default()
+                });
+                index += 1;
+            }
         }
         seen += 1;
     }
@@ -2701,30 +2879,32 @@ mod tests {
     }
 
     #[test]
-    fn errorfile_becomes_a_raw_error_page_in_defaults_and_frontends() {
-        // B-H15: HAProxy's `errorfile` is a complete HTTP response, so it maps
-        // to `format = "raw"`; a `defaults` declaration reaches every listener.
+    fn errorfile_is_reported_not_emitted() {
+        // The importer cannot copy the page: emitting the path would produce a
+        // TOML `config validate` rejects when the file is not there. The page
+        // stays a review with its directive and path in the report.
         let source = "global\n\ndefaults\n    mode http\n    errorfile 502 /etc/haproxy/errors/502.http\n\nfrontend fe\n    bind :80\n    default_backend app\n    errorfile 503 /etc/haproxy/errors/503.http\n\nbackend app\n    server s1 10.0.0.1:8080\n";
         let outcome = super::super::convert(super::super::Source::Haproxy, source)
-            .expect("errorfile must convert");
+            .expect("errorfile must be classified");
         assert!(
-            outcome.toml.contains("codes = [502]") && outcome.toml.contains("codes = [503]"),
-            "both codes must reach the file:\n{}",
+            !outcome.toml.contains("error_pages"),
+            "no file page may be emitted:\n{}",
             outcome.toml
         );
-        assert_eq!(
-            outcome.toml.matches("format = \"raw\"").count(),
-            2,
-            "an errorfile is a raw page:\n{}",
-            outcome.toml
-        );
-        assert!(
-            outcome.toml.contains("/etc/haproxy/errors/502.http")
-                && outcome.toml.contains("/etc/haproxy/errors/503.http"),
-            "the file paths must be preserved:\n{}",
-            outcome.toml
-        );
-        // The generated text is the product's own input, so it must validate.
+        for directive in [
+            "errorfile 502 /etc/haproxy/errors/502.http",
+            "errorfile 503 /etc/haproxy/errors/503.http",
+        ] {
+            let line = outcome
+                .report
+                .lines()
+                .find(|line| line.contains(directive))
+                .unwrap_or_else(|| panic!("{directive} is missing from the report"));
+            assert!(
+                line.contains("no copia el fichero"),
+                "{directive} must name the missing asset: {line}"
+            );
+        }
         let parsed = crate::parse_str(&outcome.toml, std::path::Path::new("haproxy.cfg"))
             .expect("generated TOML parses");
         let check =
@@ -2886,20 +3066,19 @@ mod tests {
             .is_none(),
             "an unmappable condition must not become a rule"
         );
-        assert!(
-            condition_rule(
-                &[
-                    "{".to_owned(),
-                    "!".to_owned(),
-                    "path_beg".to_owned(),
-                    "/x".to_owned(),
-                    "}".to_owned()
-                ],
-                "svc"
-            )
-            .is_none(),
-            "negation has no equivalent"
-        );
+        let negated = condition_rule(
+            &[
+                "{".to_owned(),
+                "!".to_owned(),
+                "path_beg".to_owned(),
+                "/x".to_owned(),
+                "}".to_owned(),
+            ],
+            "svc",
+        )
+        .expect("negated path_beg is a real not_path_prefix condition");
+        assert_eq!(negated.not_path_prefix, vec!["/x".to_owned()]);
+        assert!(negated.path_prefix.is_none());
     }
     #[test]
     fn server_maxconn_becomes_a_per_server_cap() {
@@ -3010,5 +3189,29 @@ mod tests {
             "an unparseable cap must not be invented:\n{}",
             outcome.toml
         );
+    }
+    #[test]
+    fn the_migration_fixture_converts_every_routing_rule() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/migration/haproxy.cfg");
+        let text = std::fs::read_to_string(&path).expect("read the HAProxy fixture");
+        let outcome = super::super::convert(super::super::Source::Haproxy, &text)
+            .expect("the repository's own HAProxy fixture must import");
+        let toml = &outcome.toml;
+        assert_eq!(toml.matches("[[listener.fe.rules]]").count(), 11, "{toml}");
+        assert!(
+            toml.contains("direct_response = { status = 200, body = \"ok\""),
+            "{toml}"
+        );
+        assert!(
+            toml.contains("redirect = { status = 301, location = \"/blog\" }"),
+            "{toml}"
+        );
+        assert!(toml.contains("methods = [\"POST\"]"), "{toml}");
+        assert!(toml.contains("not_path_prefix = [\"/admin\"]"), "{toml}");
+        assert!(toml.contains("path_prefix_rewrite = \"/api/\""), "{toml}");
+        let parsed = crate::parse_str(toml, &path).expect("parse");
+        let check = crate::validate::check(&parsed, toml, &path);
+        assert!(check.is_valid(), "{check:?}");
     }
 }

@@ -984,6 +984,9 @@ pub struct RuleConfig {
     pub path_prefix: Option<String>,
     /// Path regex (unanchored).
     pub path_regex: Option<String>,
+    /// Path prefixes that exclude a request (`HAProxy` `!{ path_beg … }`).
+    #[serde(default)]
+    pub not_path_prefix: Vec<String>,
     /// Accepted methods (empty = any).
     #[serde(default)]
     pub methods: Vec<String>,
@@ -1088,6 +1091,7 @@ impl RuleConfig {
             path: self.path.clone(),
             path_prefix: self.path_prefix.clone(),
             path_regex: self.path_regex.clone(),
+            not_path_prefix: self.not_path_prefix.clone(),
             methods: self.methods.clone(),
             headers,
             cookies,
@@ -1147,6 +1151,13 @@ pub struct ListenerConfig {
     /// Only valid with `mode = "http"` and without `backend`.
     #[serde(default)]
     pub redirect: Option<RedirectConfig>,
+    /// Response for requests that match no rule, instead of forwarding to the
+    /// fallback backend (`http` only). The safe public-demo setting is a
+    /// `404`: a catch-all backend that answers `200` to arbitrary paths can be
+    /// misclassified by abuse scanners. Coexists with `backend`; mutually
+    /// exclusive with `redirect`.
+    #[serde(default)]
+    pub default_response: Option<DirectResponseConfig>,
     /// Maximum concurrent connections; newcomers are explicitly refused when full.
     #[serde(default = "default_maxconn")]
     pub maxconn: u32,

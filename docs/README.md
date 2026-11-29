@@ -25,6 +25,7 @@ install. The current artifact is the one linked above and in the root
 | [converters.md](converters.md) | How to read the `config import` report |
 | [equivalences.md](equivalences.md) | Native filters and their EQProxy mapping |
 | [production-verdict.md](production-verdict.md) | Executed vs. still unproven for the current release |
+| [public-deployment.md](public-deployment.md) | Public IP checklist and the safe default-404 demo |
 | [rust-audit-runbook.md](rust-audit-runbook.md) | Static-audit gate procedure |
 | [adr/](adr/) | One design decision per file |
 | [evidence/](evidence/) | The raw runs behind every number |

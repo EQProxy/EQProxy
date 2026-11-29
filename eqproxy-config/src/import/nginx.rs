@@ -812,9 +812,19 @@ struct HttpTlsDefaults {
     verify_client: Option<String>,
 }
 
+/// One `limit_req_zone`: the request key, the rate and its window.
+#[derive(Debug, Clone)]
+struct RateZone {
+    rate: u32,
+    per: String,
+    per_ip: bool,
+}
+
 /// Defaults inherited by every listener generated from the `http` block.
 #[derive(Default)]
 struct HttpDefaults {
+    /// `limit_req_zone` tables declared at `http` scope, by zone name.
+    rate_zones: std::collections::BTreeMap<String, RateZone>,
     gzip: bool,
     gzip_level: Option<u32>,
     gzip_min_size: Option<u64>,
@@ -1598,12 +1608,23 @@ fn http_directive(
             "http",
             "rendimiento interno de nginx sin mando expuesto",
         ),
-        "limit_req_zone" => conv.review(
-            1,
-            &text,
-            "http",
-            "[[listener.*.rules.rate_limit]] por IP de cliente (rate/per/burst), no una zona compartida",
-        ),
+        "limit_req_zone" => match parse_rate_zone(&node.args) {
+            Ok((name, zone)) => {
+                let detail = format!(
+                    "zona «{name}» para [[listener.*.rules]].rate_limit (rate = {}, per = \"{}\"{})",
+                    zone.rate,
+                    zone.per,
+                    if zone.per_ip {
+                        ""
+                    } else {
+                        "; su clave no es la IP del cliente, así que una regla no podrá aplicarla"
+                    }
+                );
+                defaults.rate_zones.insert(name, zone);
+                conv.done(1, &text, "http", detail);
+            }
+            Err(reason) => conv.review(1, &text, "http", reason),
+        },
         "map" | "geo" => conv.review(
             1,
             &text,
@@ -2687,6 +2708,7 @@ fn server(
                     &context,
                     &mut forwarded,
                     &server_proxy_ssl,
+                    &defaults.rate_zones,
                     emit_rules,
                 )?;
                 if let Some(compiled_rule) = compiled {
@@ -3145,58 +3167,28 @@ fn server(
                     );
                     continue;
                 }
-                // nginx replaces a code's page when a later `error_page`
-                // names it, but the other codes of the earlier directive must
-                // keep their page: remove only the overlapping codes, then
-                // drop pages left with none.
-                for page in &mut error_pages {
-                    page.codes.retain(|code| !codes.contains(code));
-                }
-                error_pages.retain(|page| !page.codes.is_empty());
-                let page = super::ErrorPageIr {
-                    codes: codes.clone(),
-                    file: Some(file.to_owned()),
-                    body: None,
-                    location: None,
-                    raw: false,
-                    status,
-                    intercept: false,
-                };
+                // nginx resolves this URI against `root`; EQProxy resolves
+                // `file` against the TOML's directory. The importer cannot copy
+                // the page, and emitting a path that may not exist would hand
+                // back a configuration `config validate` rejects. Report it so
+                // the operator places the file and declares the page.
                 let list = codes
                     .iter()
                     .map(u16::to_string)
                     .collect::<Vec<_>>()
                     .join(", ");
-                let detail = format!(
-                    "[[listener.*.error_pages]] codes = [{list}], file = \"{file}\"{}: la ruta se \
-                     resuelve contra el directorio del TOML, no contra el root de nginx",
-                    status.map_or_else(Default::default, |s| format!(", status = {s}"))
+                conv.gap(
+                    1,
+                    &text,
+                    &context,
+                    format!(
+                        "[[listener.*.error_pages]] codes = [{list}], file = \"{file}\"{}: el \
+                         conversor no copia el fichero; cópielo junto al TOML y declare la página \
+                         a mano (nginx la resolvía contra su root)",
+                        status.map_or_else(Default::default, |s| format!(", status = {s}"))
+                    ),
                 );
-                let same_as_primary = role
-                    .primary_listener()
-                    .is_some_and(|primary| primary.error_pages.contains(&page));
-                if role.is_primary() {
-                    conv.done(1, &text, &context, detail);
-                } else if same_as_primary {
-                    conv.info(
-                        1,
-                        &text,
-                        &context,
-                        "misma página de error que el default_server: el listener ya la aplica \
-                         a todos los nombres y no se duplica",
-                    );
-                } else {
-                    conv.review(
-                        1,
-                        &text,
-                        &context,
-                        format!(
-                            "este vhost declara una página de error; las páginas son del listener \
-                             y el default_server fija las suyas, así que esta no se aplica: {detail}"
-                        ),
-                    );
-                }
-                error_pages.push(page);
+                continue;
             }
             "proxy_intercept_errors" => match child.args.first().map(String::as_str) {
                 Some("on") => {
@@ -3469,6 +3461,100 @@ fn server(
     Ok(Some((name, listener)))
 }
 
+/// Parses `limit_req_zone $binary_remote_addr zone=one:10m rate=1r/s`.
+fn parse_rate_zone(args: &[String]) -> Result<(String, RateZone), String> {
+    let key = args
+        .first()
+        .ok_or_else(|| "limit_req_zone sin clave de solicitud".to_owned())?;
+    let zone = args
+        .iter()
+        .find_map(|arg| arg.strip_prefix("zone="))
+        .ok_or_else(|| "limit_req_zone sin «zone=nombre:tamaño»".to_owned())?;
+    let name = zone.split(':').next().unwrap_or_default().trim();
+    if name.is_empty() {
+        return Err("limit_req_zone con nombre de zona vacío".to_owned());
+    }
+    let raw_rate = args
+        .iter()
+        .find_map(|arg| arg.strip_prefix("rate="))
+        .ok_or_else(|| "limit_req_zone sin «rate=Nr/s» o «rate=Nr/m»".to_owned())?;
+    let (rate, unit) = parse_nginx_rate(raw_rate)?;
+    Ok((
+        name.to_owned(),
+        RateZone {
+            rate,
+            per: if unit == 's' { "1s" } else { "60s" }.to_owned(),
+            per_ip: matches!(key.as_str(), "$binary_remote_addr" | "$remote_addr"),
+        },
+    ))
+}
+
+/// `Nr/s` or `Nr/m` (the only units nginx accepts).
+fn parse_nginx_rate(raw: &str) -> Result<(u32, char), String> {
+    let (number, unit) = raw
+        .split_once("r/")
+        .ok_or_else(|| format!("«{raw}» no es «Nr/s» ni «Nr/m»"))?;
+    let rate: u32 = number
+        .parse()
+        .map_err(|_| format!("«{number}» no es un número entero"))?;
+    if rate == 0 {
+        return Err("rate = 0 no limita nada".to_owned());
+    }
+    let unit = unit
+        .chars()
+        .next()
+        .filter(|unit| matches!(unit, 's' | 'm'))
+        .ok_or_else(|| format!("«{raw}»: unidad distinta de s o m"))?;
+    Ok((rate, unit))
+}
+
+/// Resolves `limit_req zone=… burst=… [nodelay]` against the zones declared
+/// at `http` scope.
+fn parse_limit_req(
+    args: &[String],
+    zones: &std::collections::BTreeMap<String, RateZone>,
+) -> Result<(u32, String, Option<u32>, bool), String> {
+    let name = args
+        .iter()
+        .find_map(|arg| arg.strip_prefix("zone="))
+        .ok_or_else(|| "limit_req sin «zone=nombre»".to_owned())?;
+    let zone = zones.get(name).ok_or_else(|| {
+        format!("limit_req zone=«{name}»: no hay un limit_req_zone con ese nombre en http")
+    })?;
+    if !zone.per_ip {
+        return Err(format!(
+            "limit_req zone=«{name}»: la zona no cuenta por IP de cliente y EQProxy solo tiene rate_limit por IP"
+        ));
+    }
+    let burst = args
+        .iter()
+        .find_map(|arg| arg.strip_prefix("burst="))
+        .map(|value| {
+            value
+                .parse::<u32>()
+                .map_err(|_| format!("burst=«{value}» no es un número entero"))
+        })
+        .transpose()?;
+    let nodelay = args.iter().any(|arg| arg == "nodelay");
+    Ok((zone.rate, zone.per.clone(), burst, nodelay))
+}
+
+/// Recognizes nginx's prefix rewrite
+/// `rewrite ^<prefix>(.*)$ <replacement>$1 break;` and returns the literal
+/// replacement when it is exactly the location's prefix.
+fn prefix_rewrite(args: &[String], location_prefix: Option<&str>) -> Option<String> {
+    let [pattern, replacement, flag] = args else {
+        return None;
+    };
+    if flag != "break" {
+        return None;
+    }
+    let prefix = pattern.strip_prefix('^')?.strip_suffix("(.*)$")?;
+    let replacement = replacement.strip_suffix("$1")?;
+    (location_prefix == Some(prefix) && replacement.starts_with('/') && !replacement.contains('$'))
+        .then(|| replacement.to_owned())
+}
+
 /// One `location { … }`.
 #[allow(clippy::too_many_lines)]
 fn location(
@@ -3477,16 +3563,43 @@ fn location(
     server_context: &str,
     forwarded: &mut bool,
     inherited_ssl: &ProxySslDefaults,
+    rate_zones: &std::collections::BTreeMap<String, RateZone>,
     emit_rules: bool,
 ) -> Result<(Option<Rule>, usize), ImportError> {
-    let raw_path = node.args.first().cloned().unwrap_or_else(|| "/".to_owned());
-    let context = format!("{server_context} location {raw_path}");
-    let (path, exact) = if let Some(rest) = raw_path.strip_prefix('=') {
-        (rest.trim().to_owned(), true)
-    } else if raw_path.starts_with('~') || raw_path.starts_with("^~") {
+    // The tokenizer leaves a location modifier as its own argument
+    // (`location ^~ /api/` → args `["^~", "/api/"]`).
+    let mut location_args = node.args.iter();
+    let first = location_args
+        .next()
+        .cloned()
+        .unwrap_or_else(|| "/".to_owned());
+    let (modifier, raw_path) = if matches!(first.as_str(), "=" | "^~" | "~" | "~*") {
+        (
+            first,
+            location_args
+                .next()
+                .cloned()
+                .unwrap_or_else(|| "/".to_owned()),
+        )
+    } else {
+        (String::new(), first)
+    };
+    let label = if modifier.is_empty() {
+        raw_path.clone()
+    } else {
+        format!("{modifier} {raw_path}")
+    };
+    let context = format!("{server_context} location {label}");
+    let (path, exact) = if modifier == "=" {
+        (raw_path, true)
+    } else if modifier == "^~" {
+        // nginx `^~` is a prefix match that suppresses regex locations; it is
+        // not a regex. Treating it as one dropped the whole location.
+        (raw_path, false)
+    } else if modifier.starts_with('~') {
         conv.gap(
             1,
-            format!("location {raw_path}"),
+            format!("location {label}"),
             &context,
             "location por expresión regular: EQProxy solo tiene path y path_prefix literales \
              ([[listener.*.rules]].path_regex existe, pero el conversor no traslada la expresión)",
@@ -3822,12 +3935,51 @@ fn location(
                     conv.review(1, &text, &context, "add_header incompleto: se ignora");
                 }
             }
-            "limit_req" | "limit_conn" => conv.review(
+            "limit_req" => match parse_limit_req(&child.args, rate_zones) {
+                Ok((rate, per, burst, nodelay)) => {
+                    rule.rate_limit = Some((rate, per.clone(), burst));
+                    conv.done(
+                        1,
+                        &text,
+                        &context,
+                        format!(
+                            "[[listener.*.rules]].rate_limit (rate = {rate}, per = \"{per}\", burst = {}){}",
+                            burst.map_or_else(|| "rate".to_owned(), |value| value.to_string()),
+                            if nodelay {
+                                "; nodelay ya es el comportamiento (429 al agotar el cubo)"
+                            } else {
+                                ""
+                            }
+                        ),
+                    );
+                }
+                Err(reason) => conv.review(1, &text, &context, reason),
+            },
+            "limit_conn" => conv.review(
                 1,
                 &text,
                 &context,
-                "[[listener.*.rules]].rate_limit (rate/per/burst) por IP: transcríbalo a mano",
+                "[[listener.*.rules]].rate_limit no limita conexiones concurrentes: use listener.maxconn",
             ),
+            "rewrite" => match prefix_rewrite(&child.args, rule.path_prefix.as_deref()) {
+                Some(replacement) => {
+                    rule.rewrite_prefix = Some(replacement.clone());
+                    conv.done(
+                        1,
+                        &text,
+                        &context,
+                        format!(
+                            "[[listener.*.rules]].rewrite.path_prefix_rewrite = \"{replacement}\""
+                        ),
+                    );
+                }
+                None => conv.gap(
+                    1,
+                    &text,
+                    &context,
+                    "reescritura de URI arbitraria: solo [[listener.*.rules]].rewrite.path_prefix_rewrite",
+                ),
+            },
             "proxy_cache" => conv.review(
                 1,
                 &text,
@@ -5326,31 +5478,27 @@ mod tests {
     }
 
     #[test]
-    fn error_page_and_intercept_errors_become_a_listener_page() {
-        // B-N14: a server-level `error_page` covers every location, exactly
-        // EQProxy's listener scope; `proxy_intercept_errors on` also replaces
-        // a matching backend response.
+    fn error_page_is_reported_and_not_emitted() {
+        // nginx resolves the URI against `root`; EQProxy resolves `file`
+        // against the TOML directory. The importer cannot copy the asset, so
+        // emitting it would hand back a config `config validate` rejects.
         let source = "http {\n  server {\n    listen 80;\n    proxy_intercept_errors on;\n    error_page 502 503 =200 /errors/50x.html;\n    location / { proxy_pass http://app; }\n  }\n  upstream app { server 10.0.0.1:8080; }\n}\n";
         let outcome = super::super::convert(super::super::Source::Nginx, source)
-            .expect("error_page must convert");
+            .expect("error_page must be classified");
         assert!(
-            outcome.toml.contains("codes = [502, 503]"),
-            "every code of the directive must be kept:\n{}",
+            !outcome.toml.contains("error_pages"),
+            "no file page may be emitted:\n{}",
             outcome.toml
         );
         assert!(
-            outcome.toml.contains("status = 200") && outcome.toml.contains("intercept = true"),
-            "`=200` and proxy_intercept_errors must survive:\n{}",
-            outcome.toml
+            outcome.report.contains("no copia el fichero"),
+            "the report must say the file is not copied:\n{}",
+            outcome.report
         );
         assert!(
-            outcome.toml.contains("file = \"errors/50x.html\""),
-            "nginx's URI becomes a config-relative path:\n{}",
-            outcome.toml
-        );
-        assert!(
-            outcome.report.contains("no contra el root de nginx"),
-            "the root-vs-config-directory difference must be named:\n{}",
+            outcome.report.contains("codes = [502, 503]")
+                && outcome.report.contains("file = \"errors/50x.html\""),
+            "the report must keep codes and path:\n{}",
             outcome.report
         );
         let parsed = crate::parse_str(&outcome.toml, std::path::Path::new("nginx.conf"))
@@ -5373,22 +5521,24 @@ mod tests {
     }
 
     #[test]
-    fn later_error_page_codes_do_not_erase_the_other_codes_of_an_earlier_page() {
-        // nginx last-wins per code, not per directive: `error_page 500 /b`
-        // replaces 500 but 502 keeps the page from `error_page 500 502 /a`.
+    fn every_error_page_directive_is_reported() {
         let source = "http {\n  server {\n    listen 80;\n    error_page 500 502 /a.html;\n    error_page 500 /b.html;\n    location / { proxy_pass http://app; }\n  }\n  upstream app { server 10.0.0.1:8080; }\n}\n";
         let outcome = super::super::convert(super::super::Source::Nginx, source)
-            .expect("overlapping error pages must convert");
-        assert!(
-            outcome.toml.contains("codes = [502]") && outcome.toml.contains("file = \"a.html\""),
-            "502 must keep the first page:\n{}",
-            outcome.toml
-        );
-        assert!(
-            outcome.toml.contains("codes = [500]") && outcome.toml.contains("file = \"b.html\""),
-            "500 must take the later page:\n{}",
-            outcome.toml
-        );
+            .expect("error pages must be classified");
+        assert!(!outcome.toml.contains("error_pages"), "{}", outcome.toml);
+        for needle in [
+            "codes = [500, 502]",
+            "file = \"a.html\"",
+            "codes = [500]",
+            "file = \"b.html\"",
+            "no copia el fichero",
+        ] {
+            assert!(
+                outcome.report.contains(needle),
+                "missing {needle} in:\n{}",
+                outcome.report
+            );
+        }
         let parsed = crate::parse_str(&outcome.toml, std::path::Path::new("nginx.conf"))
             .expect("generated TOML parses");
         let check =
@@ -5607,29 +5757,28 @@ mod tests {
     }
 
     #[test]
-    fn secondary_error_pages_are_not_reported_as_listener_pages() {
+    fn every_vhost_error_page_is_reported_without_emitting_it() {
         let source = "http {\n  server {\n    listen 80 default_server;\n    server_name primary.example;\n    error_page 502 /primary.html;\n    proxy_intercept_errors on;\n    location / { proxy_pass http://127.0.0.1:9000; }\n  }\n  server {\n    listen 80;\n    server_name secondary.example;\n    error_page 503 /secondary.html;\n    proxy_intercept_errors on;\n    location / { proxy_pass http://127.0.0.1:9001; }\n  }\n}\n";
         let mut conv = Conv::new();
         super::convert(&mut conv, source, None).expect("convert");
         let toml = super::super::emit_toml(&conv);
         assert!(
-            toml.contains("file = \"primary.html\"") && !toml.contains("secondary.html"),
-            "only the default_server's listener page may be emitted:\n{toml}"
+            !toml.contains("error_pages"),
+            "no vhost page may be emitted:\n{toml}"
         );
-        let context = "server secondary.example";
         for directive in [
+            "error_page 502 /primary.html",
             "error_page 503 /secondary.html",
-            "proxy_intercept_errors on",
         ] {
             let note = conv
                 .notes
                 .iter()
-                .find(|note| note.context == context && note.directive == directive)
+                .find(|note| note.directive == directive)
                 .unwrap_or_else(|| panic!("missing classification for {directive}"));
-            assert_eq!(note.severity, Severity::Review, "{}", note.message);
+            assert_eq!(note.severity, Severity::Gap, "{}", note.message);
             assert!(
-                note.message.contains("no se aplica"),
-                "{directive} must say it is not applied: {}",
+                note.message.contains("no copia el fichero"),
+                "{directive} must name the missing asset: {}",
                 note.message
             );
         }
@@ -6011,5 +6160,26 @@ mod tests {
         assert!(!glob_match("*", ".hidden"));
         assert!(glob_match(".*", ".hidden"));
         assert!(glob_match("literal\\*.conf", "literal*.conf"));
+    }
+    #[test]
+    fn prefix_modifier_rewrite_and_rate_limit_translate() {
+        let source = "http {\n  limit_req_zone $binary_remote_addr zone=one:10m rate=1r/s;\n  server {\n    listen 80;\n    location ^~ /api/v1/ {\n      rewrite ^/api/v1/(.*)$ /api/$1 break;\n      limit_req zone=one burst=5;\n      proxy_pass http://127.0.0.1:9001;\n    }\n  }\n}\n";
+        let outcome = super::super::convert(super::super::Source::Nginx, source)
+            .expect("`^~`, the prefix rewrite and limit_req must convert");
+        let toml = &outcome.toml;
+        assert!(toml.contains("path_prefix = \"/api/v1/\""), "{toml}");
+        assert!(toml.contains("path_prefix_rewrite = \"/api/\""), "{toml}");
+        assert!(
+            toml.contains("rate_limit = { rate = 1, per = \"1s\", burst = 5 }"),
+            "{toml}"
+        );
+        assert!(
+            !outcome.report.contains("location por expresión regular"),
+            "^~ is a prefix, not a regex:\n{}",
+            outcome.report
+        );
+        let parsed = crate::parse_str(toml, std::path::Path::new("nginx.conf")).expect("parse");
+        let check = crate::validate::check(&parsed, toml, std::path::Path::new("nginx.conf"));
+        assert!(check.is_valid(), "{check:?}");
     }
 }

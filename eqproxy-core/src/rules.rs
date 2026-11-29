@@ -284,6 +284,8 @@ pub struct RuleSpec {
     pub path_prefix: Option<String>,
     /// Path regex.
     pub path_regex: Option<String>,
+    /// Path prefixes that exclude a request (`HAProxy` `!{ path_beg … }`).
+    pub not_path_prefix: Vec<String>,
     /// Accepted methods (empty = any).
     pub methods: Vec<String>,
     /// Header conditions (all must hold).
@@ -333,6 +335,7 @@ pub struct Rule {
     pub name: String,
     host: Option<HostMatch>,
     path: Option<PathMatch>,
+    not_path_prefix: Vec<String>,
     methods: Vec<String>,
     headers: Vec<(String, ValueMatch)>,
     cookies: Vec<(String, ValueMatch)>,
@@ -387,12 +390,26 @@ impl Rule {
                 "path_prefix = \"/v1/\" (pick exactly one path condition)",
             ));
         }
+        for (i, prefix) in spec.not_path_prefix.iter().enumerate() {
+            if prefix.is_empty()
+                || !prefix.starts_with('/')
+                || prefix.contains('*')
+                || prefix.len() > 4096
+            {
+                return Err(err(
+                    &format!("not_path_prefix[{i}]"),
+                    "must be a literal path prefix starting with '/' (no '*', max 4096 bytes)",
+                    "not_path_prefix = [\"/admin\"]",
+                ));
+            }
+        }
         let has_condition = spec.host.is_some()
             || spec.host_prefix.is_some()
             || spec.host_regex.is_some()
             || spec.path.is_some()
             || spec.path_prefix.is_some()
             || spec.path_regex.is_some()
+            || !spec.not_path_prefix.is_empty()
             || !spec.methods.is_empty()
             || !spec.headers.is_empty()
             || !spec.cookies.is_empty()
@@ -581,6 +598,7 @@ impl Rule {
             name: spec.name.clone(),
             host,
             path,
+            not_path_prefix: spec.not_path_prefix.clone(),
             methods,
             headers,
             cookies,
@@ -611,6 +629,13 @@ impl Rule {
         }
         if let Some(path) = &self.path
             && !path_matches(path, facts.path)
+        {
+            return false;
+        }
+        if self
+            .not_path_prefix
+            .iter()
+            .any(|prefix| facts.path.starts_with(prefix))
         {
             return false;
         }
@@ -722,6 +747,13 @@ impl Rule {
             if let Some(reason) = reason {
                 return Err(reason);
             }
+        }
+        if let Some(prefix) = self
+            .not_path_prefix
+            .iter()
+            .find(|prefix| facts.path.starts_with(prefix.as_str()))
+        {
+            return Err(format!("path: excluded by not_path_prefix {prefix:?}"));
         }
         if !self.methods.is_empty() && !self.methods.iter().any(|m| m == facts.method) {
             return Err(format!(
@@ -1127,6 +1159,27 @@ mod tests {
 
     fn compile(spec: &RuleSpec) -> Rule {
         Rule::compile(spec).expect("rule compiles")
+    }
+
+    #[test]
+    fn not_path_prefix_excludes_matching_paths() {
+        let rule = compile(&RuleSpec {
+            name: "canary".to_owned(),
+            host: Some("shop.example.com".to_owned()),
+            path_prefix: Some("/".to_owned()),
+            not_path_prefix: vec!["/admin".to_owned()],
+            ..RuleSpec::default()
+        });
+        assert!(rule.matches(&facts("GET", "shop.example.com", "/cart")));
+        assert!(!rule.matches(&facts("GET", "shop.example.com", "/admin")));
+        assert!(!rule.matches(&facts("GET", "shop.example.com", "/admin/users")));
+        assert!(
+            Rule::compile(&RuleSpec {
+                not_path_prefix: vec!["admin".to_owned()],
+                ..RuleSpec::default()
+            })
+            .is_err()
+        );
     }
 
     #[test]

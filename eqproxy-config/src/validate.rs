@@ -715,64 +715,119 @@ fn check_listener_endpoint(
         );
     }
 
-    // A listener needs one fallback: forward to a backend, or answer every
-    // otherwise-unmatched request with a local redirect. Backend sections
-    // themselves are checked in the backend loop below.
-    match (&listener.backend, &listener.redirect) {
-        (None, None) => err(
+    // A listener needs one fallback: forward to a backend, answer every
+    // otherwise-unmatched request with a local redirect, or serve a local
+    // default response. Backend sections are checked in the backend loop
+    // below.
+    if listener.backend.is_none()
+        && listener.redirect.is_none()
+        && listener.default_response.is_none()
+    {
+        err(
             field("backend"),
-            "the listener has no fallback: set backend or redirect".to_owned(),
-            "backend = \"api\" (or [listener.web.redirect] location = \"https://$host$request_uri\")"
-                .to_owned(),
+            "the listener has no fallback: set backend, redirect or default_response".to_owned(),
+            "backend = \"api\" (or [listener.web.redirect] location = \"https://$host$request_uri\", or [listener.web.default_response] status = 404)".to_owned(),
             &section,
-        ),
-        (Some(_), Some(_)) => err(
+        );
+    }
+    if listener.backend.is_some() && listener.redirect.is_some() {
+        err(
             field("redirect"),
             "`backend` and `redirect` are mutually exclusive: set only one fallback".to_owned(),
             "redirect = { location = \"https://$host$request_uri\" } (remove `backend`)".to_owned(),
             &section,
-        ),
-        (Some(backend), None) => {
-            if !config.backend.contains_key(backend) {
-                err(
-                    field("backend"),
-                    format!("backend \"{backend}\" does not exist"),
-                    format!(
-                        "backend = \"{backend}\" requires a [backend.{backend}] section with server = \"127.0.0.1:9000\""
-                    ),
-                    &section,
-                );
-            }
+        );
+    }
+    if listener.redirect.is_some() && listener.default_response.is_some() {
+        err(
+            field("default_response"),
+            "`redirect` and `default_response` are mutually exclusive: they are both the unmatched-request fallback".to_owned(),
+            "remove one of the two".to_owned(),
+            &section,
+        );
+    }
+    if let Some(backend) = &listener.backend
+        && !config.backend.contains_key(backend)
+    {
+        err(
+            field("backend"),
+            format!("backend \"{backend}\" does not exist"),
+            format!(
+                "backend = \"{backend}\" requires a [backend.{backend}] section with server = \"127.0.0.1:9000\""
+            ),
+            &section,
+        );
+    }
+    if let Some(redirect) = &listener.redirect {
+        if listener.mode != ListenerMode::Http {
+            err(
+                field("redirect"),
+                "a redirect fallback needs mode = \"http\"".to_owned(),
+                "mode = \"http\"".to_owned(),
+                &section,
+            );
         }
-        (None, Some(redirect)) => {
-            if listener.mode != ListenerMode::Http {
-                err(
-                    field("redirect"),
-                    "a redirect fallback needs mode = \"http\"".to_owned(),
-                    "mode = \"http\"".to_owned(),
-                    &section,
-                );
-            }
-            if let Some(status) = redirect.status
-                && !matches!(status, 301 | 302 | 303 | 307 | 308)
-            {
-                err(
-                    field("redirect.status"),
-                    format!(
-                        "redirect status {status} is not a redirect (301, 302, 303, 307, 308)"
-                    ),
-                    "status = 308".to_owned(),
-                    &section,
-                );
-            }
-            if let Err(cause) = validate_location(&redirect.location) {
-                err(
-                    field("redirect.location"),
-                    cause.to_string(),
-                    "location = \"https://$host$request_uri\"".to_owned(),
-                    &section,
-                );
-            }
+        if let Some(status) = redirect.status
+            && !matches!(status, 301 | 302 | 303 | 307 | 308)
+        {
+            err(
+                field("redirect.status"),
+                format!("redirect status {status} is not a redirect (301, 302, 303, 307, 308)"),
+                "status = 308".to_owned(),
+                &section,
+            );
+        }
+        if let Err(cause) = validate_location(&redirect.location) {
+            err(
+                field("redirect.location"),
+                cause.to_string(),
+                "location = \"https://$host$request_uri\"".to_owned(),
+                &section,
+            );
+        }
+    }
+    if let Some(default) = &listener.default_response {
+        if listener.mode != ListenerMode::Http {
+            err(
+                field("default_response"),
+                "a default response needs mode = \"http\"".to_owned(),
+                "mode = \"http\"".to_owned(),
+                &section,
+            );
+        }
+        if !(200..=599).contains(&default.status) {
+            err(
+                field("default_response.status"),
+                format!(
+                    "default_response.status = {} out of range (200-599)",
+                    default.status
+                ),
+                "status = 404".to_owned(),
+                &section,
+            );
+        }
+        if let Some(content_type) = &default.content_type
+            && content_type.bytes().any(|b| b < 0x20 || b == 0x7f)
+        {
+            err(
+                field("default_response.content_type"),
+                "content_type contains control characters".to_owned(),
+                "content_type = \"text/plain\"".to_owned(),
+                &section,
+            );
+        }
+        if let Some(body) = &default.body
+            && body.len() > MAX_LOCAL_RESPONSE_BYTES
+        {
+            err(
+                field("default_response.body"),
+                format!(
+                    "default_response.body is {} bytes (maximum {MAX_LOCAL_RESPONSE_BYTES})",
+                    body.len()
+                ),
+                "shorter body, or a backend for large payloads".to_owned(),
+                &section,
+            );
         }
     }
 
@@ -3137,6 +3192,7 @@ mod tests {
                     mode: ListenerMode::Tcp,
                     backend: Some("b0".to_owned()),
                     redirect: None,
+                    default_response: None,
                     maxconn: 1024,
                     connect_timeout: Duration::from_secs(5),
                     idle_timeout: Duration::from_secs(60),

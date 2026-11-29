@@ -928,6 +928,17 @@
           "type": "string",
           "default": "5000ms"
         },
+        "default_response": {
+          "description": "Response for requests that match no rule, instead of forwarding to the\nfallback backend (`http` only). The safe public-demo setting is a\n`404`: a catch-all backend that answers `200` to arbitrary paths can be\nmisclassified by abuse scanners. Coexists with `backend`; mutually\nexclusive with `redirect`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DirectResponseConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "error_pages": {
           "description": "Custom error pages (B-H15/B-E18/B-N14). `http` mode only.",
           "type": "array",
@@ -1484,6 +1495,14 @@
             "string",
             "null"
           ]
+        },
+        "not_path_prefix": {
+          "description": "Path prefixes that exclude a request (`HAProxy` `!{ path_beg … }`).",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
         },
         "path": {
           "description": "Exact path (query string excluded, case-sensitive).",

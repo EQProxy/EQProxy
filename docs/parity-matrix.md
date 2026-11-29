@@ -1,7 +1,8 @@
 # EQProxy parity matrix — v0.9.5 (reference scope)
 
 - Status: **complete classification** of the reference scope, reviewed
-  2026-11-11 against the v0.9.5 tree.
+  2026-11-11 against the v0.9.5 tree. The classification is unchanged through
+  **v0.10.1** ([release record](release-0.10.1.md)).
 - References: HAProxy **3.4.6 LTS** (primary) / 3.0.29, nginx **1.27.1**
   (the data plane shipped in the ingress-nginx controller image) and Envoy
   **API v3, v1.34.2** with a static bootstrap.

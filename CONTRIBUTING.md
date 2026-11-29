@@ -1,7 +1,7 @@
 # Contributing to EQProxy
 
-EQProxy is a reverse proxy and load balancer in Rust. It is pre-1.0: v0.10.0 is
-the latest published release (2026-11-17). Issues and pull requests are
+EQProxy is a reverse proxy and load balancer in Rust. It is pre-1.0: v0.10.1 is
+the latest published release (2026-11-28). Issues and pull requests are
 welcome; for a change that touches behaviour, configuration or the wire
 protocol, open an issue first so the scope can be agreed before code is
 written.

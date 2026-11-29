@@ -5,6 +5,10 @@ records the exact sequence, what is already true, and what was **not** executed
 in this turn. Do not recreate or move the `v0.9.4` tag without an explicit owner
 decision.
 
+> **Historical record — not the current release.** This runbook documents the
+> `v0.9.4` cut and is kept as published. Current release:
+> [v0.10.1](release-0.10.1.md) ([production verdict](production-verdict.md)).
+
 ## 1. Verified state
 
 | Fact | Value |

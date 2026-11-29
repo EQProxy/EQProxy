@@ -1,6 +1,10 @@
 # Semantics, limits and what EQProxy does NOT do
 
-**Status:** public behaviour reference (v0.9.5, revised 2026-11-11). Every claim on
+**Status:** public behaviour reference. Last reviewed against v0.9.5 on
+2026-11-11; the v0.10.x changes — SNI/`Host` agreement, hop-by-hop
+sanitisation, the stream and rate-limit ceilings and the cache entry budget —
+are recorded in the [v0.10.1 release record](release-0.10.1.md) and the ADRs it
+cites. Every claim on
 this page comes from [SPEC.md](../SPEC.md), an accepted ADR or a repository
 test; when a figure is a design target rather than a measurement, the page says
 so. It does not announce compatibility: the SPEC sentence still stands —

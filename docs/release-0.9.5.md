@@ -2,6 +2,10 @@
 
 Language: **English**.
 
+> **Historical record — not the current release.** This page documents the
+> `v0.9.5` cut and is kept as published. Current release: [v0.10.1](release-0.10.1.md)
+> ([production verdict](production-verdict.md)).
+
 **What this page answers:** what the `v0.9.5` tag contains, which gates ran on
 that tagged tree, what was published on 2026-11-12 and with which evidence, and
 what remains outside the tag.

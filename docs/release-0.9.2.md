@@ -2,6 +2,10 @@
 
 Language: **English**.
 
+> **Historical record — not the current release.** This page documents the
+> `v0.9.2` cut and is kept as published. Current release: [v0.10.1](release-0.10.1.md)
+> ([production verdict](production-verdict.md)).
+
 **What this page answers:** what `v0.9.2` published, from which commit and run,
 with which assets and which image digests, and what the local preparation
 before the tag proved or failed to prove. The first four sections are

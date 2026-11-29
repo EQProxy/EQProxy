@@ -2,6 +2,11 @@
 
 Language: **English** (public documentation).
 
+> **Historical record (2026-11-07).** This page documents the registry
+> migration as it was executed; it does not describe the current release.
+> Current release: [v0.10.1](release-0.10.1.md), published to
+> `ghcr.io/eqproxy/eqproxy` and `exyonq/eqproxy`.
+
 Status: **package copy and historical-tag archive executed and verified;
 release workflow committed on `harden`, remaining current documentation
 pending** (2026-11-07). The new package exists, is public, is linked to

@@ -2,6 +2,10 @@
 
 Language: **English**.
 
+> **Historical record — not the current release.** This page documents the
+> `v0.9.1` cut and is kept as published. Current release: [v0.10.1](release-0.10.1.md)
+> ([production verdict](production-verdict.md)).
+
 **What this page answers:** what had to be true before the `v0.9.1` tag was
 pushed, what the pipeline did with it, and how the published artifacts were
 verified afterwards. The cut is **published**: run

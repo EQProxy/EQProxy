@@ -75,7 +75,7 @@ Last reviewed 2026-11-28 against the `release/v0.9.5` tree at `2ba60d6`, the
 
 ## Limits of the evidence
 
-- The migration matrix is **13 declared cases × 5 implementations = 65/65**,
+- The migration matrix is **14 declared cases × 5 implementations = 70/70**,
   not a proof for arbitrary configurations
   ([method and limits](docs/migration/README.md)).
 - The differential corpus covers declared shared semantics; a green corpus is

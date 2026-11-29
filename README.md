@@ -6,9 +6,9 @@ EQProxy — the reverse proxy and load balancer that imports your HAProxy and ng
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](LICENSE-MIT)
 ![Status](https://img.shields.io/badge/status-pre--1.0-orange)
 
-**65/65 migration checks** against HAProxy 3.4.6, nginx, ingress-nginx and
+**70/70 migration checks** against HAProxy 3.4.6, nginx, ingress-nginx and
 static Envoy 1.34.2 · **31/31** differential cases · **the full workspace
-suite** green — 884 tests, 0 failed, 2 declared `#[ignore]` Docker harnesses —
+suite** green — 931 tests, 0 failed, 3 declared `#[ignore]` harnesses —
 and a single static Linux binary (musl).
 
 ```bash
@@ -41,8 +41,8 @@ converter refuses what it cannot map and says so.
 
 **The translation is proven, not claimed.** A Rust harness starts the four
 originals in containers and the `eqproxy` binary natively, all in front of the
-same five echo backends, sends 13 routing cases to each and asserts identical
-status, body and headers: **65/65** checks. The differential corpus adds
+same five echo backends, sends 14 routing cases to each and asserts identical
+status, body and headers: **70/70** checks. The differential corpus adds
 **31/31** cases — routing, header actions, compression, the response cache, an
 error page, TLS and one framing limit — with the single documented HAProxy
 exclusion named in the corpus.
@@ -54,10 +54,11 @@ JSON Schema for editor completion; `doctor` and the
 
 ## Status
 
-**v0.10.1 · pre-1.0 · not production-ready.** The test suite is green — 917
-tests on macOS arm64 and 918 on Linux amd64 and arm64, 0 failed, 3 declared
-`#[ignore]`/resource harnesses, 42 result blocks — across real HTTP/1.1,
-HTTP/2 and HTTP/3 dataplanes, but no users outside the author yet. The
+**v0.10.1 · pre-1.0 · not production-ready.** At the tag the suite is green —
+917 tests on macOS arm64 and 918 on Linux amd64 and arm64, 0 failed, 3 declared
+`#[ignore]`/resource harnesses, 42 result blocks — and the current `main` tree
+measures 931 passed, 0 failed, 3 ignored (macOS arm64, 2026-11-29), across real
+HTTP/1.1, HTTP/2 and HTTP/3 dataplanes, but no users outside the author yet. The
 published artifact is `v0.10.1` ([release record](docs/release-0.10.1.md)).
 Try it on a staging config and tell me what breaks:
 [KNOWN_GAPS.md](KNOWN_GAPS.md) · [open an issue](https://github.com/EQProxy/EQProxy/issues).
@@ -137,7 +138,8 @@ meaningful when the container is started with `run --config …`.
 
 | Document | Contents |
 |---|---|
-| [Migration matrix](docs/migration/README.md) | 65/65: four real source configs and their translation |
+| [Documentation index](docs/README.md) | Current release, reference pages and dated release records |
+| [Migration matrix](docs/migration/README.md) | 70/70: four real source configs and their translation |
 | [Differential corpus](docs/differential-corpus.md) | 31/31 against HAProxy, nginx, ingress-nginx, Envoy |
 | [SPEC.md](SPEC.md) · [THREAT_MODEL.md](THREAT_MODEL.md) | Goals, architecture, non-protections |
 | [docs/semantics.md](docs/semantics.md) | Per-feature semantics, limits and what EQProxy does **not** do |
@@ -152,7 +154,7 @@ The long version — every capability, the release that introduced it and the ra
 evidence behind each number — is in
 [docs/parity-and-evidence.md](docs/parity-and-evidence.md). The headline gates:
 
-- **Migration:** 65/65 checks (13 cases × 5 implementations) against HAProxy
+- **Migration:** 70/70 checks (14 cases × 5 implementations) against HAProxy
   3.4.6, operator nginx, ingress-nginx and static Envoy 1.34.2.
 - **Differential:** 31/31 cases, all four columns asserted, with one
   documented HAProxy exclusion on the duplicate `Content-Length` case.

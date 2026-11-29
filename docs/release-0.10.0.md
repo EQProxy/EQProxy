@@ -2,6 +2,10 @@
 
 Language: **English**.
 
+> **Historical record — not the current release.** This page documents the
+> `v0.10.0` cut and is kept as published. Current release: [v0.10.1](release-0.10.1.md)
+> ([production verdict](production-verdict.md)).
+
 **What this page answers:** why this release is **0.10.0** and not the 0.9.6
 patch it started as, which part of the public API forces that step, which gates
 actually ran on this tree, and what was published from it. Every published

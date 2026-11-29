@@ -2,6 +2,10 @@
 
 Language: **English**.
 
+> **Historical record — not the current release.** This page documents the
+> `v0.8.5` cut and is kept as published. Current release: [v0.10.1](release-0.10.1.md)
+> ([production verdict](production-verdict.md)).
+
 **What this page answers:** what must be true before the `v0.8.5` tag is
 pushed, what the pipeline does with it, and how the published artifacts are
 verified afterwards.It is a procedure, and it has been executed for `v0.8.5`: the local gates of

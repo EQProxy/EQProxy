@@ -26,6 +26,7 @@ install. The current artifact is the one linked above and in the root
 | [equivalences.md](equivalences.md) | Native filters and their EQProxy mapping |
 | [production-verdict.md](production-verdict.md) | Executed vs. still unproven for the current release |
 | [public-deployment.md](public-deployment.md) | Public IP checklist and the safe default-404 demo |
+| [caddy-migration.md](caddy-migration.md) | From Caddy to EQProxy: the four differences and the migration loop |
 | [rust-audit-runbook.md](rust-audit-runbook.md) | Static-audit gate procedure |
 | [adr/](adr/) | One design decision per file |
 | [evidence/](evidence/) | The raw runs behind every number |

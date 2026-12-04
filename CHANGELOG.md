@@ -38,7 +38,10 @@ Fixed); versions are `vMAJOR.MINOR.PATCH` git tags.
   their paths), and Caddy's native JSON (`caddy adapt`) imports
   `reverse_proxy` and `static_response`/redirect with the same IR and
   validation. Scope and staged plan:
-  [ADR-0056](docs/adr/0056-caddy-importer-scope.md).
+  [ADR-0056](docs/adr/0056-caddy-importer-scope.md); the operator-facing
+  differences and migration loop are in
+  [Caddy migration](docs/caddy-migration.md), with the real Caddy differential
+  in [the v0.10.2 evidence](docs/evidence/v0102-caddy-differential.md).
 
 ### Fixed
 

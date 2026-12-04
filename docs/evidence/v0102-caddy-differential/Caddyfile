@@ -1,0 +1,31 @@
+:28080 {
+	handle /api/* {
+		reverse_proxy 127.0.0.1:19001
+	}
+	handle /app/* {
+		reverse_proxy 127.0.0.1:19002
+	}
+	redir /old /new 308
+	reverse_proxy 127.0.0.1:19000
+}
+:28081 {
+	map {host} {tier} {
+		vip.example.com vip
+		default free
+	}
+	@vip expression {tier} == "vip"
+	reverse_proxy @vip 127.0.0.1:19001
+	reverse_proxy 127.0.0.1:19000
+}
+:28082 {
+	header X-Color blue
+	reverse_proxy 127.0.0.1:19000
+}
+:28083 {
+	rewrite /old /new
+	reverse_proxy 127.0.0.1:19003
+}
+:28084 {
+	root * /srv
+	file_server
+}

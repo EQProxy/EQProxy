@@ -1,0 +1,80 @@
+# Generado por `eqproxy config import`.
+# Revise el informe de conversión antes de usarlo en producción.
+schema_version = 1
+
+[backend.caddy_127_0_0_1_19000]
+server = "127.0.0.1:19000"
+
+[backend.caddy_127_0_0_1_19000_2]
+server = "127.0.0.1:19000"
+
+[backend.caddy_127_0_0_1_19000_3]
+server = "127.0.0.1:19000"
+
+[backend.caddy_127_0_0_1_19001]
+server = "127.0.0.1:19001"
+
+[backend.caddy_127_0_0_1_19001_2]
+server = "127.0.0.1:19001"
+
+[backend.caddy_127_0_0_1_19002]
+server = "127.0.0.1:19002"
+
+[backend.caddy_127_0_0_1_19003]
+server = "127.0.0.1:19003"
+
+[maps.tier]
+entries = { "vip.example.com" = "vip" }
+default = "free"
+
+[listener.caddy_0_0_0_0_28090]
+listen = "0.0.0.0:28090"
+mode = "http"
+backend = "caddy_127_0_0_1_19000"
+
+[[listener.caddy_0_0_0_0_28090.rules]]
+name = "site__28090__l_nea_1_1_redirect_0_0"
+path = "/old"
+redirect = { status = 308, location = "/new" }
+
+[[listener.caddy_0_0_0_0_28090.rules]]
+name = "site__28090__l_nea_1_1_rule_1_0"
+use_backend = "caddy_127_0_0_1_19001"
+path_prefix = "/api/"
+
+[[listener.caddy_0_0_0_0_28090.rules]]
+name = "site__28090__l_nea_1_1_rule_2_0"
+use_backend = "caddy_127_0_0_1_19002"
+path_prefix = "/app/"
+
+[listener.caddy_0_0_0_0_28091]
+listen = "0.0.0.0:28091"
+mode = "http"
+backend = "caddy_127_0_0_1_19000_2"
+
+[[listener.caddy_0_0_0_0_28091.rules]]
+name = "site__28091__l_nea_11_1_rule_0_0"
+use_backend = "caddy_127_0_0_1_19001_2"
+map = { name = "tier", key = "host", equals = "vip" }
+
+[listener.caddy_0_0_0_0_28092]
+listen = "0.0.0.0:28092"
+mode = "http"
+backend = "caddy_127_0_0_1_19000_3"
+
+[[listener.caddy_0_0_0_0_28092.rules]]
+name = "site__28092__l_nea_20_1_header_0_0"
+use_backend = "caddy_127_0_0_1_19000_3"
+path_prefix = "/"
+response_headers = [{ name = "X-Color", value = "blue" }]
+
+[listener.caddy_0_0_0_0_28093]
+listen = "0.0.0.0:28093"
+mode = "http"
+backend = "caddy_127_0_0_1_19003"
+
+[[listener.caddy_0_0_0_0_28093.rules]]
+name = "site__28093__l_nea_24_1_rewrite_0_0"
+use_backend = "caddy_127_0_0_1_19003"
+path_prefix = "/old"
+rewrite = { path_prefix_rewrite = "/new" }

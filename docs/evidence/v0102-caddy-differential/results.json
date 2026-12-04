@@ -1,0 +1,186 @@
+{
+  "cases": [
+    {
+      "case": "handle_api",
+      "path": "/api/x",
+      "host": "any.example",
+      "caddy": {
+        "status": 200,
+        "location": null,
+        "x_color": null,
+        "x_origin": "B",
+        "body": "B:/api/x"
+      },
+      "eqproxy": {
+        "status": 200,
+        "location": null,
+        "x_color": null,
+        "x_origin": "B",
+        "body": "B:/api/x"
+      },
+      "equal": true
+    },
+    {
+      "case": "handle_app",
+      "path": "/app/x",
+      "host": "any.example",
+      "caddy": {
+        "status": 200,
+        "location": null,
+        "x_color": null,
+        "x_origin": "C",
+        "body": "C:/app/x"
+      },
+      "eqproxy": {
+        "status": 200,
+        "location": null,
+        "x_color": null,
+        "x_origin": "C",
+        "body": "C:/app/x"
+      },
+      "equal": true
+    },
+    {
+      "case": "redirect_308",
+      "path": "/old",
+      "host": "any.example",
+      "caddy": {
+        "status": 308,
+        "location": "/new",
+        "x_color": null,
+        "x_origin": null,
+        "body": ""
+      },
+      "eqproxy": {
+        "status": 308,
+        "location": "/new",
+        "x_color": null,
+        "x_origin": null,
+        "body": ""
+      },
+      "equal": true
+    },
+    {
+      "case": "fallback",
+      "path": "/other",
+      "host": "any.example",
+      "caddy": {
+        "status": 200,
+        "location": null,
+        "x_color": null,
+        "x_origin": "A",
+        "body": "A:/other"
+      },
+      "eqproxy": {
+        "status": 200,
+        "location": null,
+        "x_color": null,
+        "x_origin": "A",
+        "body": "A:/other"
+      },
+      "equal": true
+    },
+    {
+      "case": "map_vip",
+      "path": "/x",
+      "host": "vip.example.com",
+      "caddy": {
+        "status": 200,
+        "location": null,
+        "x_color": null,
+        "x_origin": "B",
+        "body": "B:/x"
+      },
+      "eqproxy": {
+        "status": 200,
+        "location": null,
+        "x_color": null,
+        "x_origin": "B",
+        "body": "B:/x"
+      },
+      "equal": true
+    },
+    {
+      "case": "map_free",
+      "path": "/x",
+      "host": "other.example.com",
+      "caddy": {
+        "status": 200,
+        "location": null,
+        "x_color": null,
+        "x_origin": "A",
+        "body": "A:/x"
+      },
+      "eqproxy": {
+        "status": 200,
+        "location": null,
+        "x_color": null,
+        "x_origin": "A",
+        "body": "A:/x"
+      },
+      "equal": true
+    },
+    {
+      "case": "header",
+      "path": "/x",
+      "host": "any.example",
+      "caddy": {
+        "status": 200,
+        "location": null,
+        "x_color": "blue",
+        "x_origin": "A",
+        "body": "A:/x"
+      },
+      "eqproxy": {
+        "status": 200,
+        "location": null,
+        "x_color": "blue",
+        "x_origin": "A",
+        "body": "A:/x"
+      },
+      "equal": true
+    },
+    {
+      "case": "rewrite_exact",
+      "path": "/old",
+      "host": "any.example",
+      "caddy": {
+        "status": 200,
+        "location": null,
+        "x_color": null,
+        "x_origin": "D",
+        "body": "D:/new"
+      },
+      "eqproxy": {
+        "status": 200,
+        "location": null,
+        "x_color": null,
+        "x_origin": "D",
+        "body": "D:/new"
+      },
+      "equal": true
+    },
+    {
+      "case": "rewrite_prefix",
+      "path": "/old/x",
+      "host": "any.example",
+      "caddy": {
+        "status": 200,
+        "location": null,
+        "x_color": null,
+        "x_origin": "D",
+        "body": "D:/old/x"
+      },
+      "eqproxy": {
+        "status": 200,
+        "location": null,
+        "x_color": null,
+        "x_origin": "D",
+        "body": "D:/new/x"
+      },
+      "equal": false
+    }
+  ],
+  "compared": 9,
+  "equal": 8
+}

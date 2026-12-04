@@ -41,7 +41,7 @@ reviewed with what changes. No silent `round_robin` is emitted.
 What to do: declare `lb_policy round_robin`/`least_conn` if that is what you
 want, or keep the review and accept a different distribution. Tests:
 `lb_policies_are_translated_or_reviewed_with_the_change`,
-`numeric_map_in_a_redir_becomes_one_rule_per_value`.
+`least_conn_maps_and_random_is_reviewed`.
 
 ## 3. Dynamic upstreams have no equivalent
 

@@ -30,9 +30,15 @@ Fixed); versions are `vMAJOR.MINOR.PATCH` git tags.
   and `Location` (placeholders `{uri}`/`{path}`/`{host}`), an exact `rewrite`
   is approximated as a prefix with a review, and `file_server`/`root`/
   `try_files`/`php_fastcgi` reject the site **without partial TOML**. `map`
-  with string equality becomes `[maps.*]` plus a rule condition; a numeric map
-  in `redir` is reviewed with Caddy's known 500 and omitted. Scope and staged
-  plan: [ADR-0056](docs/adr/0056-caddy-importer-scope.md).
+  with string equality becomes `[maps.*]` plus a rule condition; several
+  destinations become several maps, and a map used in a `redir` status,
+  `Location` or response header is expanded into one rule per value (no
+  runtime string substitution). The three `tls` forms are classified (ACME/
+  `internal`/`on_demand` rejected, certificate files reviewed without copying
+  their paths), and Caddy's native JSON (`caddy adapt`) imports
+  `reverse_proxy` and `static_response`/redirect with the same IR and
+  validation. Scope and staged plan:
+  [ADR-0056](docs/adr/0056-caddy-importer-scope.md).
 
 ### Fixed
 

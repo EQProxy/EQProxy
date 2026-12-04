@@ -335,11 +335,16 @@ use_backend = "caddy_127_0_0_1_9001"
 ```
 
 Supported sources are `{host}`, `{path}`, `{method}`, `{remote_host}` and
-`{http.request.header.X}`; exactly one destination and one value per entry.
-Several destinations, several outputs or an expression other than
-`{var} == "value"` are refused with the reason.
+`{http.request.header.X}`. A map may declare several destinations; each entry
+then supplies one value per destination and each destination becomes its own
+`[maps.*]`. An expression other than `{var} == "value"` is refused with the
+reason.
 
-### The numeric case
+### The numeric and URL cases
+
+A map used in a `redir` status or `Location` is **expanded into one rule per
+value**, with the map's source turned into a rule condition (host, path, method
+or header) and the default last as a `/` catch-all:
 
 ```caddyfile
 map {host} {code} {
@@ -349,28 +354,82 @@ map {host} {code} {
 redir https://example.com{uri} {code}
 ```
 
-The import succeeds (the site still has its proxy) but the report says:
+```toml
+# two [[listener.*.rules]]: host = "example.com" -> 301,
+# path_prefix = "/" -> 302; both with location = "https://example.com$request_uri"
+```
 
-> Caddy documenta la conversión de strings «cuando es posible», pero `redir`
-> recibe el código como string y devuelve 500; EQProxy no resuelve `{code}` a
-> un código de estado en runtime — fija el código o usa una regla por valor
-> (C-09).
-
-The broken `redir` is **not emitted**, and `[maps.code]` is dropped because no
-rule references it (an unused map would fail validation). A map used in the
-`Location` is reviewed and the redirection omitted for the same reason.
-
+The report says `map {code} expandido en 2 regla(s) de redirección`; the map
+table itself is dropped because the rules use literals. A map in the `Location`
+(`redir {dest}{uri}`) expands the same way, so URL substitution is real rather
+than reviewed. Two different maps in one redir, or a map source that would need
+to AND with an existing host/path condition, are reviewed instead of guessed.
 ### Real traffic
 
 | Request | Host | Response |
 |---|---|---|
 | `GET /x` | `vip.example.com` | **B** (`map` → `tier=vip`, rule `@vip`) |
 | `GET /x` | `other.example.com` | **A** (rule falls through to the catch-all proxy) |
-| `GET /x` on the numeric-map site | `other.example.com` | **A** from the fallback proxy; no 500 and no emitted `redir` |
+| `GET /x` on the numeric-map site | `other.example.com` | **302** to `https://example.com/x` (the map default value) |
+| `GET /x` with `header X-Color {color}` | `a.example` | response header **`X-Color: red`** |
+| `GET /x` with the same header | `other.example` | response header **`X-Color: blue`** |
 
 Tests: `map_expression_becomes_a_map_condition`,
-`numeric_map_in_a_redir_is_reviewed_not_emitted` and the CLI E2E
+`numeric_map_in_a_redir_becomes_one_rule_per_value`,
+`map_in_a_redir_location_is_expanded_per_entry`,
+`map_in_a_response_header_is_expanded_per_entry`,
+`multiple_map_outputs_become_multiple_maps` and the CLI E2E
 `imported_caddy_map_expression_routes_by_host`.
 
-**Limits:** only `==` string equality; a map value cannot be substituted into
-a URL, header or status code; numeric destinations are reviewed and omitted.
+**Limits:** only `==` string equality; URL, status and a simple response header
+are expanded per value, but two different maps in one directive are reviewed
+instead of composed; a map source cannot AND with an existing host/path
+matcher; `header` supports one `field value` per site (no delete/add/blocks).
+
+## 10. C-10 — the three `tls` forms (2026-12-04)
+
+| Caddy | Veredicto | Motivo |
+|---|---|---|
+| `tls internal` / `tls` (automatic HTTPS) | rejected | EQProxy does not issue or renew certificates |
+| `tls { on_demand }` | rejected | the certificate is obtained during the handshake |
+| `tls cert.pem key.pem` | review | the certificate paths are **never copied** into the TOML |
+
+```console
+$ cargo test -p eqproxy-config --lib import::caddy
+test import::caddy::tests::tls_forms_are_classified_without_copying_paths ... ok
+```
+
+The test asserts the three reasons, that `on_demand` is named explicitly, and
+that neither `/etc/caddy/cert.pem` nor `key.pem` appears in the generated TOML.
+The listener is emitted in cleartext with the existing TLS review; the
+operator supplies `[listener.*.tls]` with the final paths.
+
+## 11. C-11 — native JSON (2026-12-04)
+
+`eqproxy config import --from caddy` now dispatches a document starting with
+`{` to the JSON adapter. It reads `apps.http.servers.*.listen` and the
+effective `routes` order:
+
+| JSON | EQProxy |
+|---|---|
+| `listen: [":8087"]` | listener `0.0.0.0:8087` |
+| `handler: "reverse_proxy"` + `upstreams[].dial` | backend + rule/fallback |
+| `static_response` with `Location` | `redirect` with its `status_code` |
+| `static_response` with `body` | `direct_response` |
+
+```console
+$ ./target/debug/eqproxy config import --from caddy --input json.json …
+import: … 1 converted, 0 degraded, 0 with notes, 0 rejected
+$ ./target/debug/eqproxy config validate --config json.toml
+config OK: 1 listener(s), 1 backend(s)
+```
+
+Tests: `json_reverse_proxy_is_equivalent_to_the_caddyfile` (the same listener,
+backend and server from the Caddyfile and its `caddy adapt` JSON),
+`json_redirect_and_direct_response_are_converted`, and
+`json_unknown_handler_is_rejected_with_the_reason`.
+
+**Limits:** this slice covers `reverse_proxy` and `static_response`
+(redirect/direct). JSON `headers`, full `rewrite`, TLS/ACME and other handlers
+are rejected or reviewed with the reason; a JSON site with only local
+responses still needs a reverse_proxy fallback for the listener.

@@ -9,13 +9,16 @@
 //! by [`Conv`] as review or rejected with the reason — a walked directive that
 //! produced no classification is an error, exactly as in the other importers.
 //!
-//! Matchers, the `handle`/`route` ordering of C-07, `redir`/`rewrite` of C-08
-//! and `map` with string equality (C-09) are implemented. Not in this slice
-//! (declared, not silently skipped): `respond`, numeric map destinations, the
-//! certificate forms of `tls` (C-10), the native JSON (C-11), globals and
-//! placeholders beyond `auto_https` (C-12).
+//! Matchers, the `handle`/`route` ordering of C-07, `redir`/`rewrite` of C-08,
+//! `map` with string equality and value expansion (C-09), the three `tls`
+//! forms (C-10) and the native JSON for `reverse_proxy`/`static_response`
+//! (C-11) are implemented. Not in this slice (declared, not silently
+//! skipped): `respond`, globals and placeholders beyond `auto_https` (C-12).
 
 use super::{Affinity, Backend, BackendTls, Conv, HealthCheck, ImportError, Listener, Server};
+
+#[path = "caddy_json.rs"]
+mod caddy_json;
 
 /// One lexical token. `Newline` is significant: it ends a directive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -485,6 +488,9 @@ impl Parser {
 
 /// Converts a Caddyfile into the shared IR.
 pub(super) fn convert(conv: &mut Conv, text: &str) -> Result<(), ImportError> {
+    if text.trim_start().starts_with('{') {
+        return caddy_json::convert(conv, text);
+    }
     let ast = Parser::new(lex(text)?).parse()?;
     let mut auto_https_off = false;
     for directive in &ast.global {
@@ -688,16 +694,61 @@ fn collect_maps(
             continue;
         }
         let before = conv.notes.len();
-        let [source, destination] = directive.args.as_slice() else {
-            conv.reject(
-                1,
-                format!("map {}", directive.args.join(" ")),
-                context,
-                "sintaxis esperada: map <fuente> <destino> { ... } (una sola salida) (C-09)",
-            );
+        let Some(source) = directive.args.first() else {
+            conv.reject(1, "map", context, "map necesita fuente y destinos (C-09)");
             conv.touch("map", context, before)?;
             continue;
         };
+        let destinations = &directive.args[1..];
+        if destinations.is_empty() {
+            conv.reject(
+                1,
+                format!("map {source}"),
+                context,
+                "map necesita al menos un destino `{variable}` (C-09)",
+            );
+            conv.touch("map", context, before)?;
+            continue;
+        }
+        let mut variables = Vec::new();
+        let mut invalid = false;
+        for destination in destinations {
+            let Some(variable) = destination
+                .strip_prefix('{')
+                .and_then(|value| value.strip_suffix('}'))
+            else {
+                conv.reject(
+                    1,
+                    format!("map {source} {destination}"),
+                    context,
+                    "cada destino del map debe ser un placeholder `{nombre}` (C-09)",
+                );
+                invalid = true;
+                break;
+            };
+            let name = super::sanitize_name(variable);
+            if name.is_empty()
+                || conv.maps.contains_key(&name)
+                || sources.contains_key(variable)
+                || variables
+                    .iter()
+                    .any(|(existing, _): &(String, String)| existing == variable)
+            {
+                conv.reject(
+                    1,
+                    format!("map {source} {destination}"),
+                    context,
+                    format!("el map «{variable}» no tiene un nombre único y no vacío (C-09)"),
+                );
+                invalid = true;
+                break;
+            }
+            variables.push((variable.to_owned(), name));
+        }
+        if invalid {
+            conv.touch("map", context, before)?;
+            continue;
+        }
         let (key, header) = match map_key_source(source) {
             Ok(source) => source,
             Err(reason) => {
@@ -706,99 +757,82 @@ fn collect_maps(
                 continue;
             }
         };
-        let variable = destination
-            .strip_prefix('{')
-            .and_then(|value| value.strip_suffix('}'));
-        let Some(variable) = variable else {
-            conv.reject(
-                1,
-                format!("map {source} {destination}"),
-                context,
-                "el destino del map debe ser un placeholder `{nombre}` (C-09)",
-            );
-            conv.touch("map", context, before)?;
-            continue;
-        };
-        let name = super::sanitize_name(variable);
-        if name.is_empty() {
-            conv.reject(
-                1,
-                format!("map {source} {destination}"),
-                context,
-                "el nombre de salida del map queda vacío al sanearlo (C-09)",
-            );
-            conv.touch("map", context, before)?;
-            continue;
-        }
-        if conv.maps.contains_key(&name) || sources.contains_key(variable) {
-            conv.reject(
-                1,
-                format!("map {source} {destination}"),
-                context,
-                format!("el map «{variable}» ya está definido; renómbralo (C-09)"),
-            );
-            conv.touch("map", context, before)?;
-            continue;
-        }
         let Some(block) = &directive.block else {
             conv.reject(
                 1,
-                format!("map {source} {destination}"),
+                format!("map {source}"),
                 context,
                 "un map necesita un bloque con las entradas (C-09)",
             );
             conv.touch("map", context, before)?;
             continue;
         };
-        let mut entries = std::collections::BTreeMap::new();
-        let mut default = None;
-        let mut valid = true;
+        let outputs = variables.len();
+        let mut entries: Vec<std::collections::BTreeMap<String, String>> =
+            vec![std::collections::BTreeMap::new(); outputs];
+        let mut defaults: Vec<Option<String>> = vec![None; outputs];
         for entry in block {
             if entry.name == "default" {
-                if entry.args.len() != 1 || default.is_some() {
+                if entry.args.len() != outputs || defaults.iter().any(Option::is_some) {
                     conv.reject(
                         1,
                         "map default",
                         context,
-                        "`default` espera un único valor y puede aparecer una sola vez (C-09)",
+                        "`default` espera un valor por destino y puede aparecer una sola vez (C-09)",
                     );
-                    valid = false;
+                    invalid = true;
                     break;
                 }
-                default = Some(entry.args[0].clone());
+                for (index, value) in entry.args.iter().enumerate() {
+                    defaults[index] = Some(value.clone());
+                }
                 continue;
             }
-            if entry.args.len() != 1 {
+            if entry.args.len() != outputs {
                 conv.reject(
                     1,
                     format!("map {}", entry.name),
                     context,
-                    "cada entrada del map debe tener un único valor de salida; varias salidas necesitan varios maps (C-09)",
+                    "cada entrada del map necesita un valor por destino (C-09)",
                 );
-                valid = false;
+                invalid = true;
                 break;
             }
-            entries.insert(entry.name.clone(), entry.args[0].clone());
+            for (index, value) in entry.args.iter().enumerate() {
+                entries[index].insert(entry.name.clone(), value.clone());
+            }
         }
-        if !valid {
+        if invalid {
             conv.touch("map", context, before)?;
             continue;
         }
-        conv.maps
-            .insert(name.clone(), super::MapIr { entries, default });
-        sources.insert(
-            variable.to_owned(),
-            MapSource {
-                name: name.clone(),
-                key,
-                header,
-            },
-        );
+        let mut names = Vec::new();
+        for (index, (variable, name)) in variables.into_iter().enumerate() {
+            conv.maps.insert(
+                name.clone(),
+                super::MapIr {
+                    entries: entries[index].clone(),
+                    default: defaults[index].clone(),
+                },
+            );
+            sources.insert(
+                variable,
+                MapSource {
+                    name: name.clone(),
+                    key: key.clone(),
+                    header: header.clone(),
+                },
+            );
+            names.push(name);
+        }
         conv.done(
             1,
-            format!("map {source} {destination}"),
+            format!("map {source} {}", destinations.join(" ")),
             context,
-            format!("[maps.{name}] con las entradas del bloque"),
+            format!(
+                "[maps.{}] con las entradas del bloque",
+                names.join("], [maps.")
+            ),
         );
         conv.touch("map", context, before)?;
     }
@@ -1356,6 +1390,7 @@ fn convert_site(conv: &mut Conv, site: &Site, auto_https_off: bool) -> Result<()
     let mut default_backend: Option<String> = None;
     let mut default_redirect: Option<(Option<u16>, String)> = None;
     let mut pending_rewrites: Vec<(Matcher, String)> = Vec::new();
+    let mut pending_headers: Vec<HeaderPlan> = Vec::new();
     let mut plans: Vec<RulePlan> = Vec::new();
     let mut compression_gzip = false;
     let mut tls_review = false;
@@ -1426,6 +1461,16 @@ fn convert_site(conv: &mut Conv, site: &Site, auto_https_off: bool) -> Result<()
                     &matchers,
                     &context,
                     &mut pending_rewrites,
+                    &mut blocked,
+                )?;
+            }
+            "header" => {
+                collect_header(
+                    conv,
+                    directive,
+                    &matchers,
+                    &context,
+                    &mut pending_headers,
                     &mut blocked,
                 )?;
             }
@@ -1516,6 +1561,30 @@ fn convert_site(conv: &mut Conv, site: &Site, auto_https_off: bool) -> Result<()
                 |note| format!("{}: {}", note.directive, note.message),
             );
         return Err(ImportError::new(reason));
+    }
+    if !pending_headers.is_empty() {
+        let Some(backend) = default_backend.clone() else {
+            conv.reject(
+                1,
+                "header",
+                &context,
+                "una cabecera de respuesta necesita un reverse_proxy catch-all al que aplicarse (C-09)",
+            );
+            return Ok(());
+        };
+        if !plans.is_empty() {
+            conv.reject(
+                1,
+                "header",
+                &context,
+                "una cabecera junto a reglas/handles se aplicaría solo a una parte del sitio; no se emite a medias (C-09)",
+            );
+            return Ok(());
+        }
+        let headers = std::mem::take(&mut pending_headers);
+        for plan in headers {
+            emit_header_plan(conv, &plan, &maps, &backend, &context, &mut plans)?;
+        }
     }
     if !pending_rewrites.is_empty() {
         let Some(backend) = default_backend.clone() else {
@@ -1672,6 +1741,357 @@ fn translate_location(raw: &str) -> Result<String, String> {
     Ok(location)
 }
 
+#[derive(Debug, Clone)]
+struct HeaderPlan {
+    matcher: Matcher,
+    name: String,
+    value: String,
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn collect_header(
+    conv: &mut Conv,
+    directive: &Directive,
+    matchers: &std::collections::BTreeMap<String, Matcher>,
+    context: &str,
+    pending: &mut Vec<HeaderPlan>,
+    blocked: &mut bool,
+) -> Result<(), ImportError> {
+    if !pending.is_empty() {
+        conv.reject(
+            1,
+            "header",
+            context,
+            "varios `header` en el mismo sitio no se combinan en una regla; agrupa las cabeceras (C-09)",
+        );
+        *blocked = true;
+        return Ok(());
+    }
+    let args = &directive.args;
+    let matcher_reference = args
+        .first()
+        .is_some_and(|arg| arg.starts_with('@') || arg.starts_with('/'));
+    let start = usize::from(matcher_reference);
+    let (field, value) = match &args[start..] {
+        [field] => (field, None),
+        [field, value] => (field, Some(value)),
+        _ => {
+            conv.reject(
+                1,
+                format!("header {}", args.join(" ")),
+                context,
+                "sintaxis esperada: header [<matcher>] <campo> [<valor>] (C-09)",
+            );
+            *blocked = true;
+            return Ok(());
+        }
+    };
+    if field.starts_with('-') || field.starts_with('+') || directive.block.is_some() {
+        conv.reject(
+            1,
+            format!("header {field}"),
+            context,
+            "solo se emite `header <campo> <valor>`; borrar/añadir o el bloque necesitan más semántica (C-09)",
+        );
+        *blocked = true;
+        return Ok(());
+    }
+    let matcher = if matcher_reference {
+        match resolve_reference(matchers, &args[0]) {
+            Ok(matcher) => matcher,
+            Err(reason) => {
+                conv.reject(1, "header", context, reason);
+                *blocked = true;
+                return Ok(());
+            }
+        }
+    } else {
+        Matcher::default()
+    };
+    let Some(value) = value else {
+        conv.reject(
+            1,
+            format!("header {field}"),
+            context,
+            "una cabecera sin valor no tiene equivalente de respuesta en esta rebanada (C-09)",
+        );
+        *blocked = true;
+        return Ok(());
+    };
+    pending.push(HeaderPlan {
+        matcher,
+        name: field.clone(),
+        value: value.clone(),
+    });
+    conv.done(
+        1,
+        format!("header {field} {value}"),
+        context,
+        "cabecera de respuesta pendiente de expandir sobre el reverse_proxy catch-all",
+    );
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn emit_header_plan(
+    conv: &mut Conv,
+    plan: &HeaderPlan,
+    maps: &std::collections::BTreeMap<String, MapSource>,
+    backend: &str,
+    context: &str,
+    plans: &mut Vec<RulePlan>,
+) -> Result<(), ImportError> {
+    let variable = map_placeholder(&plan.value, maps);
+    let mut values: Vec<(Option<String>, String)> = Vec::new();
+    if let Some(variable) = variable {
+        let Some(source) = maps.get(variable) else {
+            return Ok(());
+        };
+        let Some(map) = conv.maps.get(&source.name).cloned() else {
+            return Ok(());
+        };
+        values.extend(
+            map.entries
+                .iter()
+                .map(|(key, value)| (Some(key.clone()), value.clone())),
+        );
+        if let Some(default) = &map.default {
+            values.push((None, default.clone()));
+        }
+    } else {
+        values.push((None, plan.value.clone()));
+    }
+    for (key, value) in values {
+        let mut matcher = plan.matcher.clone();
+        if let Some(key) = key {
+            let Some(variable) = variable else {
+                continue;
+            };
+            let Some(source) = maps.get(variable) else {
+                continue;
+            };
+            matcher = match matcher_with_map_key(&matcher, source, &key) {
+                Ok(matcher) => matcher,
+                Err(reason) => {
+                    conv.review(1, "header", context, reason);
+                    return Ok(());
+                }
+            };
+        }
+        if matcher.is_empty() {
+            matcher.prefixes = vec!["/".to_owned()];
+        }
+        let rendered = variable.map_or_else(
+            || value.clone(),
+            |variable| plan.value.replace(&format!("{{{variable}}}"), &value),
+        );
+        let base = format!(
+            "{}_header_{}",
+            super::sanitize_name(&context.replace([' ', '.', ':', ','], "_")),
+            plans.len()
+        );
+        let mut rules = matcher_rules(&matcher, Some(backend), None, None, &base);
+        for rule in &mut rules {
+            rule.rule.response_headers = vec![super::HeaderOp {
+                name: plan.name.clone(),
+                value: rendered.clone(),
+            }];
+        }
+        plans.extend(rules);
+    }
+    Ok(())
+}
+
+fn matcher_with_map_key(
+    matcher: &Matcher,
+    source: &MapSource,
+    key: &str,
+) -> Result<Matcher, String> {
+    let mut matcher = matcher.clone();
+    match (&source.key, &source.header) {
+        (Some(key_source), None) => match key_source.as_str() {
+            "host" => {
+                if !matcher.hosts.is_empty() {
+                    return Err(
+                        "el map por host se cruza con otro matcher de host; EQProxy no puede ANDar dos hosts (C-09)"
+                            .to_owned(),
+                    );
+                }
+                matcher.hosts = vec![key.to_ascii_lowercase()];
+            }
+            "path" => {
+                if !matcher.paths.is_empty() || !matcher.prefixes.is_empty() {
+                    return Err(
+                        "el map por path se cruza con otro matcher de path; EQProxy no puede ANDar dos paths (C-09)"
+                            .to_owned(),
+                    );
+                }
+                matcher.paths = vec![key.to_owned()];
+            }
+            "method" => {
+                if !matcher.methods.is_empty() {
+                    return Err(
+                        "el map por método se cruza con otro matcher de método (C-09)".to_owned(),
+                    );
+                }
+                matcher.methods = vec![key.to_ascii_uppercase()];
+            }
+            other => {
+                return Err(format!(
+                    "el map por `{other}` no puede convertirse en condición de regla (C-09)"
+                ));
+            }
+        },
+        (None, Some(header)) => matcher.headers.push(super::HeaderCondition {
+            name: header.clone(),
+            exact: Some(key.to_owned()),
+            ..super::HeaderCondition::default()
+        }),
+        _ => {
+            return Err("el map no declara una clave de origen utilizable (C-09)".to_owned());
+        }
+    }
+    Ok(matcher)
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    clippy::unnecessary_wraps
+)]
+fn expand_map_redirect(
+    conv: &mut Conv,
+    matchers: &std::collections::BTreeMap<String, Matcher>,
+    maps: &std::collections::BTreeMap<String, MapSource>,
+    matcher_reference: Option<&str>,
+    status_arg: Option<&str>,
+    target: &str,
+    variable: &str,
+    context: &str,
+    plans: &mut Vec<RulePlan>,
+) -> Result<(), ImportError> {
+    let Some(source) = maps.get(variable) else {
+        return Ok(());
+    };
+    let Some(map) = conv.maps.get(&source.name).cloned() else {
+        return Ok(());
+    };
+    let template_status = status_arg.map(|raw| raw.replace(&format!("{{{variable}}}"), ""));
+    let template_target = target.replace(&format!("{{{variable}}}"), "");
+    let remaining_status = template_status
+        .as_deref()
+        .and_then(|raw| map_placeholder(raw, maps));
+    let remaining_target = map_placeholder(&template_target, maps);
+    if remaining_status.is_some() || remaining_target.is_some() {
+        conv.review(
+            1,
+            format!("redir {target}"),
+            context,
+            "la redirección usa más de un map; EQProxy no compone varias sustituciones en una regla — sepárala en reglas por valor (C-09)",
+        );
+        return Ok(());
+    }
+    let matcher = match matcher_reference {
+        Some("*") | None => Matcher::default(),
+        Some(reference) => match resolve_reference(matchers, reference) {
+            Ok(matcher) => matcher,
+            Err(reason) => {
+                conv.reject(1, format!("redir {reference}"), context, reason);
+                return Ok(());
+            }
+        },
+    };
+    let mut values: Vec<(Option<String>, String)> = map
+        .entries
+        .iter()
+        .map(|(key, value)| (Some(key.clone()), value.clone()))
+        .collect();
+    if let Some(default) = &map.default {
+        values.push((None, default.clone()));
+    }
+    if values.is_empty() {
+        conv.review(
+            1,
+            format!("redir {target}"),
+            context,
+            format!("el map {{{variable}}} no tiene entradas ni default; no hay redirección que emitir (C-09)"),
+        );
+        return Ok(());
+    }
+    let mut emitted = 0usize;
+    for (key, value) in values {
+        let is_default = key.is_none();
+        let mut entry_matcher = matcher.clone();
+        if let Some(key) = key {
+            entry_matcher = match matcher_with_map_key(&entry_matcher, source, &key) {
+                Ok(matcher) => matcher,
+                Err(reason) => {
+                    conv.review(1, format!("redir {target}"), context, reason);
+                    return Ok(());
+                }
+            };
+        }
+        let location = target.replace(&format!("{{{variable}}}"), &value);
+        let status = if status_arg.is_some_and(|raw| raw == format!("{{{variable}}}")) {
+            match redirect_status(Some(&value)) {
+                Ok(status) => status,
+                Err(reason) => {
+                    conv.review(
+                        1,
+                        format!("redir {target}"),
+                        context,
+                        format!(
+                            "el valor `{value}` del map no es un código de redirección: {reason}"
+                        ),
+                    );
+                    return Ok(());
+                }
+            }
+        } else {
+            match redirect_status(status_arg) {
+                Ok(status) => status,
+                Err(reason) => {
+                    conv.reject(1, format!("redir {target}"), context, reason);
+                    return Ok(());
+                }
+            }
+        };
+        let location = match translate_location(&location) {
+            Ok(location) => location,
+            Err(reason) => {
+                conv.review(1, format!("redir {target}"), context, reason);
+                return Ok(());
+            }
+        };
+        if is_default && entry_matcher.is_empty() {
+            // A rule needs at least one condition; "/" is the catch-all path
+            // for the map default, which Caddy applies to every other key.
+            entry_matcher.prefixes = vec!["/".to_owned()];
+        }
+        let base = format!(
+            "{}_redirect_map_{}_{}",
+            super::sanitize_name(&context.replace([' ', '.', ':', ','], "_")),
+            plans.len(),
+            emitted
+        );
+        plans.extend(matcher_rules(
+            &entry_matcher,
+            None,
+            Some((status, &location)),
+            None,
+            &base,
+        ));
+        emitted += 1;
+    }
+    conv.done(
+        1,
+        format!("redir {target}"),
+        context,
+        format!("map {{{variable}}} expandido en {emitted} regla(s) de redirección"),
+    );
+    Ok(())
+}
+
 #[allow(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -1708,27 +2128,21 @@ fn convert_redirect(
             return Ok(());
         }
     };
-    if let Some(variable) = status_arg.and_then(|raw| map_placeholder(raw, maps)) {
-        conv.review(
-            1,
-            format!("redir {target} {variable}"),
+    if let Some(variable) = status_arg
+        .and_then(|raw| map_placeholder(raw, maps))
+        .or_else(|| map_placeholder(target, maps))
+    {
+        return expand_map_redirect(
+            conv,
+            matchers,
+            maps,
+            matcher_reference,
+            status_arg,
+            target,
+            variable,
             context,
-            format!(
-                "Caddy documenta la conversión de strings «cuando es posible», pero `redir` recibe el código como string y devuelve 500; EQProxy no resuelve {{{variable}}} a un código de estado en runtime — fija el código o usa una regla por valor (C-09)"
-            ),
+            plans,
         );
-        return Ok(());
-    }
-    if let Some(variable) = map_placeholder(target, maps) {
-        conv.review(
-            1,
-            format!("redir {target}"),
-            context,
-            format!(
-                "el map {{{variable}}} se usa en el Location y EQProxy no sustituye variables en texto; la redirección se omite, el resto del sitio sigue (C-09)"
-            ),
-        );
-        return Ok(());
     }
     let status = match redirect_status(status_arg) {
         Ok(status) => status,
@@ -2224,6 +2638,20 @@ fn parse_listen(
 }
 
 fn classify_tls(conv: &mut Conv, directive: &Directive, context: &str) {
+    let has_on_demand = directive.args.iter().any(|arg| arg == "on_demand")
+        || directive
+            .block
+            .as_ref()
+            .is_some_and(|block| block.iter().any(|item| item.name == "on_demand"));
+    if has_on_demand {
+        conv.reject(
+            1,
+            "tls on_demand",
+            context,
+            "Caddy emite el certificado en el handshake (`on_demand`); EQProxy no gestiona ACME ni emite certificados: aporta cert y key (C-10)",
+        );
+        return;
+    }
     let has_internal = directive.args.iter().any(|arg| arg == "internal")
         || directive
             .block
@@ -2831,25 +3259,96 @@ mod tests {
     }
 
     #[test]
-    fn numeric_map_in_a_redir_is_reviewed_not_emitted() {
+    fn numeric_map_in_a_redir_becomes_one_rule_per_value() {
         let outcome = convert_text(
             ":8081 {\n map {host} {code} {\n  example.com 301\n  default 302\n }\n redir https://example.com{uri} {code}\n reverse_proxy 127.0.0.1:9000\n}\n",
         )
         .expect("convert");
         assert!(
-            outcome.report.contains("500"),
-            "the known Caddy failure must be named: {}",
-            outcome.report
-        );
-        assert!(outcome.report.contains("C-09"), "{}", outcome.report);
-        assert!(
-            !outcome.toml.contains("[maps.code]"),
-            "the unreferenced map must not be emitted: {}",
+            outcome.toml.contains("status = 301") && outcome.toml.contains("status = 302"),
+            "each map value must become a literal redirect: {}",
             outcome.toml
         );
         assert!(
-            !outcome.toml.contains("redirect ="),
-            "the broken redir must not be emitted: {}",
+            outcome.report.contains("expandido en 2"),
+            "the report must explain the expansion: {}",
+            outcome.report
+        );
+        assert!(
+            !outcome.toml.contains("[maps.code]"),
+            "the expanded rules use literals, so the map is not emitted: {}",
+            outcome.toml
+        );
+        assert_eq!(outcome.counts.rejected, 0, "{}", outcome.report);
+    }
+
+    #[test]
+    fn map_in_a_redir_location_is_expanded_per_entry() {
+        let outcome = convert_text(
+            ":8082 {\n map {host} {dest} {\n  a.example https://a.example\n  b.example https://b.example\n  default https://fallback.example\n }\n redir {dest}{uri}\n reverse_proxy 127.0.0.1:9000\n}\n",
+        )
+        .expect("convert");
+        for expected in [
+            "https://a.example$request_uri",
+            "https://b.example$request_uri",
+            "https://fallback.example$request_uri",
+        ] {
+            assert!(
+                outcome.toml.contains(expected),
+                "missing {expected:?} in: {}",
+                outcome.toml
+            );
+        }
+        assert!(
+            outcome.report.contains("expandido en 3"),
+            "{}",
+            outcome.report
+        );
+    }
+
+    #[test]
+    fn multiple_map_outputs_become_multiple_maps() {
+        let outcome = convert_text(
+            ":8083 {\n map {host} {tier} {region} {\n  vip.example.com vip eu\n  default free us\n }\n @vip expression {tier} == vip\n @eu expression {region} == eu\n reverse_proxy @vip 127.0.0.1:9001\n reverse_proxy @eu 127.0.0.1:9002\n reverse_proxy 127.0.0.1:9000\n}\n",
+        )
+        .expect("convert");
+        assert!(outcome.toml.contains("[maps.tier]"), "{}", outcome.toml);
+        assert!(outcome.toml.contains("[maps.region]"), "{}", outcome.toml);
+        assert!(
+            outcome
+                .toml
+                .contains("entries = { \"vip.example.com\" = \"vip\" }"),
+            "{}",
+            outcome.toml
+        );
+        assert!(
+            outcome
+                .toml
+                .contains("entries = { \"vip.example.com\" = \"eu\" }"),
+            "{}",
+            outcome.toml
+        );
+        assert_eq!(outcome.counts.rejected, 0, "{}", outcome.report);
+    }
+
+    #[test]
+    fn map_in_a_response_header_is_expanded_per_entry() {
+        let outcome = convert_text(
+            ":8084 {\n map {host} {color} {\n  a.example red\n  default blue\n }\n header X-Color {color}\n reverse_proxy 127.0.0.1:9000\n}\n",
+        )
+        .expect("convert");
+        assert!(
+            outcome
+                .toml
+                .contains("response_headers = [{ name = \"X-Color\", value = \"red\" }]"),
+            "{}",
+            outcome.toml
+        );
+        assert!(
+            outcome
+                .toml
+                .contains("response_headers = [{ name = \"X-Color\", value = \"blue\" }]"),
+            "{}",
             outcome.toml
         );
         assert_eq!(outcome.counts.rejected, 0, "{}", outcome.report);
@@ -2956,6 +3455,40 @@ mod tests {
             convert_text(":8080 {\n reverse_proxy @api 127.0.0.1:9000\n}\n").is_err(),
             "un sitio cuyo único reverse_proxy tiene matcher no produce listener"
         );
+    }
+
+    #[test]
+    fn tls_forms_are_classified_without_copying_paths() {
+        let internal = convert_text(":8443 {\n tls internal\n reverse_proxy 127.0.0.1:9000\n}\n")
+            .expect("convert");
+        assert!(internal.report.contains("ACME") || internal.report.contains("internal"));
+        assert!(internal.counts.rejected >= 1);
+
+        let files = convert_text(
+            ":8444 {\n tls /etc/caddy/cert.pem /etc/caddy/key.pem\n reverse_proxy 127.0.0.1:9000\n}\n",
+        )
+        .expect("convert");
+        assert!(
+            files.report.contains("no se copian") || files.report.contains("rutas"),
+            "{}",
+            files.report
+        );
+        assert!(
+            !files.toml.contains("/etc/caddy/cert.pem")
+                && !files.toml.contains("/etc/caddy/key.pem"),
+            "certificate paths must not leak into the TOML: {}",
+            files.toml
+        );
+
+        let on_demand =
+            convert_text(":8445 {\n tls {\n  on_demand\n }\n reverse_proxy 127.0.0.1:9000\n}\n")
+                .expect("convert");
+        assert!(
+            on_demand.report.contains("on_demand"),
+            "{}",
+            on_demand.report
+        );
+        assert!(on_demand.counts.rejected >= 1);
     }
 
     #[test]
@@ -3080,6 +3613,56 @@ mod tests {
         .expect("convert");
         assert!(outcome.toml.contains("host_regex"));
         assert!(outcome.counts.review >= 1);
+    }
+
+    #[test]
+    fn json_reverse_proxy_is_equivalent_to_the_caddyfile() {
+        let caddyfile =
+            convert_text(":8087 {\n reverse_proxy 127.0.0.1:9000\n}\n").expect("caddyfile");
+        let json = convert_text(
+            "{\"apps\":{\"http\":{\"servers\":{\"srv0\":{\"listen\":[\":8087\"],\"routes\":[{\"handle\":[{\"handler\":\"reverse_proxy\",\"upstreams\":[{\"dial\":\"127.0.0.1:9000\"}]}]}]}}}}}",
+        )
+        .expect("json");
+        for outcome in [&caddyfile, &json] {
+            assert!(
+                outcome.toml.contains("listen = \"0.0.0.0:8087\""),
+                "{}",
+                outcome.toml
+            );
+            assert!(
+                outcome.toml.contains("server = \"127.0.0.1:9000\""),
+                "{}",
+                outcome.toml
+            );
+            assert_eq!(outcome.counts.rejected, 0, "{}", outcome.report);
+        }
+    }
+
+    #[test]
+    fn json_redirect_and_direct_response_are_converted() {
+        let outcome = convert_text(
+            "{\"apps\":{\"http\":{\"servers\":{\"srv0\":{\"listen\":[\":8088\"],\"routes\":[{\"match\":[{\"path\":[\"/old\"]}],\"handle\":[{\"handler\":\"static_response\",\"status_code\":308,\"headers\":{\"Location\":[\"/new\"]}}]},{\"match\":[{\"path\":[\"/ok\"]}],\"handle\":[{\"handler\":\"static_response\",\"status_code\":200,\"body\":\"ok\"}]},{\"handle\":[{\"handler\":\"reverse_proxy\",\"upstreams\":[{\"dial\":\"127.0.0.1:9000\"}]}]}]}}}}}",
+        )
+        .expect("json");
+        assert!(outcome.toml.contains("path = \"/old\""), "{}", outcome.toml);
+        assert!(
+            outcome
+                .toml
+                .contains("redirect = { status = 308, location = \"/new\" }"),
+            "{}",
+            outcome.toml
+        );
+        assert!(outcome.toml.contains("body = \"ok\""), "{}", outcome.toml);
+    }
+
+    #[test]
+    fn json_unknown_handler_is_rejected_with_the_reason() {
+        let outcome = convert_text(
+            "{\"apps\":{\"http\":{\"servers\":{\"srv0\":{\"listen\":[\":8089\"],\"routes\":[{\"match\":[{\"path\":[\"/x\"]}],\"handle\":[{\"handler\":\"file_server\"}]},{\"handle\":[{\"handler\":\"reverse_proxy\",\"upstreams\":[{\"dial\":\"127.0.0.1:9000\"}]}]}]}}}}}",
+        )
+        .expect("json with a fallback proxy");
+        assert!(outcome.report.contains("file_server"), "{}", outcome.report);
+        assert!(outcome.counts.rejected >= 1);
     }
 
     #[test]

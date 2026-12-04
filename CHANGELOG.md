@@ -17,23 +17,22 @@ Fixed); versions are `vMAJOR.MINOR.PATCH` git tags.
   reachable plain-HTTP backend and warns when it answers `200`.
   [Public deployment guide](docs/public-deployment.md).
 
-- **Caddy importer, first slice (`0.10.2` batch `a`).** `eqproxy config import
-  --from caddy` parses the Caddyfile grammar (site addresses, nested blocks,
-  quoted arguments, heredocs, comments and `{placeholders}` kept as text) and
-  converts site-level `reverse_proxy` pools (`lb_policy round_robin`/
-  `least_conn`, `encode gzip`, `health_uri`/`health_interval`/`health_timeout`,
-  `https://` upstreams with name verification) into the v1 schema. Caddy's
-  `lb_policy random` (its default) is **review**, never silently emitted as
-  `roundrobin`; dynamic upstreams, `file_server`, ACME/`tls internal`, matchers
-  and every not-yet-translated directive are refusals with the reason in the
-  report. Named (`@name { host … path … method … header … }`) and inline
-  matchers become `[[listener.*.rules]]` in Caddy's effective order: `handle`
-  groups and `route` blocks preserve the order Caddy evaluates, `handle_path`
-  strips the matched prefix keeping the request rooted (`/strip/hello` →
-  `/hello`), and a site without a catch-all is emitted with a review naming the
-  fallback Caddy would answer with `404`. Source detection recognises the
-  Caddyfile and Caddy's native JSON. Scope, refusals and the staged plan:
-  [ADR-0056](docs/adr/0056-caddy-importer-scope.md).
+- **Caddy importer (`0.10.2` batch `a`).** `eqproxy config import --from caddy`
+  parses the Caddyfile grammar (site addresses, nested blocks, quoted
+  arguments, embedded placeholders, heredocs and comments) with `línea:columna`
+  for every token, backed by a 20-file corpus. It converts site-level
+  `reverse_proxy` pools (all documented `lb_policy` values: `round_robin`,
+  `least_conn`, `weighted_round_robin` with weights, `ip_hash` as source
+  affinity; `random` and the rest are explicit reviews, never a silent
+  round-robin), health checks and `https://` upstreams. Named and inline
+  matchers, `handle`/`handle_path`/`route` are emitted in Caddy's effective
+  order with path specificity and an overlap warning. `redir` keeps its status
+  and `Location` (placeholders `{uri}`/`{path}`/`{host}`), an exact `rewrite`
+  is approximated as a prefix with a review, and `file_server`/`root`/
+  `try_files`/`php_fastcgi` reject the site **without partial TOML**. `map`
+  with string equality becomes `[maps.*]` plus a rule condition; a numeric map
+  in `redir` is reviewed with Caddy's known 500 and omitted. Scope and staged
+  plan: [ADR-0056](docs/adr/0056-caddy-importer-scope.md).
 
 ### Fixed
 

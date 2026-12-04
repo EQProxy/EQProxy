@@ -1,0 +1,3 @@
+example.com {
+	respond "host={http.request.host} path={http.request.uri.path}" 200
+}

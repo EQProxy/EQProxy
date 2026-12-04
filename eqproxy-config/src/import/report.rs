@@ -111,6 +111,21 @@ pub fn emit_toml(conv: &Conv) -> String {
         }
     }
 
+    for (name, map) in &conv.maps {
+        let _ = writeln!(out, "\n[maps.{}]", toml_key(name));
+        if !map.entries.is_empty() {
+            let entries: Vec<String> = map
+                .entries
+                .iter()
+                .map(|(key, value)| format!("{} = {}", toml_string(key), toml_string(value)))
+                .collect();
+            let _ = writeln!(out, "entries = {{ {} }}", entries.join(", "));
+        }
+        if let Some(default) = &map.default {
+            let _ = writeln!(out, "default = {}", toml_string(default));
+        }
+    }
+
     for (name, listener) in &conv.listeners {
         let _ = writeln!(out, "\n[listener.{}]", toml_key(name));
         let _ = writeln!(out, "listen = {}", toml_string(&listener.listen));
@@ -249,6 +264,19 @@ pub fn emit_toml(conv: &Conv) -> String {
             }
             if let Some(regex) = &rule.host_regex {
                 let _ = writeln!(out, "host_regex = {}", toml_string(regex));
+            }
+            if let Some(map) = &rule.map {
+                let mut fields = vec![format!("name = {}", toml_string(&map.name))];
+                if let Some(key) = &map.key {
+                    fields.push(format!("key = {}", toml_string(key)));
+                }
+                if let Some(header) = &map.header {
+                    fields.push(format!("header = {}", toml_string(header)));
+                }
+                if let Some(equals) = &map.equals {
+                    fields.push(format!("equals = {}", toml_string(equals)));
+                }
+                let _ = writeln!(out, "map = {{ {} }}", fields.join(", "));
             }
             if !rule.headers.is_empty() {
                 let rendered: Vec<String> = rule

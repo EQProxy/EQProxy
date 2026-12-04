@@ -1,0 +1,5 @@
+example.com {
+	root * /srv/www
+	encode gzip zstd
+	file_server
+}

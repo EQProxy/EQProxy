@@ -387,6 +387,20 @@ struct HeaderCondition {
 }
 
 #[derive(Debug, Clone, Default)]
+struct MapConditionIr {
+    name: String,
+    key: Option<String>,
+    header: Option<String>,
+    equals: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct MapIr {
+    entries: BTreeMap<String, String>,
+    default: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
 struct Rule {
     name: String,
     use_backend: Option<String>,
@@ -415,6 +429,9 @@ struct Rule {
     rate_limit: Option<(u32, String, Option<u32>)>,
     /// `RewriteConfig.path_prefix_rewrite`.
     rewrite_prefix: Option<String>,
+    /// Map-backed condition (C-09): a Caddy `map` consulted by an
+    /// `expression {var} == "value"` matcher.
+    map: Option<MapConditionIr>,
 }
 
 /// Matching precedence of a `server_name` pattern. `Reverse` makes the
@@ -508,6 +525,7 @@ impl Listener {
 pub struct Conv {
     listeners: BTreeMap<String, Listener>,
     backends: BTreeMap<String, Backend>,
+    maps: BTreeMap<String, MapIr>,
     notes: Vec<Note>,
     /// Source units walked (directives, lines, nodes). Compared with the
     /// number of units that produced a classification.
@@ -1095,6 +1113,16 @@ pub fn convert_with_options_and_degraded(
                 .to_owned(),
         ));
     }
+    // A map that no emitted rule consults would parse but fail validation as
+    // unused; drop it (for example a Caddy map used only by a redir whose
+    // numeric status was reviewed away).
+    let used_maps: std::collections::BTreeSet<String> = conv
+        .listeners
+        .values()
+        .flat_map(|listener| listener.rules.iter())
+        .filter_map(|rule| rule.map.as_ref().map(|map| map.name.clone()))
+        .collect();
+    conv.maps.retain(|name, _| used_maps.contains(name));
     let toml = emit_toml(&conv);
     let file = Path::new("<import>");
     let config = crate::parse_str(&toml, file).map_err(|err| {

@@ -1,0 +1,15 @@
+www.example.com, example.com {
+	redir https://example.com{uri} 301
+}
+
+blog.example.com {
+	root * /srv/blog
+	file_server
+}
+
+# a third site with an inline matcher and a comment
+status.example.com {
+	@maintenance path /healthz
+	respond @maintenance "ok" 200
+	reverse_proxy 127.0.0.1:9000
+}

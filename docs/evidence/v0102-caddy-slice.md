@@ -13,6 +13,14 @@ pinned toolchain (1.100.0) and the debug binary built from this tree.
   `root`, `try_files` to files, `dynamic a|srv|multi`, ACME/`tls internal`,
   matchers (`@name`, inline path), and directives scheduled for
   `C-07…C-12`.
+- **C-03 closed (2026-11-29):** every token carries a 1-based `line:column`,
+  the AST nodes (`Directive`, `Site`) carry both, and lexer/parser errors print
+  `Caddyfile line L:C`. The heredoc path recomputes the line start after a
+  multi-line token, which was the one place where the column drifted. The
+  public corpus lives in
+  [`docs/evidence/v0102-caddy-corpus/`](v0102-caddy-corpus/): 20 Caddyfile
+  patterns with a README and a test that lexes/parses all of them and checks
+  that every token points at a real `line:column` in its source.
 
 ## 2. Tests
 
@@ -126,3 +134,243 @@ Not executed: the same routing compared against a real Caddy instance
 (`C-13`), `path_regexp`/`query`/`expression`/`not` matchers (refused with
 reason), `handle` groups containing directives other than `reverse_proxy`
 (refused), and multi-address sites (refused).
+
+## 4. C-03 closure — positions and 20-file corpus (2026-11-29)
+
+```console
+$ cargo test -p eqproxy-config --lib import::caddy
+running 14 tests
+test import::caddy::tests::the_public_corpus_parses_with_line_and_column ... ok
+...
+test result: ok. 14 passed; 0 failed; 0 ignored
+```
+
+The corpus covers static sites, `reverse_proxy`, `lb_policy`, health checks,
+`handle`/`handle_path`/`route`, named and inline matchers, `rewrite`/`redir`,
+placeholders, `encode`/`header`, the three `tls` forms, global options,
+heredocs, quoted arguments and multi-site blocks. The test asserts 20 files,
+non-empty tokens, a column inside the source line, and that a bare word token
+starts at the column it claims. It does not assert conversion: several files
+deliberately exercise directives scheduled for C-08…C-12, and the differential
+against a real Caddy binary remains C-13 (NOT EXECUTED).
+
+The corpus is written for this repository from the public Caddy documentation
+(no third-party file copied verbatim); the README links the directive and
+global-options pages.
+
+## 5. C-03 E2E with the real binary (2026-11-29)
+
+```console
+$ ./target/debug/eqproxy config import --from caddy \
+    --input docs/evidence/v0102-caddy-corpus/04-reverse-proxy-random.caddyfile \
+    --output /tmp/eqrev/c03/eqproxy.toml --report /tmp/eqrev/c03/report.md
+import: … (caddy) → …: 2 converted, 0 degraded, 1 with notes, 0 rejected
+$ ./target/debug/eqproxy config validate --config /tmp/eqrev/c03/eqproxy.toml
+config OK: 1 listener(s), 1 backend(s)
+```
+
+The report points at `site :8080 (línea 1:1)` and at
+`pool de 2 upstream(s) del sitio (línea 2:2)`, so the position survives into
+the operator-facing artifact. A malformed heredoc is refused with the column:
+
+```console
+$ ./target/debug/eqproxy config import --from caddy --input /tmp/eqrev/c03/bad.caddyfile …
+error: … is not a convertible caddy configuration: Caddyfile line 2:11: unterminated heredoc <<HTML
+```
+
+## 6. C-04 / C-05 — `lb_policy`, weights and the default (2026-11-29)
+
+Caddy's default is `random`; EQProxy's is round-robin. The importer now says so
+instead of emitting round-robin silently, and each policy either maps to a
+real EQProxy feature or is reviewed with the behaviour that changes:
+
+| Caddy | Result | What changes |
+|---|---|---|
+| no `lb_policy` (default `random`) | `review` | EQProxy emits round-robin (SWRR); the split changes |
+| `round_robin` | done | EQProxy default |
+| `least_conn` | done | `balance = "leastconn"` |
+| `weighted_round_robin 5 1` | done | server weights 5 and 1; `0` = drained |
+| `ip_hash` / `client_ip_hash` | `review` + `affinity.mode = "source"` | EQProxy hashes the source IP, not Caddy's rendezvous hash; `client_ip_hash` depends on `trusted_proxies` |
+| `uri_hash` | `review` | no URI affinity; round-robin emitted, the same URI may move |
+| `first`, `random_choose`, `header`, `cookie`, `query` | `review` | no direct policy; round-robin emitted |
+| invalid weights (all 0, too many, > 256) | rejected | no partial TOML |
+
+```console
+$ cargo test -p eqproxy-config --lib import::caddy
+test import::caddy::tests::lb_policies_are_translated_or_reviewed_with_the_change ... ok
+test import::caddy::tests::weighted_round_robin_rejects_invalid_weights_without_partial_toml ... ok
+test result: ok. 16 passed; 0 failed
+
+$ ./target/debug/eqproxy config import --from caddy --input weighted.caddyfile …
+import: … 3 converted, 0 degraded, 0 with notes, 0 rejected
+$ ./target/debug/eqproxy config validate --config weighted.toml
+config OK: 1 listener(s), 1 backend(s)
+$ grep servers weighted.toml
+servers = [{ addr = "127.0.0.1:19000", weight = 5 }, { addr = "127.0.0.1:19001" }]
+```
+
+Real traffic through the generated config, two labeled origins and 12
+requests: **A = 10, B = 2**, the 5:1 ratio. The same journey is pinned by the
+CLI E2E `imported_caddy_weighted_round_robin_keeps_the_5_to_1_ratio`.
+
+## 7. C-07 — effective order, specificity and overlap warnings (2026-11-30)
+
+Caddy does not evaluate site directives in file order. For the directives this
+slice understands, the importer now reproduces its documented order:
+
+```
+encode  →  handle  →  handle_path  →  route  →  reverse_proxy
+```
+
+Within the same directive name, a run of **single-path** matchers is sorted by
+specificity: longer path first, exact before prefix at the same length, then
+alphabetical. A named matcher with any other condition breaks the run and keeps
+its written position; `route` always preserves the order written inside it.
+A `handle` with `/api/v1/*` therefore wins over `/api/*` even when the Caddyfile
+lists `/api/*` first, as Caddy does.
+
+Two emitted rules that can match the same request and have **no path
+specificity deciding between them** produce a `review` warning naming both
+rules and saying that EQProxy applies the first in the TOML. This covers equal
+paths and safe catch-all overlaps; a longer path (or exact over prefix) is not
+warned because the winner is determined.
+
+```console
+$ cargo test -p eqproxy-config --lib import::caddy
+test import::caddy::tests::handles_are_sorted_by_path_specificity_before_emitting ... ok
+test import::caddy::tests::overlapping_rules_without_specificity_warn ... ok
+test import::caddy::tests::route_keeps_the_written_order ... ok
+test result: ok. 18 passed; 0 failed
+```
+
+Real traffic through the generated configuration, four labeled origins:
+
+| Request | Winner | Origin |
+|---|---|---|
+| `/api/v1/x` | `handle /api/v1/*` | B |
+| `/api/x` | `handle /api/*` | A |
+| `/exact` | `route` → `reverse_proxy /exact` | C |
+| `/route/x` | `route` → `handle /route/*` | D |
+
+The same journey is pinned by the CLI E2E
+`imported_caddy_mixed_handle_and_route_follows_caddy_order`.
+
+## 8. C-08 — redirects, rewrites and the static-file limit (2026-12-03)
+
+- **`redir`**: `redir [<matcher>] <to> [3xx|temporary|permanent]`, default
+  302 and `permanent` = 301. A matcher emits a rule; no matcher (or `*`)
+  becomes the listener's redirect fallback with no backend. `{uri}`, `{path}`,
+  `{host}` and their `{http.request.*}` forms map to `$request_uri`, `$uri`
+  and `$host`; any other placeholder, `html` and `401` are refused with the
+  reason.
+- **`rewrite`**: only an exact path to a literal target, applied to the
+  site's catch-all `reverse_proxy`. EQProxy has no exact-path rewrite, so it
+  is emitted as `path_prefix` **with a review** saying that paths starting
+  with the same prefix are rewrites too. Placeholders, query strings, a
+  catch-all rewrite or a rewrite beside other rules are refused.
+- **Static files**: `file_server`, `root`, `try_files` and `php_fastcgi` are
+  rejected with a specific reason and the import fails **without writing a
+  partial TOML**.
+
+```console
+$ ./target/debug/eqproxy config import --from caddy --input redir.caddyfile …
+import: … 5 converted, 0 degraded, 0 with notes, 0 rejected
+$ ./target/debug/eqproxy config validate --config eqproxy.toml
+config OK: 2 listener(s), 1 backend(s)
+$ grep -A1 redirect eqproxy.toml
+redirect = { status = 308, location = "/new" }
+$ grep -A2 'listener.*18089.redirect' eqproxy.toml
+status = 302
+location = "https://example.com$request_uri"
+```
+
+Real traffic:
+
+| Request | Response |
+|---|---|
+| `GET /old` (`redir /old /new 308`) | `308`, `Location: /new` |
+| `GET /other` | `200` from the backend (A) |
+| `GET /x?q=1` (catch-all `redir https://example.com{uri}`) | `302`, `Location: https://example.com/x?q=1` |
+| `GET /old` (rewrite to `/new`) | origin saw `/new` |
+| `GET /old/x` (same rewrite) | origin saw `/new/x` — the documented prefix broadening |
+
+Static rejection:
+
+```console
+$ ./target/debug/eqproxy config import --from caddy --input static.caddyfile …
+error: … file_server: EQProxy no sirve ficheros estáticos ni PHP; …
+exit 1; no TOML written
+```
+
+Tests: `redir_emits_a_rule_or_a_listener_fallback`,
+`rewrite_exact_is_applied_to_the_catch_all_proxy`,
+`root_and_try_files_are_rejected_without_partial_toml`,
+`an_embedded_placeholder_stays_in_its_argument`, and the CLI E2E
+`imported_caddy_redir_keeps_the_status_and_location` /
+`importing_a_static_caddy_site_fails_without_writing_toml`.
+
+## 9. C-09 — `map` and the numeric-string failure (2026-12-04)
+
+The importer reads Caddy's `map <source> <destination> { … }` and translates
+it to `[maps.*]` **only when a rule consults it by string equality**:
+
+```caddyfile
+map {host} {tier} {
+	vip.example.com vip
+	default free
+}
+@vip expression {tier} == vip
+reverse_proxy @vip 127.0.0.1:9001
+reverse_proxy 127.0.0.1:9000
+```
+
+```toml
+[maps.tier]
+entries = { "vip.example.com" = "vip" }
+default = "free"
+
+[[listener.caddy_0_0_0_0_8080.rules]]
+map = { name = "tier", key = "host", equals = "vip" }
+use_backend = "caddy_127_0_0_1_9001"
+```
+
+Supported sources are `{host}`, `{path}`, `{method}`, `{remote_host}` and
+`{http.request.header.X}`; exactly one destination and one value per entry.
+Several destinations, several outputs or an expression other than
+`{var} == "value"` are refused with the reason.
+
+### The numeric case
+
+```caddyfile
+map {host} {code} {
+	example.com 301
+	default 302
+}
+redir https://example.com{uri} {code}
+```
+
+The import succeeds (the site still has its proxy) but the report says:
+
+> Caddy documenta la conversión de strings «cuando es posible», pero `redir`
+> recibe el código como string y devuelve 500; EQProxy no resuelve `{code}` a
+> un código de estado en runtime — fija el código o usa una regla por valor
+> (C-09).
+
+The broken `redir` is **not emitted**, and `[maps.code]` is dropped because no
+rule references it (an unused map would fail validation). A map used in the
+`Location` is reviewed and the redirection omitted for the same reason.
+
+### Real traffic
+
+| Request | Host | Response |
+|---|---|---|
+| `GET /x` | `vip.example.com` | **B** (`map` → `tier=vip`, rule `@vip`) |
+| `GET /x` | `other.example.com` | **A** (rule falls through to the catch-all proxy) |
+| `GET /x` on the numeric-map site | `other.example.com` | **A** from the fallback proxy; no 500 and no emitted `redir` |
+
+Tests: `map_expression_becomes_a_map_condition`,
+`numeric_map_in_a_redir_is_reviewed_not_emitted` and the CLI E2E
+`imported_caddy_map_expression_routes_by_host`.
+
+**Limits:** only `==` string equality; a map value cannot be substituted into
+a URL, header or status code; numeric destinations are reviewed and omitted.

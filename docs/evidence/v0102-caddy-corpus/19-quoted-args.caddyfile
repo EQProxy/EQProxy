@@ -1,0 +1,4 @@
+example.com {
+	respond "hello \"world\"\nsecond line" 200
+	header X-Note "a b c"
+}

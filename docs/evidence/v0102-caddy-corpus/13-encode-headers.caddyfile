@@ -1,0 +1,9 @@
+example.com {
+	encode gzip
+	header {
+		X-Frame-Options "DENY"
+		X-Content-Type-Options nosniff
+		-Server
+	}
+	reverse_proxy 127.0.0.1:9000
+}

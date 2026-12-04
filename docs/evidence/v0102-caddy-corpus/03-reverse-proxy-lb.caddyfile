@@ -1,0 +1,6 @@
+app.example.com {
+	reverse_proxy 10.0.0.10:8080 10.0.0.11:8080 {
+		lb_policy least_conn
+		lb_try_duration 5s
+	}
+}

@@ -1,0 +1,8 @@
+example.com {
+	@api {
+		path /api/*
+		method GET POST
+	}
+	reverse_proxy @api 127.0.0.1:9001
+	reverse_proxy 127.0.0.1:9000
+}

@@ -1,0 +1,8 @@
+api.example.com {
+	reverse_proxy 10.0.0.10:8080 10.0.0.11:8080 {
+		health_uri /healthz
+		health_interval 10s
+		health_timeout 2s
+		health_status 200
+	}
+}

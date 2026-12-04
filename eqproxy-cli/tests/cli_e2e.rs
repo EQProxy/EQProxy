@@ -177,6 +177,30 @@ fn start_body_echo_origin() -> std::net::SocketAddr {
     addr
 }
 
+/// Origin that answers every request with a fixed body, for weighted routing.
+fn start_labeled_backend(label: &'static str) -> std::net::SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind labeled backend");
+    let addr = listener.local_addr().expect("addr labeled backend");
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { break };
+            std::thread::spawn(move || {
+                use std::io::Read;
+                let mut buf = [0_u8; 2048];
+                let _ = stream.read(&mut buf);
+                let body = label.as_bytes();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    label
+                );
+                let _ = stream.write_all(response.as_bytes());
+            });
+        }
+    });
+    addr
+}
+
 /// Origin that answers every request with one fixed status.
 fn start_http_status_backend(status: u16) -> std::net::SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind status backend");
@@ -12500,4 +12524,359 @@ fn config_import_never_leaves_a_half_written_file() {
         "a refused import never rewrites the destination"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg_attr(
+    miri,
+    ignore = "needs processes and TCP sockets: miri does not support them (rust-lang/miri#3449)"
+)]
+#[test]
+fn imported_caddy_weighted_round_robin_keeps_the_5_to_1_ratio() {
+    let a = start_labeled_backend("A");
+    let b = start_labeled_backend("B");
+    let caddyfile = temp_config(
+        "c04-weighted",
+        &format!(
+            ":0 {{\n reverse_proxy {a} {b} {{\n  lb_policy weighted_round_robin 5 1\n }}\n}}\n"
+        ),
+    );
+    let output_path = caddyfile.with_extension("proxy.toml");
+    let imported = bin()
+        .args(["config", "import", "--from", "caddy", "--input"])
+        .arg(&caddyfile)
+        .arg("--output")
+        .arg(&output_path)
+        .output()
+        .expect("run config import (caddy)");
+    let stderr = String::from_utf8_lossy(&imported.stderr);
+    assert!(
+        imported.status.success(),
+        "import failed: {stderr}; stdout: {}",
+        String::from_utf8_lossy(&imported.stdout)
+    );
+
+    let mut child = bin()
+        .args(["run", "--config"])
+        .arg(&output_path)
+        .args(["--metrics-interval", "1h"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn eqproxy run (imported caddy)");
+    let mut stderr_reader = BufReader::new(child.stderr.take().expect("stderr piped"));
+    let mut proxy_addr = String::new();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut line = String::new();
+    while Instant::now() < deadline {
+        line.clear();
+        let read = stderr_reader.read_line(&mut line).expect("leer stderr");
+        assert!(read > 0, "eqproxy closed stderr without announcing bind");
+        if let Some(addr) = line.split("listening on ").nth(1) {
+            proxy_addr = addr.trim().to_owned();
+            break;
+        }
+    }
+    assert!(!proxy_addr.is_empty(), "the address was not announced");
+
+    let mut counts = std::collections::BTreeMap::new();
+    for _ in 0..12 {
+        let mut client = TcpStream::connect(proxy_addr.as_str()).expect("connect proxy");
+        client
+            .write_all(b"GET /x HTTP/1.1\r\nHost: c04\r\nConnection: close\r\n\r\n")
+            .expect("write GET");
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("read timeout");
+        let mut response = Vec::new();
+        client.read_to_end(&mut response).expect("read response");
+        let body = String::from_utf8_lossy(&response)
+            .rsplit("\r\n\r\n")
+            .next()
+            .unwrap_or_default()
+            .to_owned();
+        *counts.entry(body).or_insert(0usize) += 1;
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    remove_temp(&caddyfile);
+    remove_temp(&output_path);
+    assert_eq!(counts.get("A").copied(), Some(10), "{counts:?}");
+    assert_eq!(counts.get("B").copied(), Some(2), "{counts:?}");
+}
+
+#[cfg_attr(
+    miri,
+    ignore = "needs processes and TCP sockets: miri does not support them (rust-lang/miri#3449)"
+)]
+#[test]
+fn imported_caddy_mixed_handle_and_route_follows_caddy_order() {
+    let a = start_labeled_backend("A");
+    let b = start_labeled_backend("B");
+    let c = start_labeled_backend("C");
+    let d = start_labeled_backend("D");
+    let caddyfile = temp_config(
+        "c07-mixed",
+        &format!(
+            ":0 {{\n handle /api/* {{\n  reverse_proxy {a}\n }}\n handle /api/v1/* {{\n  reverse_proxy {b}\n }}\n route {{\n  reverse_proxy /exact {c}\n  handle /route/* {{\n   reverse_proxy {d}\n  }}\n }}\n}}\n"
+        ),
+    );
+    let output_path = caddyfile.with_extension("proxy.toml");
+    let imported = bin()
+        .args(["config", "import", "--from", "caddy", "--input"])
+        .arg(&caddyfile)
+        .arg("--output")
+        .arg(&output_path)
+        .output()
+        .expect("run config import (caddy handle/route)");
+    let stderr = String::from_utf8_lossy(&imported.stderr);
+    assert!(
+        imported.status.success(),
+        "import failed: {stderr}; stdout: {}",
+        String::from_utf8_lossy(&imported.stdout)
+    );
+
+    let mut child = bin()
+        .args(["run", "--config"])
+        .arg(&output_path)
+        .args(["--metrics-interval", "1h"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn eqproxy run (imported caddy handle/route)");
+    let mut stderr_reader = BufReader::new(child.stderr.take().expect("stderr piped"));
+    let mut proxy_addr = String::new();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut line = String::new();
+    while Instant::now() < deadline {
+        line.clear();
+        let read = stderr_reader.read_line(&mut line).expect("leer stderr");
+        assert!(read > 0, "eqproxy closed stderr without announcing bind");
+        if let Some(addr) = line.split("listening on ").nth(1) {
+            proxy_addr = addr.trim().to_owned();
+            break;
+        }
+    }
+    assert!(!proxy_addr.is_empty(), "the address was not announced");
+
+    for (path, expected) in [
+        ("/api/v1/x", "B"),
+        ("/api/x", "A"),
+        ("/exact", "C"),
+        ("/route/x", "D"),
+    ] {
+        let mut client = TcpStream::connect(proxy_addr.as_str()).expect("connect proxy");
+        client
+            .write_all(
+                format!("GET {path} HTTP/1.1\r\nHost: c07\r\nConnection: close\r\n\r\n").as_bytes(),
+            )
+            .expect("write GET");
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("read timeout");
+        let mut response = Vec::new();
+        client.read_to_end(&mut response).expect("read response");
+        let body = String::from_utf8_lossy(&response)
+            .rsplit("\r\n\r\n")
+            .next()
+            .unwrap_or_default()
+            .to_owned();
+        assert_eq!(
+            body,
+            expected,
+            "path {path}: {}",
+            String::from_utf8_lossy(&response)
+        );
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    remove_temp(&caddyfile);
+    remove_temp(&output_path);
+}
+
+#[cfg_attr(
+    miri,
+    ignore = "needs processes and TCP sockets: miri does not support them (rust-lang/miri#3449)"
+)]
+#[test]
+fn imported_caddy_redir_keeps_the_status_and_location() {
+    let backend = start_labeled_backend("A");
+    let caddyfile = temp_config(
+        "c08-redir",
+        &format!(":0 {{\n redir /old /new 308\n reverse_proxy {backend}\n}}\n"),
+    );
+    let output_path = caddyfile.with_extension("proxy.toml");
+    let imported = bin()
+        .args(["config", "import", "--from", "caddy", "--input"])
+        .arg(&caddyfile)
+        .arg("--output")
+        .arg(&output_path)
+        .output()
+        .expect("run config import (caddy redir)");
+    assert!(
+        imported.status.success(),
+        "import failed: {}",
+        String::from_utf8_lossy(&imported.stderr)
+    );
+
+    let mut child = bin()
+        .args(["run", "--config"])
+        .arg(&output_path)
+        .args(["--metrics-interval", "1h"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn eqproxy run (imported caddy redir)");
+    let mut stderr_reader = BufReader::new(child.stderr.take().expect("stderr piped"));
+    let mut proxy_addr = String::new();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut line = String::new();
+    while Instant::now() < deadline {
+        line.clear();
+        let read = stderr_reader.read_line(&mut line).expect("leer stderr");
+        assert!(read > 0, "eqproxy closed stderr without announcing bind");
+        if let Some(addr) = line.split("listening on ").nth(1) {
+            proxy_addr = addr.trim().to_owned();
+            break;
+        }
+    }
+    assert!(!proxy_addr.is_empty(), "the address was not announced");
+
+    let request = |path: &str| {
+        let mut client = TcpStream::connect(proxy_addr.as_str()).expect("connect proxy");
+        client
+            .write_all(
+                format!("GET {path} HTTP/1.1\r\nHost: c08\r\nConnection: close\r\n\r\n").as_bytes(),
+            )
+            .expect("write GET");
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("read timeout");
+        let mut response = Vec::new();
+        client.read_to_end(&mut response).expect("read response");
+        String::from_utf8_lossy(&response).into_owned()
+    };
+
+    let redirect = request("/old");
+    assert!(redirect.starts_with("HTTP/1.1 308"), "{redirect}");
+    assert!(
+        redirect.to_ascii_lowercase().contains("location: /new"),
+        "{redirect}"
+    );
+    let other = request("/other");
+    assert!(other.starts_with("HTTP/1.1 200"), "{other}");
+    assert!(other.ends_with('A'), "{other}");
+
+    let _ = child.kill();
+    let _ = child.wait();
+    remove_temp(&caddyfile);
+    remove_temp(&output_path);
+}
+
+#[cfg_attr(
+    miri,
+    ignore = "needs processes and TCP sockets: miri does not support them (rust-lang/miri#3449)"
+)]
+#[test]
+fn importing_a_static_caddy_site_fails_without_writing_toml() {
+    let caddyfile = temp_config(
+        "c08-static",
+        ":0 {\n reverse_proxy 127.0.0.1:9000\n file_server\n}\n",
+    );
+    let output_path = caddyfile.with_extension("proxy.toml");
+    let output = bin()
+        .args(["config", "import", "--from", "caddy", "--input"])
+        .arg(&caddyfile)
+        .arg("--output")
+        .arg(&output_path)
+        .output()
+        .expect("run config import (caddy static)");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    remove_temp(&caddyfile);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(stderr.contains("file_server"), "{stderr}");
+    assert!(
+        !output_path.exists(),
+        "a rejected site must not write partial TOML"
+    );
+}
+
+#[cfg_attr(
+    miri,
+    ignore = "needs processes and TCP sockets: miri does not support them (rust-lang/miri#3449)"
+)]
+#[test]
+fn imported_caddy_map_expression_routes_by_host() {
+    let vip = start_labeled_backend("B");
+    let free = start_labeled_backend("A");
+    let caddyfile = temp_config(
+        "c09-map",
+        &format!(
+            ":0 {{\n map {{host}} {{tier}} {{\n  vip.example.com vip\n  default free\n }}\n @vip expression {{tier}} == vip\n reverse_proxy @vip {vip}\n reverse_proxy {free}\n}}\n"
+        ),
+    );
+    let output_path = caddyfile.with_extension("proxy.toml");
+    let imported = bin()
+        .args(["config", "import", "--from", "caddy", "--input"])
+        .arg(&caddyfile)
+        .arg("--output")
+        .arg(&output_path)
+        .output()
+        .expect("run config import (caddy map)");
+    assert!(
+        imported.status.success(),
+        "import failed: {}",
+        String::from_utf8_lossy(&imported.stderr)
+    );
+
+    let mut child = bin()
+        .args(["run", "--config"])
+        .arg(&output_path)
+        .args(["--metrics-interval", "1h"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn eqproxy run (imported caddy map)");
+    let mut stderr_reader = BufReader::new(child.stderr.take().expect("stderr piped"));
+    let mut proxy_addr = String::new();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut line = String::new();
+    while Instant::now() < deadline {
+        line.clear();
+        let read = stderr_reader.read_line(&mut line).expect("leer stderr");
+        assert!(read > 0, "eqproxy closed stderr without announcing bind");
+        if let Some(addr) = line.split("listening on ").nth(1) {
+            proxy_addr = addr.trim().to_owned();
+            break;
+        }
+    }
+    assert!(!proxy_addr.is_empty(), "the address was not announced");
+
+    for (host, expected) in [("vip.example.com", "B"), ("other.example.com", "A")] {
+        let mut client = TcpStream::connect(proxy_addr.as_str()).expect("connect proxy");
+        client
+            .write_all(
+                format!("GET /x HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes(),
+            )
+            .expect("write GET");
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("read timeout");
+        let mut response = Vec::new();
+        client.read_to_end(&mut response).expect("read response");
+        let body = String::from_utf8_lossy(&response)
+            .rsplit("\r\n\r\n")
+            .next()
+            .unwrap_or_default()
+            .to_owned();
+        assert_eq!(
+            body,
+            expected,
+            "host {host}: {}",
+            String::from_utf8_lossy(&response)
+        );
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    remove_temp(&caddyfile);
+    remove_temp(&output_path);
 }

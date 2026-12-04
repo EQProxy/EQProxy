@@ -9,12 +9,13 @@
 //! by [`Conv`] as review or rejected with the reason — a walked directive that
 //! produced no classification is an error, exactly as in the other importers.
 //!
-//! Not in this slice (declared, not silently skipped): matchers, `handle`/
-//! `route` ordering (C-07), `redir`/`rewrite`/`map`/`respond` (C-08/C-09), the
+//! Matchers, the `handle`/`route` ordering of C-07, `redir`/`rewrite` of C-08
+//! and `map` with string equality (C-09) are implemented. Not in this slice
+//! (declared, not silently skipped): `respond`, numeric map destinations, the
 //! certificate forms of `tls` (C-10), the native JSON (C-11), globals and
 //! placeholders beyond `auto_https` (C-12).
 
-use super::{Backend, BackendTls, Conv, HealthCheck, ImportError, Listener, Server};
+use super::{Affinity, Backend, BackendTls, Conv, HealthCheck, ImportError, Listener, Server};
 
 /// One lexical token. `Newline` is significant: it ends a directive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,10 +31,19 @@ struct Token {
     kind: Kind,
     text: String,
     line: usize,
+    column: usize,
 }
 
-fn err(line: usize, message: impl std::fmt::Display) -> ImportError {
-    ImportError::new(format!("Caddyfile line {line}: {message}"))
+/// Start of the line that contains `index` (0-based char offset).
+fn line_start_at(chars: &[char], index: usize) -> usize {
+    chars[..index]
+        .iter()
+        .rposition(|&ch| ch == '\n')
+        .map_or(0, |position| position + 1)
+}
+
+fn err(line: usize, column: usize, message: impl std::fmt::Display) -> ImportError {
+    ImportError::new(format!("Caddyfile line {line}:{column}: {message}"))
 }
 
 /// Tokenizes a Caddyfile.
@@ -42,14 +52,16 @@ fn err(line: usize, message: impl std::fmt::Display) -> ImportError {
 /// while a `{placeholder}` embedded in an argument stays inside the word; a
 /// `#` outside quotes starts a comment; `"…"` honours `\"` and `\\`, and
 /// `` `…` `` is raw; `<<EOF … EOF` is one heredoc token. Every token keeps its
-/// line so the report can point at the source.
+/// line and column so the report can point at the source.
 fn lex(text: &str) -> Result<Vec<Token>, ImportError> {
     let chars: Vec<char> = text.chars().collect();
     let mut tokens: Vec<Token> = Vec::new();
     let mut index = 0usize;
     let mut line = 1usize;
+    let mut line_start = 0usize;
     while index < chars.len() {
         let ch = chars[index];
+        let column = index - line_start + 1;
         match ch {
             '\n' => {
                 if !matches!(
@@ -60,9 +72,11 @@ fn lex(text: &str) -> Result<Vec<Token>, ImportError> {
                         kind: Kind::Newline,
                         text: String::new(),
                         line,
+                        column,
                     });
                 }
                 line += 1;
+                line_start = index + 1;
                 index += 1;
             }
             '\r' | ' ' | '\t' => index += 1,
@@ -80,13 +94,15 @@ fn lex(text: &str) -> Result<Vec<Token>, ImportError> {
                         kind: Kind::Open,
                         text: "{".to_owned(),
                         line,
+                        column,
                     });
                     index += 1;
                 } else {
-                    let (token, next, next_line) = lex_word(&chars, index, line)?;
+                    let (token, next, next_line) = lex_word(&chars, index, line, column)?;
                     tokens.push(token);
                     index = next;
                     line = next_line;
+                    line_start = line_start_at(&chars, index);
                 }
             }
             '}' => {
@@ -94,26 +110,30 @@ fn lex(text: &str) -> Result<Vec<Token>, ImportError> {
                     kind: Kind::Close,
                     text: "}".to_owned(),
                     line,
+                    column,
                 });
                 index += 1;
             }
             '"' | '`' => {
-                let (token, next, next_line) = lex_quoted(&chars, index, line)?;
+                let (token, next, next_line) = lex_quoted(&chars, index, line, column)?;
                 tokens.push(token);
                 index = next;
                 line = next_line;
+                line_start = line_start_at(&chars, index);
             }
             '<' if chars.get(index + 1) == Some(&'<') => {
-                let (token, next, next_line) = lex_heredoc(&chars, index, line)?;
+                let (token, next, next_line) = lex_heredoc(&chars, index, line, column)?;
                 tokens.push(token);
                 index = next;
                 line = next_line;
+                line_start = line_start_at(&chars, index);
             }
             _ => {
-                let (token, next, next_line) = lex_word(&chars, index, line)?;
+                let (token, next, next_line) = lex_word(&chars, index, line, column)?;
                 tokens.push(token);
                 index = next;
                 line = next_line;
+                line_start = line_start_at(&chars, index);
             }
         }
     }
@@ -124,6 +144,7 @@ fn lex_quoted(
     chars: &[char],
     start: usize,
     line: usize,
+    column: usize,
 ) -> Result<(Token, usize, usize), ImportError> {
     let quote = chars[start];
     let mut index = start + 1;
@@ -137,6 +158,7 @@ fn lex_quoted(
                     kind: Kind::Word,
                     text,
                     line,
+                    column,
                 },
                 index + 1,
                 current_line,
@@ -146,7 +168,7 @@ fn lex_quoted(
             let escaped = chars
                 .get(index + 1)
                 .copied()
-                .ok_or_else(|| err(line, "unterminated escape in a quoted argument"))?;
+                .ok_or_else(|| err(line, column, "unterminated escape in a quoted argument"))?;
             match escaped {
                 '"' | '\\' => text.push(escaped),
                 'n' => text.push('\n'),
@@ -166,13 +188,14 @@ fn lex_quoted(
         text.push(ch);
         index += 1;
     }
-    Err(err(line, "unterminated quoted argument"))
+    Err(err(line, column, "unterminated quoted argument"))
 }
 
 fn lex_heredoc(
     chars: &[char],
     start: usize,
     line: usize,
+    column: usize,
 ) -> Result<(Token, usize, usize), ImportError> {
     let mut index = start + 2;
     let mut marker = String::new();
@@ -181,7 +204,7 @@ fn lex_heredoc(
         index += 1;
     }
     if marker.is_empty() {
-        return Err(err(line, "a heredoc needs a marker: <<EOF"));
+        return Err(err(line, column, "a heredoc needs a marker: <<EOF"));
     }
     while index < chars.len() && chars[index] != '\n' {
         index += 1;
@@ -193,7 +216,11 @@ fn lex_heredoc(
     let mut body = String::new();
     loop {
         if index >= chars.len() {
-            return Err(err(line, format!("unterminated heredoc <<{marker}")));
+            return Err(err(
+                line,
+                column,
+                format!("unterminated heredoc <<{marker}"),
+            ));
         }
         let mut end = index;
         while end < chars.len() && chars[end] != '\n' {
@@ -206,6 +233,7 @@ fn lex_heredoc(
                     kind: Kind::Word,
                     text: body,
                     line,
+                    column,
                 },
                 (end + 1).min(chars.len()),
                 current_line + 1,
@@ -222,13 +250,14 @@ fn lex_word(
     chars: &[char],
     start: usize,
     line: usize,
+    column: usize,
 ) -> Result<(Token, usize, usize), ImportError> {
     let mut index = start;
     let mut text = String::new();
     let mut depth = 0usize;
     while index < chars.len() {
         let ch = chars[index];
-        if depth == 0 && index > start && matches!(ch, ' ' | '\t' | '\r' | '\n' | '{' | '}') {
+        if depth == 0 && index > start && matches!(ch, ' ' | '\t' | '\r' | '\n') {
             break;
         }
         match ch {
@@ -248,13 +277,18 @@ fn lex_word(
         index += 1;
     }
     if depth != 0 {
-        return Err(err(line, "unterminated {placeholder} in an argument"));
+        return Err(err(
+            line,
+            column,
+            "unterminated {placeholder} in an argument",
+        ));
     }
     Ok((
         Token {
             kind: Kind::Word,
             text,
             line,
+            column,
         },
         index,
         line,
@@ -271,6 +305,7 @@ struct Directive {
     args: Vec<String>,
     block: Option<Vec<Directive>>,
     line: usize,
+    column: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -278,6 +313,7 @@ struct Site {
     addresses: Vec<String>,
     directives: Vec<Directive>,
     line: usize,
+    column: usize,
 }
 
 #[derive(Debug, Default)]
@@ -321,17 +357,23 @@ impl Parser {
         let mut ast = Ast::default();
         self.skip_newlines();
         if matches!(self.peek().map(|token| token.kind), Some(Kind::Open)) {
-            let line = self.peek().map_or(1, |token| token.line);
+            let (line, column) = self
+                .peek()
+                .map_or((1, 1), |token| (token.line, token.column));
             self.bump();
-            ast.global = self.parse_block(line)?;
+            ast.global = self.parse_block(line, column)?;
         }
         loop {
             self.skip_newlines();
             let Some(token) = self.peek() else { break };
             if token.kind == Kind::Close {
-                return Err(err(token.line, "unexpected } outside a site block"));
+                return Err(err(
+                    token.line,
+                    token.column,
+                    "unexpected } outside a site block",
+                ));
             }
-            let line = token.line;
+            let (line, column) = (token.line, token.column);
             let mut addresses = Vec::new();
             while let Some(token) = self.peek() {
                 match token.kind {
@@ -343,49 +385,63 @@ impl Parser {
                 }
             }
             if addresses.is_empty() {
-                return Err(err(line, "expected a site address"));
+                return Err(err(line, column, "expected a site address"));
             }
             match self.peek().map(|token| token.kind) {
                 Some(Kind::Open) => {
                     self.bump();
-                    let directives = self.parse_block(line)?;
+                    let directives = self.parse_block(line, column)?;
                     ast.sites.push(Site {
                         addresses,
                         directives,
                         line,
+                        column,
                     });
                 }
                 Some(Kind::Newline) | None => {
                     return Err(err(
                         line,
+                        column,
                         "a site address must open a block: `example.com { … }`",
                     ));
                 }
                 _ => {
-                    return Err(err(line, "expected { after the site address"));
+                    return Err(err(line, column, "expected { after the site address"));
                 }
             }
         }
         Ok(ast)
     }
 
-    fn parse_block(&mut self, opened_at: usize) -> Result<Vec<Directive>, ImportError> {
+    fn parse_block(
+        &mut self,
+        opened_at_line: usize,
+        opened_at_column: usize,
+    ) -> Result<Vec<Directive>, ImportError> {
         let mut directives = Vec::new();
         loop {
             self.skip_newlines();
             let Some(token) = self.peek() else {
-                return Err(err(opened_at, "block opened here is never closed"));
+                return Err(err(
+                    opened_at_line,
+                    opened_at_column,
+                    "block opened here is never closed",
+                ));
             };
             if token.kind == Kind::Close {
                 self.bump();
                 return Ok(directives);
             }
-            let line = token.line;
+            let (line, column) = (token.line, token.column);
             let Some(name) = self.bump() else {
-                return Err(err(opened_at, "block opened here is never closed"));
+                return Err(err(
+                    opened_at_line,
+                    opened_at_column,
+                    "block opened here is never closed",
+                ));
             };
             if name.kind != Kind::Word {
-                return Err(err(line, "expected a directive name"));
+                return Err(err(line, column, "expected a directive name"));
             }
             let mut args = Vec::new();
             let mut block = None;
@@ -398,7 +454,7 @@ impl Parser {
                     }
                     Some(Kind::Open) => {
                         self.bump();
-                        block = Some(self.parse_block(line)?);
+                        block = Some(self.parse_block(line, column)?);
                         break;
                     }
                     _ => break,
@@ -410,6 +466,7 @@ impl Parser {
                 args,
                 block,
                 line,
+                column,
             });
             if !has_block {
                 // A directive ends at a newline or at the closing brace of the
@@ -444,7 +501,10 @@ fn classify_global(
     directive: &Directive,
     auto_https_off: &mut bool,
 ) -> Result<(), ImportError> {
-    let context = format!("global options (línea {})", directive.line);
+    let context = format!(
+        "global options (línea {}:{})",
+        directive.line, directive.column
+    );
     let before = conv.notes.len();
     let body = directive.args.join(" ");
     match directive.name.as_str() {
@@ -507,8 +567,9 @@ fn classify_global(
                 format!("{other} {body}").trim_end().to_owned(),
                 &context,
                 format!(
-                    "opción global de Caddy fuera del alcance del importador (ADR-0056), línea {}",
-                    directive.line
+                    "opción global de Caddy fuera del alcance del importador (ADR-0056), línea {}:{}",
+                    directive.line,
+                    directive.column
                 ),
             );
         }
@@ -530,6 +591,7 @@ struct Matcher {
     prefixes: Vec<String>,
     methods: Vec<String>,
     headers: Vec<super::HeaderCondition>,
+    map: Option<super::MapConditionIr>,
 }
 
 impl Matcher {
@@ -539,6 +601,7 @@ impl Matcher {
             && self.prefixes.is_empty()
             && self.methods.is_empty()
             && self.headers.is_empty()
+            && self.map.is_none()
     }
 
     /// Human description for the report.
@@ -559,6 +622,15 @@ impl Matcher {
         if !self.headers.is_empty() {
             parts.push(format!("headers={}", self.headers.len()));
         }
+        if let Some(map) = &self.map {
+            parts.push(format!(
+                "map={}{}",
+                map.name,
+                map.equals
+                    .as_deref()
+                    .map_or_else(String::new, |equals| format!("={equals}"))
+            ));
+        }
         if parts.is_empty() {
             "sin matcher (catch-all)".to_owned()
         } else {
@@ -573,10 +645,208 @@ struct RulePlan {
     backend: String,
 }
 
+#[derive(Debug, Clone)]
+struct MapSource {
+    name: String,
+    key: Option<String>,
+    header: Option<String>,
+}
+
+fn map_key_source(raw: &str) -> Result<(Option<String>, Option<String>), String> {
+    let inner = raw
+        .strip_prefix('{')
+        .and_then(|value| value.strip_suffix('}'))
+        .ok_or_else(|| format!("la fuente del map debe ser un placeholder, no `{raw}`"))?;
+    match inner {
+        "host" | "http.request.host" => Ok((Some("host".to_owned()), None)),
+        "path" | "http.request.uri.path" => Ok((Some("path".to_owned()), None)),
+        "method" | "http.request.method" => Ok((Some("method".to_owned()), None)),
+        "remote_host" | "remote_addr" => Ok((Some("ip".to_owned()), None)),
+        other => {
+            let header = other
+                .strip_prefix("http.request.header.")
+                .or_else(|| other.strip_prefix("header."));
+            match header {
+                Some(name) if !name.is_empty() => Ok((None, Some(name.to_owned()))),
+                _ => Err(format!(
+                    "la fuente del map `{raw}` no tiene equivalente en [maps.*] (key = ip/host/path/method o header = nombre) (C-09)"
+                )),
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn collect_maps(
+    conv: &mut Conv,
+    site: &Site,
+    context: &str,
+) -> Result<std::collections::BTreeMap<String, MapSource>, ImportError> {
+    let mut sources = std::collections::BTreeMap::new();
+    for directive in &site.directives {
+        if directive.name != "map" {
+            continue;
+        }
+        let before = conv.notes.len();
+        let [source, destination] = directive.args.as_slice() else {
+            conv.reject(
+                1,
+                format!("map {}", directive.args.join(" ")),
+                context,
+                "sintaxis esperada: map <fuente> <destino> { ... } (una sola salida) (C-09)",
+            );
+            conv.touch("map", context, before)?;
+            continue;
+        };
+        let (key, header) = match map_key_source(source) {
+            Ok(source) => source,
+            Err(reason) => {
+                conv.reject(1, format!("map {source}"), context, reason);
+                conv.touch("map", context, before)?;
+                continue;
+            }
+        };
+        let variable = destination
+            .strip_prefix('{')
+            .and_then(|value| value.strip_suffix('}'));
+        let Some(variable) = variable else {
+            conv.reject(
+                1,
+                format!("map {source} {destination}"),
+                context,
+                "el destino del map debe ser un placeholder `{nombre}` (C-09)",
+            );
+            conv.touch("map", context, before)?;
+            continue;
+        };
+        let name = super::sanitize_name(variable);
+        if name.is_empty() {
+            conv.reject(
+                1,
+                format!("map {source} {destination}"),
+                context,
+                "el nombre de salida del map queda vacío al sanearlo (C-09)",
+            );
+            conv.touch("map", context, before)?;
+            continue;
+        }
+        if conv.maps.contains_key(&name) || sources.contains_key(variable) {
+            conv.reject(
+                1,
+                format!("map {source} {destination}"),
+                context,
+                format!("el map «{variable}» ya está definido; renómbralo (C-09)"),
+            );
+            conv.touch("map", context, before)?;
+            continue;
+        }
+        let Some(block) = &directive.block else {
+            conv.reject(
+                1,
+                format!("map {source} {destination}"),
+                context,
+                "un map necesita un bloque con las entradas (C-09)",
+            );
+            conv.touch("map", context, before)?;
+            continue;
+        };
+        let mut entries = std::collections::BTreeMap::new();
+        let mut default = None;
+        let mut valid = true;
+        for entry in block {
+            if entry.name == "default" {
+                if entry.args.len() != 1 || default.is_some() {
+                    conv.reject(
+                        1,
+                        "map default",
+                        context,
+                        "`default` espera un único valor y puede aparecer una sola vez (C-09)",
+                    );
+                    valid = false;
+                    break;
+                }
+                default = Some(entry.args[0].clone());
+                continue;
+            }
+            if entry.args.len() != 1 {
+                conv.reject(
+                    1,
+                    format!("map {}", entry.name),
+                    context,
+                    "cada entrada del map debe tener un único valor de salida; varias salidas necesitan varios maps (C-09)",
+                );
+                valid = false;
+                break;
+            }
+            entries.insert(entry.name.clone(), entry.args[0].clone());
+        }
+        if !valid {
+            conv.touch("map", context, before)?;
+            continue;
+        }
+        conv.maps
+            .insert(name.clone(), super::MapIr { entries, default });
+        sources.insert(
+            variable.to_owned(),
+            MapSource {
+                name: name.clone(),
+                key,
+                header,
+            },
+        );
+        conv.done(
+            1,
+            format!("map {source} {destination}"),
+            context,
+            format!("[maps.{name}] con las entradas del bloque"),
+        );
+        conv.touch("map", context, before)?;
+    }
+    Ok(sources)
+}
+
+fn apply_expression(
+    matcher: &mut Matcher,
+    args: &[String],
+    maps: &std::collections::BTreeMap<String, MapSource>,
+) -> Result<(), String> {
+    let [variable, operator, value] = args else {
+        return Err(
+            "solo se traduce `expression {variable} == \"valor\"`; el resto de expresiones necesita C-12 (C-09)"
+                .to_owned(),
+        );
+    };
+    if operator != "==" {
+        return Err(format!(
+            "el operador `{operator}` de expression no tiene equivalente en C-09; solo `==`"
+        ));
+    }
+    let variable = variable
+        .strip_prefix('{')
+        .and_then(|item| item.strip_suffix('}'))
+        .ok_or_else(|| format!("`{variable}` no es un placeholder"))?;
+    let Some(source) = maps.get(variable) else {
+        return Err(format!(
+            "la expresión usa {{{variable}}}, que no es una salida de un map de este sitio; EQProxy no sustituye variables en texto (C-09)"
+        ));
+    };
+    if matcher.map.is_some() {
+        return Err("varias condiciones map en el mismo matcher no se traducen (C-09)".to_owned());
+    }
+    matcher.map = Some(super::MapConditionIr {
+        name: source.name.clone(),
+        key: source.key.clone(),
+        header: source.header.clone(),
+        equals: Some(value.clone()),
+    });
+    Ok(())
+}
+
 fn collect_matchers(
     conv: &mut Conv,
     site: &Site,
     context: &str,
+    maps: &std::collections::BTreeMap<String, MapSource>,
 ) -> Result<std::collections::BTreeMap<String, Matcher>, ImportError> {
     let mut matchers = std::collections::BTreeMap::new();
     for directive in &site.directives {
@@ -584,7 +854,7 @@ fn collect_matchers(
             continue;
         }
         let before = conv.notes.len();
-        match parse_matcher(directive) {
+        match parse_matcher(directive, maps) {
             Ok(matcher) if !matcher.is_empty() => {
                 if matcher.hosts.iter().any(|host| host.starts_with("*.")) {
                     conv.review(
@@ -620,17 +890,28 @@ fn collect_matchers(
 }
 
 /// Parses a named matcher: `@name { host … path … }` or `@name path /api/*`.
-fn parse_matcher(directive: &Directive) -> Result<Matcher, String> {
+fn parse_matcher(
+    directive: &Directive,
+    maps: &std::collections::BTreeMap<String, MapSource>,
+) -> Result<Matcher, String> {
     let mut matcher = Matcher::default();
     if let Some(block) = &directive.block {
         for condition in block {
-            apply_condition(&mut matcher, &condition.name, &condition.args)?;
+            if condition.name == "expression" {
+                apply_expression(&mut matcher, &condition.args, maps)?;
+            } else {
+                apply_condition(&mut matcher, &condition.name, &condition.args)?;
+            }
         }
     } else {
         let Some(condition) = directive.args.first() else {
             return Err("matcher sin condiciones".to_owned());
         };
-        apply_condition(&mut matcher, condition, &directive.args[1..])?;
+        if condition == "expression" {
+            apply_expression(&mut matcher, &directive.args[1..], maps)?;
+        } else {
+            apply_condition(&mut matcher, condition, &directive.args[1..])?;
+        }
     }
     Ok(matcher)
 }
@@ -733,7 +1014,8 @@ fn split_matcher(args: &[String]) -> (Option<&str>, &[String]) {
 
 fn matcher_rules(
     matcher: &Matcher,
-    backend: &str,
+    backend: Option<&str>,
+    redirect: Option<(u16, &str)>,
     rewrite: Option<&str>,
     base_name: &str,
 ) -> Vec<RulePlan> {
@@ -769,9 +1051,11 @@ fn matcher_rules(
         for path in &paths {
             let mut rule = super::Rule {
                 name: format!("{base_name}_{index}"),
-                use_backend: Some(backend.to_owned()),
+                use_backend: backend.map(str::to_owned),
+                redirect: redirect.map(|(status, location)| (Some(status), location.to_owned())),
                 methods: matcher.methods.clone(),
                 headers: matcher.headers.clone(),
+                map: matcher.map.clone(),
                 ..super::Rule::default()
             };
             if let Some(host) = host {
@@ -792,7 +1076,7 @@ fn matcher_rules(
             }
             rules.push(RulePlan {
                 rule,
-                backend: backend.to_owned(),
+                backend: backend.unwrap_or_default().to_owned(),
             });
             index += 1;
         }
@@ -805,11 +1089,17 @@ fn matcher_rules(
 /// written order of its children.
 fn directive_rank(name: &str) -> u8 {
     match name {
-        "handle" => 10,
-        "handle_path" => 11,
-        "route" => 20,
+        // Caddy's documented HTTP handler order: encode (middleware), then
+        // the routing/dispatching directives, then the responders.
+        "redir" => 5,
+        "rewrite" => 6,
+        "encode" => 10,
+        "handle" => 20,
+        "handle_path" => 21,
+        "route" => 22,
         "reverse_proxy" => 30,
-        "encode" => 40,
+        // Site options, outside the handler chain; processed for their own
+        // effect and kept after the rules.
         "tls" => 50,
         "log" => 60,
         "bind" => 70,
@@ -817,9 +1107,225 @@ fn directive_rank(name: &str) -> u8 {
     }
 }
 
+/// Specificity of a directive with a single path matcher, as Caddy sorts
+/// same-named directives: longer path first, exact before prefix, then
+/// alphabetical. `CatchAll` (no matcher) sorts last; any other matcher keeps the
+/// written order and breaks the sorted run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PathOrder {
+    Specific {
+        len: usize,
+        exact: bool,
+        path: String,
+    },
+    CatchAll,
+}
+
+fn path_order(
+    directive: &Directive,
+    matchers: &std::collections::BTreeMap<String, Matcher>,
+) -> Option<PathOrder> {
+    let reference = match directive.name.as_str() {
+        "handle" | "handle_path" => directive.args.first().map(String::as_str),
+        "reverse_proxy" => split_matcher(&directive.args).0,
+        _ => None,
+    };
+    let matcher = match reference {
+        Some(reference) => resolve_reference(matchers, reference).ok()?,
+        None => Matcher::default(),
+    };
+    if !matcher.hosts.is_empty() || !matcher.methods.is_empty() || !matcher.headers.is_empty() {
+        return None;
+    }
+    match (matcher.paths.as_slice(), matcher.prefixes.as_slice()) {
+        ([path], []) => Some(PathOrder::Specific {
+            len: path.len(),
+            exact: true,
+            path: path.clone(),
+        }),
+        ([], [prefix]) => Some(PathOrder::Specific {
+            len: prefix.len(),
+            exact: false,
+            path: prefix.clone(),
+        }),
+        ([], []) => Some(PathOrder::CatchAll),
+        _ => None,
+    }
+}
+
+fn compare_path_order(a: &PathOrder, b: &PathOrder) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (a, b) {
+        (PathOrder::Specific { .. }, PathOrder::CatchAll) => Ordering::Less,
+        (PathOrder::CatchAll, PathOrder::Specific { .. }) => Ordering::Greater,
+        (PathOrder::CatchAll, PathOrder::CatchAll) => Ordering::Equal,
+        (
+            PathOrder::Specific {
+                len: a_len,
+                exact: a_exact,
+                path: a_path,
+            },
+            PathOrder::Specific {
+                len: b_len,
+                exact: b_exact,
+                path: b_path,
+            },
+        ) => b_len
+            .cmp(a_len)
+            .then_with(|| b_exact.cmp(a_exact))
+            .then_with(|| a_path.cmp(b_path)),
+    }
+}
+
+/// Applies Caddy's same-name sorting: a run of single-path directives is
+/// ordered by specificity; any other matcher keeps its position and splits the
+/// run, exactly as the Caddyfile adapter documents.
+fn reorder_same_name(
+    order: &mut [usize],
+    site: &Site,
+    matchers: &std::collections::BTreeMap<String, Matcher>,
+) {
+    let mut start = 0;
+    while start < order.len() {
+        let name = site.directives[order[start]].name.clone();
+        let mut end = start + 1;
+        while end < order.len() && site.directives[order[end]].name == name {
+            end += 1;
+        }
+        let mut index = start;
+        while index < end {
+            let mut run = index;
+            while run < end && path_order(&site.directives[order[run]], matchers).is_some() {
+                run += 1;
+            }
+            if run - index > 1 {
+                order[index..run].sort_by(|&left, &right| {
+                    compare_path_order(
+                        &path_order(&site.directives[left], matchers).expect("single path"),
+                        &path_order(&site.directives[right], matchers).expect("single path"),
+                    )
+                });
+            }
+            index = if run == index { index + 1 } else { run };
+        }
+        start = end;
+    }
+}
+
+fn rule_path_specificity(rule: &super::Rule) -> Option<(usize, bool)> {
+    match (&rule.path, &rule.path_prefix) {
+        (Some(path), None) => Some((path.len(), true)),
+        (None, Some(prefix)) => Some((prefix.len(), false)),
+        _ => None,
+    }
+}
+
+fn strictly_more_specific(a: &super::Rule, b: &super::Rule) -> bool {
+    match (rule_path_specificity(a), rule_path_specificity(b)) {
+        (Some(a), Some(b)) => a > b,
+        _ => false,
+    }
+}
+
+fn headers_can_overlap(a: &[super::HeaderCondition], b: &[super::HeaderCondition]) -> bool {
+    if a.is_empty() || b.is_empty() {
+        return true;
+    }
+    for left in a {
+        for right in b {
+            if left.name.eq_ignore_ascii_case(&right.name)
+                && matches!((&left.exact, &right.exact), (Some(x), Some(y)) if x != y)
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn paths_overlap(a: &super::Rule, b: &super::Rule) -> bool {
+    if a.path_regex.is_some() || b.path_regex.is_some() {
+        return true;
+    }
+    match (&a.path, &a.path_prefix, &b.path, &b.path_prefix) {
+        (Some(a), None, Some(b), None) => a == b,
+        (Some(a), None, None, Some(prefix)) => a.starts_with(prefix),
+        (None, Some(prefix), Some(b), None) => b.starts_with(prefix),
+        (None, Some(a), None, Some(b)) => a.starts_with(b) || b.starts_with(a),
+        _ => true,
+    }
+}
+
+fn rules_overlap(a: &super::Rule, b: &super::Rule) -> bool {
+    let host_may_overlap = if a.host_regex.is_some()
+        || b.host_regex.is_some()
+        || a.host_prefix.is_some()
+        || b.host_prefix.is_some()
+    {
+        true
+    } else if let (Some(a_host), Some(b_host)) = (&a.host, &b.host) {
+        a_host.eq_ignore_ascii_case(b_host)
+    } else {
+        true
+    };
+    if !host_may_overlap {
+        return false;
+    }
+    if !paths_overlap(a, b) {
+        return false;
+    }
+    if !a.methods.is_empty()
+        && !b.methods.is_empty()
+        && !a.methods.iter().any(|method| b.methods.contains(method))
+    {
+        return false;
+    }
+    headers_can_overlap(&a.headers, &b.headers)
+}
+
+fn warn_ambiguous_order(conv: &mut Conv, plans: &[RulePlan], context: &str) {
+    let mut warned = 0usize;
+    for (index, left) in plans.iter().enumerate() {
+        for right in &plans[index + 1..] {
+            if !rules_overlap(&left.rule, &right.rule) {
+                continue;
+            }
+            if strictly_more_specific(&left.rule, &right.rule)
+                || strictly_more_specific(&right.rule, &left.rule)
+            {
+                continue;
+            }
+            if warned == 8 {
+                conv.review(
+                    1,
+                    "orden de reglas",
+                    context,
+                    "hay más de 8 pares de reglas solapadas sin especificidad de path que decida; revisa el orden completo del TOML (C-07)",
+                );
+                return;
+            }
+            conv.review(
+                1,
+                "orden de reglas",
+                context,
+                format!(
+                    "«{}» y «{}» pueden emparejar la misma petición y ninguna es más específica por path: EQProxy aplica la primera del TOML; revisa el orden (C-07)",
+                    left.rule.name, right.rule.name
+                ),
+            );
+            warned += 1;
+        }
+    }
+}
+
 #[allow(clippy::too_many_lines)]
 fn convert_site(conv: &mut Conv, site: &Site, auto_https_off: bool) -> Result<(), ImportError> {
-    let context = format!("site {} (línea {})", site.addresses.join(" "), site.line);
+    let context = format!(
+        "site {} (línea {}:{})",
+        site.addresses.join(" "),
+        site.line,
+        site.column
+    );
     if site.addresses.len() != 1 {
         conv.reject(
             site.addresses.len(),
@@ -834,21 +1340,26 @@ fn convert_site(conv: &mut Conv, site: &Site, auto_https_off: bool) -> Result<()
         return Ok(());
     };
 
-    let matchers = collect_matchers(conv, site, &context)?;
+    let maps = collect_maps(conv, site, &context)?;
+    let matchers = collect_matchers(conv, site, &context, &maps)?;
     let mut order: Vec<usize> = site
         .directives
         .iter()
         .enumerate()
-        .filter(|(_, directive)| !directive.name.starts_with('@'))
+        .filter(|(_, directive)| !directive.name.starts_with('@') && directive.name != "map")
         .map(|(index, _)| index)
         .collect();
     // Caddy's effective order, stable so equal ranks keep the written order.
     order.sort_by_key(|&index| (directive_rank(&site.directives[index].name), index));
+    reorder_same_name(&mut order, site, &matchers);
 
     let mut default_backend: Option<String> = None;
+    let mut default_redirect: Option<(Option<u16>, String)> = None;
+    let mut pending_rewrites: Vec<(Matcher, String)> = Vec::new();
     let mut plans: Vec<RulePlan> = Vec::new();
     let mut compression_gzip = false;
     let mut tls_review = false;
+    let mut blocked = false;
     for index in order {
         let directive = &site.directives[index];
         let before = conv.notes.len();
@@ -895,6 +1406,55 @@ fn convert_site(conv: &mut Conv, site: &Site, auto_https_off: bool) -> Result<()
                     &mut default_backend,
                     &mut plans,
                 )?;
+            }
+            "redir" => {
+                convert_redirect(
+                    conv,
+                    directive,
+                    &matchers,
+                    &maps,
+                    &context,
+                    &mut default_redirect,
+                    &mut plans,
+                    &mut blocked,
+                )?;
+            }
+            "rewrite" => {
+                collect_rewrite(
+                    conv,
+                    directive,
+                    &matchers,
+                    &context,
+                    &mut pending_rewrites,
+                    &mut blocked,
+                )?;
+            }
+            "file_server" | "php_fastcgi" => {
+                conv.reject(
+                    1,
+                    directive.name.clone(),
+                    &context,
+                    "EQProxy no sirve ficheros estáticos ni PHP; pon un servidor de ficheros delante o conserva Caddy para ese sitio (C-08)",
+                );
+                blocked = true;
+            }
+            "root" => {
+                conv.reject(
+                    1,
+                    format!("root {}", directive.args.join(" ")),
+                    &context,
+                    "root es una opción de file_server/php_fastcgi y EQProxy no sirve ficheros; no se emite a medias (C-08)",
+                );
+                blocked = true;
+            }
+            "try_files" => {
+                conv.reject(
+                    1,
+                    format!("try_files {}", directive.args.join(" ")),
+                    &context,
+                    "try_files depende de la existencia de ficheros; EQProxy no sirve estáticos y no lo aproxima (C-08)",
+                );
+                blocked = true;
             }
             "encode" => {
                 if directive.args.iter().any(|arg| arg == "gzip") {
@@ -945,15 +1505,84 @@ fn convert_site(conv: &mut Conv, site: &Site, auto_https_off: bool) -> Result<()
         conv.touch(&directive.name, &context, before)?;
     }
 
+    if blocked {
+        let reason = conv
+            .notes
+            .iter()
+            .rev()
+            .find(|note| note.severity == super::Severity::Rejected)
+            .map_or_else(
+                || "Caddy directive rejected: no partial TOML is written (C-08)".to_owned(),
+                |note| format!("{}: {}", note.directive, note.message),
+            );
+        return Err(ImportError::new(reason));
+    }
+    if !pending_rewrites.is_empty() {
+        let Some(backend) = default_backend.clone() else {
+            conv.reject(
+                1,
+                "rewrite",
+                &context,
+                "un rewrite exacto necesita un reverse_proxy catch-all al que aplicarse; sin él no se emite a medias (C-08)",
+            );
+            return Ok(());
+        };
+        if !plans.is_empty() {
+            conv.reject(
+                1,
+                "rewrite",
+                &context,
+                "un rewrite junto a reglas/handles cambia qué regla empareja después; EQProxy no lo emite a medias (C-08)",
+            );
+            return Ok(());
+        }
+        for (matcher, target) in pending_rewrites {
+            let base = format!(
+                "{}_rewrite_{}",
+                super::sanitize_name(&context.replace([' ', '.', ':', ','], "_")),
+                plans.len()
+            );
+            plans.extend(rewrite_rules(&matcher, &target, &backend, &base));
+        }
+    }
+    warn_ambiguous_order(conv, &plans, &context);
+    if let Some((status, location)) = default_redirect.take() {
+        if !plans.is_empty() || default_backend.is_some() {
+            conv.reject(
+                1,
+                "redir",
+                &context,
+                "un redir sin matcher cubre todo el sitio y deja inalcanzables las demás rutas; declara un matcher o separa el sitio (C-08)",
+            );
+            return Ok(());
+        }
+        if tls_review {
+            conv.review(
+                1,
+                "tls",
+                &context,
+                "el sitio se emite en claro: aporta cert y key en el TOML (C-10)",
+            );
+        }
+        let name = conv.free_listener_name(&format!("caddy_{}", listen.name_hint));
+        let mut listener = Listener::redirect(listen.addr, "http", status, location);
+        listener.compression_gzip = compression_gzip;
+        conv.add_listener(name, listener);
+        return Ok(());
+    }
     let backend = if let Some(backend) = default_backend {
         backend
     } else {
-        let Some(last) = plans.last().map(|plan| plan.backend.clone()) else {
+        let Some(last) = plans
+            .iter()
+            .rev()
+            .find_map(|plan| (!plan.backend.is_empty()).then(|| plan.backend.clone()))
+        else {
             conv.reject(
                 1,
                 site.addresses[0].clone(),
                 &context,
-                "el sitio no declara reverse_proxy y EQProxy no sirve ficheros: no se emite listener",
+                "el sitio solo declara redirecciones con matcher y ningún reverse_proxy catch-all: EQProxy necesita un fallback para el resto (C-08)",
             );
             return Ok(());
         };
@@ -981,6 +1610,293 @@ fn convert_site(conv: &mut Conv, site: &Site, auto_https_off: bool) -> Result<()
     listener.rules = plans.into_iter().map(|plan| plan.rule).collect();
     conv.add_listener(name, listener);
     Ok(())
+}
+
+fn is_redirect_status(raw: &str) -> bool {
+    matches!(raw, "permanent" | "temporary" | "html")
+        || raw.parse::<u16>().is_ok()
+        || raw.starts_with('{')
+}
+
+fn redirect_status(raw: Option<&str>) -> Result<u16, String> {
+    match raw {
+        None | Some("temporary") => Ok(302),
+        Some("permanent") => Ok(301),
+        Some("html") => Err(
+            "el redirect `html` de Caddy usa un documento con meta-refresh; EQProxy no lo emite (C-08)"
+                .to_owned(),
+        ),
+        Some(value) => match value.parse::<u16>() {
+            Ok(status) if (300..=399).contains(&status) => Ok(status),
+            Ok(401) => Err(
+                "EQProxy solo emite redirecciones 3xx; el 401 de Caddy no es un Location (C-08)"
+                    .to_owned(),
+            ),
+            _ => Err(format!(
+                "código de redirección no válido: `{value}` (3xx, temporary, permanent)"
+            )),
+        },
+    }
+}
+
+/// First `{variable}` in `raw` that is an output of a Caddy `map`.
+fn map_placeholder<'a>(
+    raw: &'a str,
+    maps: &std::collections::BTreeMap<String, MapSource>,
+) -> Option<&'a str> {
+    let start = raw.find('{')?;
+    let end = raw[start + 1..].find('}')? + start + 1;
+    let variable = &raw[start + 1..end];
+    maps.contains_key(variable).then_some(variable)
+}
+
+/// Caddy placeholders with an `EQProxy` template equivalent. Anything else is
+/// refused instead of leaking a raw `{…}` into the `Location` header.
+fn translate_location(raw: &str) -> Result<String, String> {
+    let mut location = raw.to_owned();
+    for (from, to) in [
+        ("{http.request.uri.path}", "$uri"),
+        ("{http.request.uri}", "$request_uri"),
+        ("{http.request.host}", "$host"),
+        ("{uri}", "$request_uri"),
+        ("{path}", "$uri"),
+        ("{host}", "$host"),
+    ] {
+        location = location.replace(from, to);
+    }
+    if location.contains('{') {
+        return Err(format!(
+            "el placeholder de Caddy en `{raw}` no tiene equivalente en la plantilla de EQProxy ($host, $uri, $request_uri) (C-08)"
+        ));
+    }
+    Ok(location)
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    clippy::unnecessary_wraps
+)]
+fn convert_redirect(
+    conv: &mut Conv,
+    directive: &Directive,
+    matchers: &std::collections::BTreeMap<String, Matcher>,
+    maps: &std::collections::BTreeMap<String, MapSource>,
+    context: &str,
+    default_redirect: &mut Option<(Option<u16>, String)>,
+    plans: &mut Vec<RulePlan>,
+    blocked: &mut bool,
+) -> Result<(), ImportError> {
+    let args = &directive.args;
+    let first_is_matcher = args
+        .first()
+        .is_some_and(|arg| arg.starts_with('@') || arg == "*")
+        || (args.len() >= 2 && args[0].starts_with('/') && !is_redirect_status(&args[1]));
+    let matcher_reference = first_is_matcher.then(|| args[0].as_str());
+    let start = usize::from(matcher_reference.is_some());
+    let (target, status_arg) = match &args[start..] {
+        [target] => (target, None),
+        [target, status] => (target, Some(status.as_str())),
+        _ => {
+            conv.reject(
+                1,
+                format!("redir {}", args.join(" ")),
+                context,
+                "sintaxis esperada: redir [<matcher>] <destino> [3xx|temporary|permanent]",
+            );
+            *blocked = true;
+            return Ok(());
+        }
+    };
+    if let Some(variable) = status_arg.and_then(|raw| map_placeholder(raw, maps)) {
+        conv.review(
+            1,
+            format!("redir {target} {variable}"),
+            context,
+            format!(
+                "Caddy documenta la conversión de strings «cuando es posible», pero `redir` recibe el código como string y devuelve 500; EQProxy no resuelve {{{variable}}} a un código de estado en runtime — fija el código o usa una regla por valor (C-09)"
+            ),
+        );
+        return Ok(());
+    }
+    if let Some(variable) = map_placeholder(target, maps) {
+        conv.review(
+            1,
+            format!("redir {target}"),
+            context,
+            format!(
+                "el map {{{variable}}} se usa en el Location y EQProxy no sustituye variables en texto; la redirección se omite, el resto del sitio sigue (C-09)"
+            ),
+        );
+        return Ok(());
+    }
+    let status = match redirect_status(status_arg) {
+        Ok(status) => status,
+        Err(reason) => {
+            conv.reject(1, format!("redir {target}"), context, reason);
+            *blocked = true;
+            return Ok(());
+        }
+    };
+    let location = match translate_location(target) {
+        Ok(location) => location,
+        Err(reason) => {
+            conv.reject(1, format!("redir {target}"), context, reason);
+            *blocked = true;
+            return Ok(());
+        }
+    };
+    let Some(reference) = matcher_reference else {
+        if default_redirect.is_some() {
+            conv.reject(
+                1,
+                format!("redir {target}"),
+                context,
+                "hay más de un redir sin matcher; el segundo nunca se alcanzaría (C-08)",
+            );
+            *blocked = true;
+            return Ok(());
+        }
+        *default_redirect = Some((Some(status), location));
+        conv.done(
+            1,
+            format!("redir {target}"),
+            context,
+            "listener sin backend: todas las peticiones redirigen",
+        );
+        return Ok(());
+    };
+    if reference == "*" {
+        if default_redirect.is_some() {
+            conv.reject(
+                1,
+                "redir *",
+                context,
+                "hay más de un redir catch-all; el segundo nunca se alcanzaría (C-08)",
+            );
+            *blocked = true;
+            return Ok(());
+        }
+        *default_redirect = Some((Some(status), location));
+        conv.done(
+            1,
+            "redir *",
+            context,
+            "listener sin backend: todas las peticiones redirigen",
+        );
+        return Ok(());
+    }
+    let matcher = match resolve_reference(matchers, reference) {
+        Ok(matcher) => matcher,
+        Err(reason) => {
+            conv.reject(1, format!("redir {reference}"), context, reason);
+            *blocked = true;
+            return Ok(());
+        }
+    };
+    let base = format!(
+        "{}_redirect_{}",
+        super::sanitize_name(&context.replace([' ', '.', ':', ','], "_")),
+        plans.len()
+    );
+    plans.extend(matcher_rules(
+        &matcher,
+        None,
+        Some((status, &location)),
+        None,
+        &base,
+    ));
+    conv.done(
+        1,
+        format!("redir {reference} {target} {status}"),
+        context,
+        format!("regla de redirección {status} -> {location:?}"),
+    );
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn collect_rewrite(
+    conv: &mut Conv,
+    directive: &Directive,
+    matchers: &std::collections::BTreeMap<String, Matcher>,
+    context: &str,
+    pending: &mut Vec<(Matcher, String)>,
+    blocked: &mut bool,
+) -> Result<(), ImportError> {
+    let args = &directive.args;
+    let (matcher_reference, target) = match args.as_slice() {
+        [target] => (None, target),
+        [reference, target] if reference.starts_with('@') || reference.starts_with('/') => {
+            (Some(reference.as_str()), target)
+        }
+        _ => {
+            conv.reject(
+                1,
+                format!("rewrite {}", args.join(" ")),
+                context,
+                "sintaxis esperada: rewrite [<matcher>] <destino>",
+            );
+            *blocked = true;
+            return Ok(());
+        }
+    };
+    if target.contains('{') || target.contains('?') || target.contains('#') {
+        conv.reject(
+            1,
+            format!("rewrite {target}"),
+            context,
+            "EQProxy solo reescribe un path exacto a un destino literal; placeholders, query y fragmentos no se aproximan (C-08)",
+        );
+        *blocked = true;
+        return Ok(());
+    }
+    let Some(reference) = matcher_reference else {
+        conv.reject(
+            1,
+            format!("rewrite {target}"),
+            context,
+            "un rewrite sin matcher afecta a todo el sitio y EQProxy no puede expresar la sustitución completa; usa handle_path para quitar un prefijo (C-08)",
+        );
+        *blocked = true;
+        return Ok(());
+    };
+    let matcher = match resolve_reference(matchers, reference) {
+        Ok(matcher) => matcher,
+        Err(reason) => {
+            conv.reject(1, format!("rewrite {reference}"), context, reason);
+            *blocked = true;
+            return Ok(());
+        }
+    };
+    if !matcher.prefixes.is_empty() || matcher.paths.len() != 1 {
+        conv.reject(
+            1,
+            format!("rewrite {reference} {target}"),
+            context,
+            "EQProxy solo reescribe un path exacto (no prefijos ni varios paths); usa handle_path para strip de prefijo (C-08)",
+        );
+        *blocked = true;
+        return Ok(());
+    }
+    pending.push((matcher, target.clone()));
+    conv.review(
+        1,
+        format!("rewrite {reference} {target}"),
+        context,
+        "EQProxy no tiene rewrite de path exacto: se emite como path_prefix y también reescribe las rutas que empiezan por ese path; verifica que el prefijo sea el que quieres (C-08)",
+    );
+    Ok(())
+}
+
+fn rewrite_rules(matcher: &Matcher, target: &str, backend: &str, base: &str) -> Vec<RulePlan> {
+    let mut rules = matcher_rules(matcher, Some(backend), None, None, base);
+    for plan in &mut rules {
+        let path = plan.rule.path.take().unwrap_or_default();
+        plan.rule.path_prefix = Some(path);
+        plan.rule.rewrite_prefix = Some(target.to_owned());
+    }
+    rules
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1023,6 +1939,7 @@ fn convert_proxy_entry(
         args,
         block: directive.block.clone(),
         line: directive.line,
+        column: directive.column,
     };
     let Some((hint, backend)) = convert_reverse_proxy(conv, &proxy, context)? else {
         return Ok(());
@@ -1032,12 +1949,14 @@ fn convert_proxy_entry(
     match matcher {
         Some(matcher) => {
             let base = format!(
-                "{}_rule",
-                super::sanitize_name(&context.replace([' ', '.', ':', ','], "_"))
+                "{}_rule_{}",
+                super::sanitize_name(&context.replace([' ', '.', ':', ','], "_")),
+                plans.len()
             );
             plans.extend(matcher_rules(
                 &matcher,
-                &backend_name,
+                Some(&backend_name),
+                None,
                 rewrite.as_deref(),
                 &base,
             ));
@@ -1394,12 +2313,15 @@ fn convert_reverse_proxy(
     };
     let mut health: Option<HealthCheck> = None;
     let mut health_seen = false;
+    let mut lb_seen = false;
     if let Some(block) = &directive.block {
         for option in block {
             let before = conv.notes.len();
             match option.name.as_str() {
                 "lb_policy" => {
+                    lb_seen = true;
                     let policy = option.args.first().map_or("", String::as_str);
+                    let policy_args = &option.args[1..];
                     match policy {
                         "round_robin" => conv.done(
                             1,
@@ -1411,6 +2333,124 @@ fn convert_reverse_proxy(
                             "leastconn".clone_into(&mut backend.balance);
                             conv.done(1, "lb_policy least_conn", context, "balance = leastconn");
                         }
+                        "weighted_round_robin" => {
+                            if policy_args.len() > backend.servers.len() {
+                                conv.reject(
+                                    1,
+                                    format!(
+                                        "lb_policy weighted_round_robin {}",
+                                        policy_args.join(" ")
+                                    ),
+                                    context,
+                                    format!(
+                                        "hay {} pesos para {} upstreams; Caddy espera uno por upstream (o ninguno, que vale 0)",
+                                        policy_args.len(),
+                                        backend.servers.len()
+                                    ),
+                                );
+                                return Ok(None);
+                            }
+                            let mut weights = Vec::with_capacity(backend.servers.len());
+                            for index in 0..backend.servers.len() {
+                                match policy_args.get(index) {
+                                    Some(raw) => {
+                                        if let Ok(weight) = raw.parse::<u32>() {
+                                            weights.push(weight);
+                                        } else {
+                                            conv.reject(
+                                                1,
+                                                format!(
+                                                    "lb_policy weighted_round_robin {}",
+                                                    policy_args.join(" ")
+                                                ),
+                                                context,
+                                                "los pesos deben ser enteros no negativos",
+                                            );
+                                            return Ok(None);
+                                        }
+                                    }
+                                    None => weights.push(0),
+                                }
+                            }
+                            if weights.iter().any(|weight| *weight > crate::schema::MAX_SERVER_WEIGHT)
+                            {
+                                conv.reject(
+                                    1,
+                                    format!(
+                                        "lb_policy weighted_round_robin {}",
+                                        policy_args.join(" ")
+                                    ),
+                                    context,
+                                    format!(
+                                        "EQProxy limita el peso a {}; reduce los pesos",
+                                        crate::schema::MAX_SERVER_WEIGHT
+                                    ),
+                                );
+                                return Ok(None);
+                            }
+                            if !weights.iter().any(|weight| *weight > 0) {
+                                conv.reject(
+                                    1,
+                                    format!(
+                                        "lb_policy weighted_round_robin {}",
+                                        policy_args.join(" ")
+                                    ),
+                                    context,
+                                    "todos los pesos son 0: ningún upstream recibiría tráfico",
+                                );
+                                return Ok(None);
+                            }
+                            for (server, weight) in backend.servers.iter_mut().zip(weights) {
+                                server.weight = weight;
+                            }
+                            conv.done(
+                                1,
+                                format!(
+                                    "lb_policy weighted_round_robin {}",
+                                    policy_args.join(" ")
+                                ),
+                                context,
+                                "pesos aplicados al SWRR de EQProxy (0 = servidor drenado)",
+                            );
+                        }
+                        "ip_hash" | "client_ip_hash" => {
+                            backend.affinity = Some(Affinity {
+                                mode: "source".to_owned(),
+                                cookie: None,
+                            });
+                            conv.review(
+                                1,
+                                format!("lb_policy {policy}"),
+                                context,
+                                "EQProxy emite [backend.*.affinity] mode = \"source\" (hash de la IP de origen); Caddy usa rendezvous hashing y client_ip_hash depende de trusted_proxies, así que la asignación puede diferir — verifica la afinidad (C-04)",
+                            );
+                        }
+                        "uri_hash" => conv.review(
+                            1,
+                            "lb_policy uri_hash",
+                            context,
+                            "EQProxy no tiene afinidad por URI; se emite roundrobin y peticiones con la misma URI pueden caer en otro upstream — usa cookie/source o una regla split (C-04)",
+                        ),
+                        "random" => conv.review(
+                            1,
+                            "lb_policy random",
+                            context,
+                            "Caddy reparte con «random»; EQProxy emite roundrobin (SWRR). El reparto cambia — revisa o declara lb_policy round_robin/least_conn (C-05)",
+                        ),
+                        "first" => conv.review(
+                            1,
+                            "lb_policy first",
+                            context,
+                            "Caddy elige el primer upstream disponible; EQProxy no ordena el failover sin health checks, backup/priority — revísalo (C-04)",
+                        ),
+                        "random_choose" | "header" | "cookie" | "query" => conv.review(
+                            1,
+                            format!("lb_policy {policy}"),
+                            context,
+                            format!(
+                                "Caddy reparte con «{policy}»; EQProxy no tiene esa política, se emite roundrobin y el reparto cambia — revisa o fija una lista estática (C-04)"
+                            ),
+                        ),
                         other => conv.review(
                             1,
                             format!("lb_policy {other}"),
@@ -1499,6 +2539,14 @@ fn convert_reverse_proxy(
             conv.touch(&option.name, context, before)?;
         }
     }
+    if !lb_seen && backend.servers.len() > 1 {
+        conv.review(
+            1,
+            "lb_policy (default random)",
+            context,
+            "Caddy usa «random» por defecto; EQProxy emite roundrobin (SWRR). El reparto cambia — declara lb_policy round_robin/least_conn o revisa el resultado (C-05)",
+        );
+    }
     if health_seen {
         backend.health_check = health;
     }
@@ -1507,8 +2555,8 @@ fn convert_reverse_proxy(
         format!("reverse_proxy {}", directive.args.join(" ")),
         context,
         format!(
-            "pool de {upstreams} upstream(s) del sitio (línea {})",
-            directive.line
+            "pool de {upstreams} upstream(s) del sitio (línea {}:{})",
+            directive.line, directive.column
         ),
     );
     if let Some(name) = tls_to_backend {
@@ -1600,6 +2648,17 @@ mod tests {
     }
 
     #[test]
+    fn an_embedded_placeholder_stays_in_its_argument() {
+        let tokens = lex("redir https://example.com{uri}\n").expect("lex");
+        let words: Vec<&str> = tokens
+            .iter()
+            .filter(|token| token.kind == Kind::Word)
+            .map(|token| token.text.as_str())
+            .collect();
+        assert_eq!(words, ["redir", "https://example.com{uri}"]);
+    }
+
+    #[test]
     fn parser_nests_blocks_and_keeps_lines() {
         let ast = Parser::new(
             lex(":8080 {\n reverse_proxy localhost:9000 {\n  lb_policy round_robin\n }\n}\n")
@@ -1612,6 +2671,70 @@ mod tests {
         assert_eq!(proxy.name, "reverse_proxy");
         assert!(proxy.block.is_some());
         assert_eq!(proxy.line, 2);
+        assert_eq!(proxy.column, 2);
+        assert_eq!(ast.sites[0].line, 1);
+        assert_eq!(ast.sites[0].column, 1);
+        let lb_policy = &proxy.block.as_ref().expect("block")[0];
+        assert_eq!((lb_policy.line, lb_policy.column), (3, 3));
+    }
+
+    #[test]
+    fn the_public_corpus_parses_with_line_and_column() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../docs/evidence/v0102-caddy-corpus");
+        let mut paths: Vec<_> = std::fs::read_dir(&dir)
+            .expect("corpus directory")
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "caddyfile"))
+            .collect();
+        paths.sort();
+        assert_eq!(paths.len(), 20, "corpus files: {paths:?}");
+        for path in paths {
+            let text = std::fs::read_to_string(&path).expect("read corpus file");
+            let tokens = lex(&text).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            let lines: Vec<&str> = text.lines().collect();
+            for token in &tokens {
+                assert!(
+                    token.line >= 1 && token.line <= lines.len(),
+                    "{}: token outside the file: {token:?}",
+                    path.display()
+                );
+                let width = lines[token.line - 1].chars().count();
+                assert!(
+                    token.column >= 1 && token.column <= width + 1,
+                    "{}: column outside line {}: {token:?}",
+                    path.display(),
+                    token.line
+                );
+                let source_char = lines[token.line - 1].chars().nth(token.column - 1);
+                if token.kind == Kind::Word
+                    && !token.text.is_empty()
+                    && !matches!(source_char, Some('"' | '`' | '<'))
+                {
+                    let rest: String = lines[token.line - 1]
+                        .chars()
+                        .skip(token.column - 1)
+                        .collect();
+                    assert!(
+                        rest.starts_with(&token.text),
+                        "{}: {}:{} does not point at {:?}: {rest:?}",
+                        path.display(),
+                        token.line,
+                        token.column,
+                        token.text
+                    );
+                }
+            }
+            let ast = Parser::new(tokens)
+                .parse()
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            assert!(
+                !ast.sites.is_empty() || !ast.global.is_empty(),
+                "{}: parsed to an empty AST",
+                path.display()
+            );
+        }
     }
 
     #[test]
@@ -1639,6 +2762,155 @@ mod tests {
     }
 
     #[test]
+    fn lb_policies_are_translated_or_reviewed_with_the_change() {
+        let outcome = convert_text(
+            ":18080 {\n reverse_proxy 127.0.0.1:9000 127.0.0.1:9001\n}\n\
+             :18081 {\n reverse_proxy 127.0.0.1:9000 127.0.0.1:9001 {\n  lb_policy round_robin\n }\n}\n\
+             :18082 {\n reverse_proxy 127.0.0.1:9000 127.0.0.1:9001 {\n  lb_policy least_conn\n }\n}\n\
+             :18083 {\n reverse_proxy 127.0.0.1:9000 127.0.0.1:9001 {\n  lb_policy ip_hash\n }\n}\n\
+             :18084 {\n reverse_proxy 127.0.0.1:9000 127.0.0.1:9001 {\n  lb_policy uri_hash\n }\n}\n\
+             :18085 {\n reverse_proxy 127.0.0.1:9000 127.0.0.1:9001 {\n  lb_policy weighted_round_robin 5 1\n }\n}\n",
+        )
+        .expect("convert");
+        assert!(outcome.toml.contains("balance = \"leastconn\""));
+        assert!(outcome.toml.contains("mode = \"source\""));
+        assert!(outcome.toml.contains("weight = 5"));
+        assert!(
+            !outcome.toml.contains("weight = 1"),
+            "the default weight is omitted, not repeated"
+        );
+        let report = outcome.report.to_ascii_lowercase();
+        assert!(report.contains("default random"), "{report}");
+        assert!(report.contains("roundrobin"), "{report}");
+        assert!(report.contains("uri_hash"), "{report}");
+        assert!(report.contains("afinidad"), "{report}");
+        assert!(report.contains("ip_hash"), "{report}");
+        assert!(outcome.counts.review >= 3, "{:?}", outcome.counts);
+        assert_eq!(outcome.counts.rejected, 0, "{}", outcome.report);
+    }
+
+    #[test]
+    fn weighted_round_robin_rejects_invalid_weights_without_partial_toml() {
+        for bad in [
+            "weighted_round_robin 0 0",
+            "weighted_round_robin 1 1 1",
+            "weighted_round_robin 1 300",
+        ] {
+            let text = format!(
+                ":8080 {{\n reverse_proxy 127.0.0.1:9000 127.0.0.1:9001 {{\n  lb_policy {bad}\n }}\n}}\n"
+            );
+            assert!(
+                convert_text(&text).is_err(),
+                "accepted invalid weights: {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn map_expression_becomes_a_map_condition() {
+        let outcome = convert_text(
+            ":8080 {\n map {host} {tier} {\n  vip.example.com vip\n  default free\n }\n @vip expression {tier} == vip\n reverse_proxy @vip 127.0.0.1:9001\n reverse_proxy 127.0.0.1:9000\n}\n",
+        )
+        .expect("convert");
+        assert!(outcome.toml.contains("[maps.tier]"), "{}", outcome.toml);
+        assert!(
+            outcome
+                .toml
+                .contains("entries = { \"vip.example.com\" = \"vip\" }"),
+            "{}",
+            outcome.toml
+        );
+        assert!(
+            outcome
+                .toml
+                .contains("map = { name = \"tier\", key = \"host\", equals = \"vip\" }"),
+            "{}",
+            outcome.toml
+        );
+        assert_eq!(outcome.counts.rejected, 0, "{}", outcome.report);
+    }
+
+    #[test]
+    fn numeric_map_in_a_redir_is_reviewed_not_emitted() {
+        let outcome = convert_text(
+            ":8081 {\n map {host} {code} {\n  example.com 301\n  default 302\n }\n redir https://example.com{uri} {code}\n reverse_proxy 127.0.0.1:9000\n}\n",
+        )
+        .expect("convert");
+        assert!(
+            outcome.report.contains("500"),
+            "the known Caddy failure must be named: {}",
+            outcome.report
+        );
+        assert!(outcome.report.contains("C-09"), "{}", outcome.report);
+        assert!(
+            !outcome.toml.contains("[maps.code]"),
+            "the unreferenced map must not be emitted: {}",
+            outcome.toml
+        );
+        assert!(
+            !outcome.toml.contains("redirect ="),
+            "the broken redir must not be emitted: {}",
+            outcome.toml
+        );
+        assert_eq!(outcome.counts.rejected, 0, "{}", outcome.report);
+    }
+
+    #[test]
+    fn redir_emits_a_rule_or_a_listener_fallback() {
+        let outcome =
+            convert_text(":8080 {\n redir /old /new 308\n reverse_proxy 127.0.0.1:9000\n}\n")
+                .expect("convert");
+        assert!(outcome.toml.contains("status = 308"), "{}", outcome.toml);
+        assert!(
+            outcome.toml.contains("location = \"/new\""),
+            "{}",
+            outcome.toml
+        );
+        assert!(outcome.toml.contains("path = \"/old\""), "{}", outcome.toml);
+
+        let catch_all =
+            convert_text(":8081 {\n redir https://example.com{uri}\n}\n").expect("convert");
+        assert!(
+            catch_all.toml.contains("status = 302"),
+            "{}",
+            catch_all.toml
+        );
+        assert!(
+            catch_all
+                .toml
+                .contains("location = \"https://example.com$request_uri\""),
+            "{}",
+            catch_all.toml
+        );
+        assert!(
+            !catch_all.toml.contains("backend ="),
+            "a redirect-only listener needs no backend: {}",
+            catch_all.toml
+        );
+    }
+
+    #[test]
+    fn rewrite_exact_is_applied_to_the_catch_all_proxy() {
+        let outcome =
+            convert_text(":8080 {\n rewrite /old /new\n reverse_proxy 127.0.0.1:9000\n}\n")
+                .expect("convert");
+        assert!(
+            outcome.toml.contains("path_prefix = \"/old\""),
+            "{}",
+            outcome.toml
+        );
+        assert!(
+            outcome.toml.contains("path_prefix_rewrite = \"/new\""),
+            "{}",
+            outcome.toml
+        );
+        assert!(outcome.report.contains("prefijo"), "{}", outcome.report);
+        let error = convert_text(":8080 {\n rewrite /api{uri}\n reverse_proxy 127.0.0.1:9000\n}\n")
+            .expect_err("a placeholder rewrite must not be approximated");
+        assert!(format!("{error}").contains("rewrite"), "{error}");
+    }
+
+    #[test]
     fn file_server_and_acme_are_refused_not_approximated() {
         let outcome =
             convert_text("example.com {\n reverse_proxy 127.0.0.1:9000\n file_server\n}\n");
@@ -1646,10 +2918,9 @@ mod tests {
             outcome.is_err(),
             "una dirección sin esquema ni puerto depende de auto_https"
         );
-        let outcome = convert_text(":8080 {\n reverse_proxy 127.0.0.1:9000\n file_server\n}\n")
-            .expect("convert");
-        assert!(outcome.report.contains("file_server"));
-        assert!(outcome.counts.rejected >= 1);
+        let error = convert_text(":8080 {\n reverse_proxy 127.0.0.1:9000\n file_server\n}\n")
+            .expect_err("a static site must not produce partial TOML");
+        assert!(format!("{error}").contains("file_server"), "{error}");
         let outcome = convert_text(":8443 {\n reverse_proxy 127.0.0.1:9000\n tls internal\n}\n")
             .expect("convert");
         assert!(outcome.report.contains("tls internal") || outcome.report.contains("ACME"));
@@ -1657,11 +2928,30 @@ mod tests {
     }
 
     #[test]
+    fn root_and_try_files_are_rejected_without_partial_toml() {
+        for (directive, needle) in [
+            ("root * /srv/www", "root"),
+            ("try_files {path} /index.html", "try_files"),
+        ] {
+            let text = format!(":8080 {{\n reverse_proxy 127.0.0.1:9000\n {directive}\n}}\n");
+            let error = convert_text(&text).expect_err("static directive must fail");
+            let message = format!("{error}");
+            assert!(message.contains(needle), "{message}");
+        }
+    }
+
+    #[test]
     fn dynamic_upstream_and_matchers_are_refused() {
-        assert!(
-            convert_text(":8080 {\n reverse_proxy dynamic a 127.0.0.1:9000\n}\n").is_err(),
-            "dynamic upstreams are refused and produce no listener"
-        );
+        for form in [
+            "dynamic a 127.0.0.1:9000",
+            "dynamic srv _http._tcp.example.com",
+            "dynamic multi {\n  a 127.0.0.1:9000\n }",
+        ] {
+            assert!(
+                convert_text(&format!(":8080 {{\n reverse_proxy {form}\n}}\n")).is_err(),
+                "dynamic upstreams are refused and produce no listener: {form}"
+            );
+        }
         assert!(
             convert_text(":8080 {\n reverse_proxy @api 127.0.0.1:9000\n}\n").is_err(),
             "un sitio cuyo único reverse_proxy tiene matcher no produce listener"
@@ -1729,6 +3019,41 @@ mod tests {
             "route must keep the written order: {}",
             outcome.toml
         );
+    }
+
+    #[test]
+    fn handles_are_sorted_by_path_specificity_before_emitting() {
+        let outcome = convert_text(
+            ":8080 {\n handle /api/* {\n  reverse_proxy 127.0.0.1:9000\n }\n handle /api/v1/* {\n  reverse_proxy 127.0.0.1:9001\n }\n}\n",
+        )
+        .expect("convert");
+        let rules = &outcome.toml[outcome.toml.find("[[listener").expect("rules")..];
+        let v1 = rules.find("caddy_127_0_0_1_9001").expect("v1");
+        let api = rules.find("caddy_127_0_0_1_9000").expect("api");
+        assert!(
+            v1 < api,
+            "/api/v1/* must be evaluated before /api/*: {}",
+            outcome.toml
+        );
+    }
+
+    #[test]
+    fn overlapping_rules_without_specificity_warn() {
+        let outcome = convert_text(
+            ":8080 {\n handle /api/* {\n  reverse_proxy 127.0.0.1:9000\n }\n handle /api/* {\n  reverse_proxy 127.0.0.1:9001\n }\n}\n",
+        )
+        .expect("convert");
+        assert!(
+            outcome.report.contains("orden de reglas"),
+            "{}",
+            outcome.report
+        );
+        assert!(
+            outcome.report.contains("misma petición"),
+            "{}",
+            outcome.report
+        );
+        assert!(outcome.counts.review >= 1);
     }
 
     #[test]

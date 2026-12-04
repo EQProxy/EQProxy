@@ -1,0 +1,6 @@
+example.com {
+	respond <<HTML
+<!doctype html>
+<html><body>Hello</body></html>
+HTML
+}

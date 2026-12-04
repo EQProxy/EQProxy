@@ -1,0 +1,6 @@
+example.com {
+	handle_path /old/* {
+		reverse_proxy 127.0.0.1:9002
+	}
+	reverse_proxy 127.0.0.1:9000
+}

@@ -188,52 +188,104 @@ criteria = "safe-to-deploy"
 version = "0.137.3"
 criteria = "safe-to-deploy"
 
+[[exemptions.cranelift-assembler-x64]]
+version = "0.137.4"
+criteria = "safe-to-deploy"
+
 [[exemptions.cranelift-assembler-x64-meta]]
 version = "0.137.3"
+criteria = "safe-to-deploy"
+
+[[exemptions.cranelift-assembler-x64-meta]]
+version = "0.137.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.cranelift-bforest]]
 version = "0.137.2"
 criteria = "safe-to-deploy"
 
+[[exemptions.cranelift-bforest]]
+version = "0.137.4"
+criteria = "safe-to-deploy"
+
 [[exemptions.cranelift-bitset]]
 version = "0.137.2"
+criteria = "safe-to-deploy"
+
+[[exemptions.cranelift-bitset]]
+version = "0.137.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.cranelift-codegen]]
 version = "0.137.2"
 criteria = "safe-to-deploy"
 
+[[exemptions.cranelift-codegen]]
+version = "0.137.4"
+criteria = "safe-to-deploy"
+
 [[exemptions.cranelift-codegen-meta]]
 version = "0.137.2"
+criteria = "safe-to-deploy"
+
+[[exemptions.cranelift-codegen-meta]]
+version = "0.137.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.cranelift-codegen-shared]]
 version = "0.137.3"
 criteria = "safe-to-deploy"
 
+[[exemptions.cranelift-codegen-shared]]
+version = "0.137.4"
+criteria = "safe-to-deploy"
+
 [[exemptions.cranelift-control]]
 version = "0.137.3"
+criteria = "safe-to-deploy"
+
+[[exemptions.cranelift-control]]
+version = "0.137.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.cranelift-entity]]
 version = "0.137.2"
 criteria = "safe-to-deploy"
 
+[[exemptions.cranelift-entity]]
+version = "0.137.4"
+criteria = "safe-to-deploy"
+
 [[exemptions.cranelift-frontend]]
 version = "0.137.2"
+criteria = "safe-to-deploy"
+
+[[exemptions.cranelift-frontend]]
+version = "0.137.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.cranelift-isle]]
 version = "0.137.2"
 criteria = "safe-to-deploy"
 
+[[exemptions.cranelift-isle]]
+version = "0.137.4"
+criteria = "safe-to-deploy"
+
 [[exemptions.cranelift-native]]
 version = "0.137.2"
 criteria = "safe-to-deploy"
 
+[[exemptions.cranelift-native]]
+version = "0.137.4"
+criteria = "safe-to-deploy"
+
 [[exemptions.cranelift-srcgen]]
 version = "0.137.3"
+criteria = "safe-to-deploy"
+
+[[exemptions.cranelift-srcgen]]
+version = "0.137.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.crc32fast]]
@@ -524,6 +576,10 @@ criteria = "safe-to-deploy"
 version = "0.2.17"
 criteria = "safe-to-deploy"
 
+[[exemptions.pin-project-lite]]
+version = "0.2.19"
+criteria = "safe-to-deploy"
+
 [[exemptions.pkg-config]]
 version = "0.3.34"
 criteria = "safe-to-deploy"
@@ -544,8 +600,16 @@ criteria = "safe-to-deploy"
 version = "50.0.2"
 criteria = "safe-to-deploy"
 
+[[exemptions.pulley-interpreter]]
+version = "50.0.4"
+criteria = "safe-to-deploy"
+
 [[exemptions.pulley-macros]]
 version = "50.0.2"
+criteria = "safe-to-deploy"
+
+[[exemptions.pulley-macros]]
+version = "50.0.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.quick-xml]]
@@ -892,40 +956,80 @@ criteria = "safe-to-deploy"
 version = "50.0.2"
 criteria = "safe-to-deploy"
 
+[[exemptions.wasmtime]]
+version = "50.0.4"
+criteria = "safe-to-deploy"
+
 [[exemptions.wasmtime-environ]]
 version = "50.0.2"
+criteria = "safe-to-deploy"
+
+[[exemptions.wasmtime-environ]]
+version = "50.0.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.wasmtime-internal-component-util]]
 version = "50.0.2"
 criteria = "safe-to-deploy"
 
+[[exemptions.wasmtime-internal-component-util]]
+version = "50.0.4"
+criteria = "safe-to-deploy"
+
 [[exemptions.wasmtime-internal-core]]
 version = "50.0.2"
+criteria = "safe-to-deploy"
+
+[[exemptions.wasmtime-internal-core]]
+version = "50.0.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.wasmtime-internal-cranelift]]
 version = "50.0.2"
 criteria = "safe-to-deploy"
 
+[[exemptions.wasmtime-internal-cranelift]]
+version = "50.0.4"
+criteria = "safe-to-deploy"
+
 [[exemptions.wasmtime-internal-fiber]]
 version = "50.0.2"
+criteria = "safe-to-deploy"
+
+[[exemptions.wasmtime-internal-fiber]]
+version = "50.0.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.wasmtime-internal-jit-debug]]
 version = "50.0.2"
 criteria = "safe-to-deploy"
 
+[[exemptions.wasmtime-internal-jit-debug]]
+version = "50.0.4"
+criteria = "safe-to-deploy"
+
 [[exemptions.wasmtime-internal-jit-icache-coherence]]
 version = "50.0.2"
+criteria = "safe-to-deploy"
+
+[[exemptions.wasmtime-internal-jit-icache-coherence]]
+version = "50.0.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.wasmtime-internal-unwinder]]
 version = "50.0.2"
 criteria = "safe-to-deploy"
 
+[[exemptions.wasmtime-internal-unwinder]]
+version = "50.0.4"
+criteria = "safe-to-deploy"
+
 [[exemptions.wasmtime-internal-versioned-export-macros]]
 version = "50.0.2"
+criteria = "safe-to-deploy"
+
+[[exemptions.wasmtime-internal-versioned-export-macros]]
+version = "50.0.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.web-time]]

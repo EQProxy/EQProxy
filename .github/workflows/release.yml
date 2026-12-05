@@ -309,7 +309,7 @@ jobs:
           # from the `path+file://` bom-refs (audit 2026-10-16: /Volumes/...
           # in published SBOMs). Portable sed (-i.bak works on BSD and GNU),
           # then drop the backups.
-          sed -i.bak -E 's|path[+]file://[^"#]*/(eqproxy-[^"/#]+)|path+file://\1|g' \
+          sed -i.bak -E 's@path[+]file://[^"#]*/(eqproxy-[^"/#]+|vendor/[^"/#]+)@path+file://\1@g' \
             sbom/*.cdx.json
           rm -f sbom/*.cdx.json.bak
           if grep -q -F 'path+file:///' sbom/*.cdx.json; then

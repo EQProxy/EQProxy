@@ -1,0 +1,114 @@
+CONNECTED(00000003)
+---
+Certificate chain
+ 0 s:CN=localhost
+   i:CN=localhost
+   a:PKEY: RSA, 2048 (bit); sigalg: sha256WithRSAEncryption
+   v:NotBefore: Dec  4 21:46:12 2026 GMT; NotAfter: Dec  1 21:46:12 2036 GMT
+---
+Server certificate
+-----BEGIN CERTIFICATE-----
+MIIDJjCCAg6gAwIBAgIUW6/VpN5Q4acvHJfX1RL8vXzyTakwDQYJKoZIhvcNAQEL
+BQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIwNDIxNDYxMloXDTM2MTIw
+MTIxNDYxMlowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEF
+AAOCAQ8AMIIBCgKCAQEA7Wk7L3YPoexr/PXz6QuBXYzjCirG9UcsNmd8Cha7cu4Y
+zF5h2fgfoZT397+gwg7WFcougLNMprUapISsCJ7e7ICklT5keRHJC+pmTfmlBsVS
+lf1NcddOjOvLm0e1SEi4YwYrBKnNkz/CbiULtrCjoalrBCtBweLNHLbrZfHODRyy
+CzBNvJQ/GKVRKPdFtXVK3npzpceWDHYJOTktVCXm5qAbe0inG0hTu8uO1VHgbesT
+lDvO8HCs62zvXYuRbo1y08xMTJaySW2c4E4hPbixX/BFo9yQIVk49aPitSRTFNA8
+g6Koynhi2H3Dgd5kenLRsxatS/vDYbXoojD2KctwSwIDAQABo3AwbjAdBgNVHQ4E
+FgQU09/ohh/gq/m3NcLvIpqYqkVNsfYwGgYDVR0RBBMwEYIJbG9jYWxob3N0hwR/
+AAABMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgWgMBMGA1UdJQQMMAoGCCsG
+AQUFBwMBMA0GCSqGSIb3DQEBCwUAA4IBAQBnYpE+14k4Wvq8HZ/uUX0coDLUJymi
+frcIBEBRwu8CT1cGrkCMmiuU03q+ay3sOIJ2YgeNuIpOnmQWBLagkpxwW6COMDUR
+5RQa0RdcXnCMH+XjmahbRWkQSUNB+8x19Xpv50laoEpAzTSu9aR8U/JOipzTVL7H
+L8SdUxNcSVERIbQBjX6DgG2a6+cgrIDT9BCVN2YFZo5/U5QJZYoTRNnEuHi1RVns
+Rauws1PIaXqrWiSEulTE5N5E/scoJXpilUhzkVEVvI9gWivPk2tFeu9iZGUlGZgs
+mzJyhdxoQZuMiLUWfyIm+JasVJBJEemofH0xcjuLLmhShkATLNXnnbYo
+-----END CERTIFICATE-----
+subject=CN=localhost
+issuer=CN=localhost
+---
+No client certificate CA names sent
+Peer signing digest: SHA512
+Peer signature type: rsa_pss_rsae_sha512
+Peer Temp Key: X25519, 253 bits
+---
+SSL handshake has read 1304 bytes and written 333 bytes
+Verification: OK
+Verified peername: localhost
+---
+New, TLSv1.3, Cipher is TLS_AES_256_GCM_SHA384
+Protocol: TLSv1.3
+Server public key is 2048 bit
+This TLS version forbids renegotiation.
+Compression: NONE
+Expansion: NONE
+No ALPN negotiated
+Early data was not sent
+Verify return code: 0 (ok)
+---
+ECH: NOT CONFIGURED: -103
+---
+---
+Post-Handshake New Session Ticket arrived:
+SSL-Session:
+    Protocol  : TLSv1.3
+    Cipher    : TLS_AES_256_GCM_SHA384
+    Session-ID: 9DD4294DF49F43A25BCDA5BE287BC6C4F6A641CF772D827421BCB34D9679F9A4
+    Session-ID-ctx: 
+    Resumption PSK: 5E6284FB01B611C05AA30DC2D47F602635C841C13F7D00D54B59B38021D2BF110A8A576BCB8FDE4077092A899F5CC569
+    PSK identity: None
+    PSK identity hint: None
+    SRP username: None
+    TLS session ticket lifetime hint: 43200 (seconds)
+    TLS session ticket:
+    0000 - c5 c7 88 1f ec 26 9c de-dc 6b bc e9 90 f8 a2 08   .....&...k......
+    0010 - 25 bb 56 42 fc d8 63 42-9b fe 3e 5a 0e 8b ff 76   %.VB..cB..>Z...v
+    0020 - 7c 57 80 5f fc d1 7b 4c-9f 8d 6b d3 3b 60 7e cc   |W._..{L..k.;`~.
+    0030 - 71 ae 12 33 b1 b6 10 50-33 48 43 15 bc 37 a4 e6   q..3...P3HC..7..
+    0040 - 50 ee 6e f9 84 33 de 57-2f fc 65 0c 8d 59 72 c4   P.n..3.W/.e..Yr.
+    0050 - 34 11 9b b7 14 87 37 99-df b6 1a 67 03 67 6f a8   4.....7....g.go.
+    0060 - 5d 3d ba 6f 97 2c a2 d5-ac 02 71 bb c0 d2 3c 80   ]=.o.,....q...<.
+    0070 - c5 1c 2c 73 58 09 87 d1-ee 52 96 56 15 8b 24 82   ..,sX....R.V..$.
+    0080 - d6 cf 8c af e7 74 8b 35-0e 0a d9 ec 93 91 95 8b   .....t.5........
+    0090 - 17 4a 9f 8c fd 5a 04 55-c8 8f f1 7b f3 12 42 db   .J...Z.U...{..B.
+
+    Start Time: 1796420927
+    Timeout   : 7200 (sec)
+    Verify return code: 0 (ok)
+    Extended master secret: no
+    Max Early Data: 0
+---
+read R BLOCK
+---
+Post-Handshake New Session Ticket arrived:
+SSL-Session:
+    Protocol  : TLSv1.3
+    Cipher    : TLS_AES_256_GCM_SHA384
+    Session-ID: 51E9262467445578AC4AB57E403B7F76906C4E9AD442AE76DB728092930F15C5
+    Session-ID-ctx: 
+    Resumption PSK: F0F4296CF58B5A73B2A24E62309EE27277F56A00EDA362E8455C7F8162540E970C8572C2B331D06519EA528266121430
+    PSK identity: None
+    PSK identity hint: None
+    SRP username: None
+    TLS session ticket lifetime hint: 43200 (seconds)
+    TLS session ticket:
+    0000 - c5 c7 88 1f ec 26 9c de-dc 6b bc e9 90 f8 a2 08   .....&...k......
+    0010 - ef 79 42 0a 70 c4 8c d0-17 6e a9 c8 7c e1 67 77   .yB.p....n..|.gw
+    0020 - 66 5d 92 7f 35 e6 01 9b-8b e8 cb 8a 5f 99 8b 19   f]..5......._...
+    0030 - 74 2d 1f df 45 c9 1a db-a0 1b 0e 9b 24 d2 46 66   t-..E.......$.Ff
+    0040 - 50 79 c4 1b 16 3a 69 92-f1 64 f2 53 cb 02 bf 1b   Py...:i..d.S....
+    0050 - 11 9a 76 32 99 d4 fa cc-b7 94 0e 4c 6a 94 d3 9f   ..v2.......Lj...
+    0060 - 2b 7d 67 70 27 d8 cf 44-59 4a b3 25 92 82 c8 7e   +}gp'..DYJ.%...~
+    0070 - 39 a4 6e 0c c8 a6 78 37-3c 03 95 26 7f 75 75 f9   9.n...x7<..&.uu.
+    0080 - a8 9c 7c 02 ff 48 9d 48-e7 2d c3 b8 41 86 58 b2   ..|..H.H.-..A.X.
+    0090 - 45 a3 11 de dd 9c c6 27-55 81 3f e0 55 16 a9 65   E......'U.?.U..e
+
+    Start Time: 1796420927
+    Timeout   : 7200 (sec)
+    Verify return code: 0 (ok)
+    Extended master secret: no
+    Max Early Data: 0
+---
+read R BLOCK

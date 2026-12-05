@@ -61,6 +61,30 @@ fn start_echo_backend() -> std::net::SocketAddr {
     addr
 }
 
+fn start_request_echo_backend() -> std::net::SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind request echo");
+    let addr = listener.local_addr().expect("addr request echo");
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { break };
+            std::thread::spawn(move || {
+                use std::io::Read;
+                let mut buf = [0_u8; 8192];
+                let read = stream.read(&mut buf).unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..read]).to_string();
+                let body = request.replace("\r\n", "\n");
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(response.as_bytes());
+            });
+        }
+    });
+    addr
+}
+
 #[cfg_attr(
     miri,
     ignore = "needs processes and TCP sockets: miri does not support them (rust-lang/miri#3449)"
@@ -12526,6 +12550,106 @@ fn config_import_never_leaves_a_half_written_file() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[allow(clippy::too_many_lines)]
+#[cfg_attr(
+    miri,
+    ignore = "needs processes and TCP sockets: miri does not support them (rust-lang/miri#3449)"
+)]
+#[test]
+fn imported_traefik_routes_priorities_middlewares_and_weights_through_the_real_binary() {
+    let echo = start_request_echo_backend();
+    let a = start_labeled_backend("A");
+    let b = start_labeled_backend("B");
+    let dir = temp_config("traefik-e2e", "");
+    let work = dir.with_extension("dir");
+    std::fs::create_dir_all(&work).expect("work dir");
+    let static_path = work.join("static.yaml");
+    std::fs::write(&static_path, "entryPoints:\n  web:\n    address: \":0\"\n")
+        .expect("write static");
+    let dynamic_path = work.join("dynamic.yaml");
+    std::fs::write(
+        &dynamic_path,
+        format!(
+            "http:\n  routers:\n    api:\n      rule: Host(`trf.example`) && PathPrefix(`/api`)\n      service: echo\n      middlewares: [strip, hdr]\n      priority: 20\n    fallback:\n      rule: Host(`trf.example`)\n      service: other\n      priority: 1\n    weighted:\n      rule: Host(`trf.example`) && PathPrefix(`/w`)\n      service: weighted\n      priority: 30\n  services:\n    echo:\n      loadBalancer:\n        servers:\n          - url: \"http://{echo}\"\n    other:\n      loadBalancer:\n        servers:\n          - url: \"http://{b}\"\n    weighted:\n      loadBalancer:\n        servers:\n          - url: \"http://{a}\"\n            weight: 3\n          - url: \"http://{b}\"\n            weight: 1\n  middlewares:\n    strip:\n      stripPrefix:\n        prefixes: [\"/api\"]\n    hdr:\n      headers:\n        customRequestHeaders:\n          X-Trf: yes\n"
+        ),
+    )
+    .expect("write dynamic");
+    let output_path = work.join("eqproxy.toml");
+    let report_path = work.join("report.md");
+    let imported = bin()
+        .args(["config", "import", "--from", "traefik", "--input"])
+        .arg(&dynamic_path)
+        .arg("--static")
+        .arg(&static_path)
+        .arg("--output")
+        .arg(&output_path)
+        .arg("--report")
+        .arg(&report_path)
+        .output()
+        .expect("run traefik import");
+    assert!(
+        imported.status.success(),
+        "import failed: {}",
+        String::from_utf8_lossy(&imported.stderr)
+    );
+    let toml = std::fs::read_to_string(&output_path).expect("toml");
+    assert!(toml.contains("path_prefix_rewrite = \"\""), "{toml}");
+    assert!(toml.contains("X-Trf"), "{toml}");
+    assert!(toml.contains("weight = 3"), "{toml}");
+    let validated = bin()
+        .args(["config", "validate", "--config"])
+        .arg(&output_path)
+        .output()
+        .expect("validate");
+    assert!(
+        validated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&validated.stderr)
+    );
+
+    let (child, addr) = spawn_and_announce(&output_path);
+    let request = |target: &str| {
+        let mut client = TcpStream::connect(addr.as_str()).expect("connect proxy");
+        client
+            .write_all(
+                format!("GET {target} HTTP/1.1\r\nHost: trf.example\r\nConnection: close\r\n\r\n")
+                    .as_bytes(),
+            )
+            .expect("write GET");
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("timeout");
+        let mut response = Vec::new();
+        client.read_to_end(&mut response).expect("read");
+        String::from_utf8_lossy(&response).to_string()
+    };
+
+    let api = request("/api/hello");
+    assert!(api.contains("GET /hello"), "stripPrefix not applied: {api}");
+    assert!(
+        api.to_ascii_lowercase().contains("x-trf: yes"),
+        "headers not applied: {api}"
+    );
+
+    let fallback = request("/other");
+    assert!(
+        fallback.ends_with('B') || fallback.contains('B'),
+        "priority fallback: {fallback}"
+    );
+
+    let mut counts = std::collections::BTreeMap::new();
+    for _ in 0..12 {
+        let response = request("/w");
+        let body = if response.ends_with('A') { "A" } else { "B" };
+        *counts.entry(body).or_insert(0usize) += 1;
+    }
+    stop_run(child);
+    assert_eq!(counts.get("A").copied(), Some(9), "{counts:?}");
+    assert_eq!(counts.get("B").copied(), Some(3), "{counts:?}");
+    remove_temp(&dir);
+    remove_temp(&work);
+}
+
 #[cfg_attr(
     miri,
     ignore = "needs processes and TCP sockets: miri does not support them (rust-lang/miri#3449)"
@@ -12602,6 +12726,194 @@ fn imported_caddy_weighted_round_robin_keeps_the_5_to_1_ratio() {
     remove_temp(&output_path);
     assert_eq!(counts.get("A").copied(), Some(10), "{counts:?}");
     assert_eq!(counts.get("B").copied(), Some(2), "{counts:?}");
+}
+
+fn spawn_and_announce(config: &Path) -> (std::process::Child, String) {
+    let mut child = bin()
+        .args(["run", "--config"])
+        .arg(config)
+        .args(["--metrics-interval", "1h"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn eqproxy run");
+    let mut stderr = BufReader::new(child.stderr.take().expect("stderr piped"));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut line = String::new();
+    while Instant::now() < deadline {
+        line.clear();
+        let read = stderr.read_line(&mut line).expect("leer stderr");
+        assert!(read > 0, "eqproxy closed stderr without announcing bind");
+        if let Some(addr) = line.split("listening on ").nth(1) {
+            return (child, addr.trim().to_owned());
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    panic!("the address was not announced");
+}
+
+fn stop_run(mut child: std::process::Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[allow(clippy::too_many_lines)]
+#[cfg_attr(
+    miri,
+    ignore = "needs processes and TCP sockets: miri does not support them (rust-lang/miri#3449)"
+)]
+#[test]
+fn imported_caddy_c12_globals_and_placeholders_through_the_real_binary() {
+    // 1. Globals: the decision is recorded and no Caddy global leaks into TOML.
+    let globals = temp_config(
+        "c12-globals",
+        "{\n email ops@example.com\n admin off\n auto_https off\n servers {\n  protocols h1 h2\n  0rtt off\n }\n}\nhttp://c12.example {\n reverse_proxy 127.0.0.1:9\n}\n",
+    );
+    let globals_toml = globals.with_extension("proxy.toml");
+    let globals_report = globals.with_extension("report.md");
+    let imported = bin()
+        .args(["config", "import", "--from", "caddy", "--input"])
+        .arg(&globals)
+        .arg("--output")
+        .arg(&globals_toml)
+        .arg("--report")
+        .arg(&globals_report)
+        .output()
+        .expect("run config import (caddy globals)");
+    assert!(
+        imported.status.success(),
+        "globals import failed: {}",
+        String::from_utf8_lossy(&imported.stderr)
+    );
+    let toml = std::fs::read_to_string(&globals_toml).expect("toml");
+    let report = std::fs::read_to_string(&globals_report).expect("report");
+    for forbidden in ["email", "auto_https", "servers", "[admin]"] {
+        assert!(
+            !toml.contains(forbidden),
+            "`{forbidden}` leaked into TOML: {toml}"
+        );
+    }
+    for needle in ["decisión explícita", "admin off", "0rtt off", "protocols"] {
+        assert!(
+            report.contains(needle),
+            "missing {needle} in report: {report}"
+        );
+    }
+    remove_temp(&globals);
+    remove_temp(&globals_toml);
+    remove_temp(&globals_report);
+
+    // 2. {http.request.hostport} reaches the real Location header with $host.
+    let redirect = temp_config(
+        "c12-hostport",
+        ":0 {\n redir https://{http.request.hostport}/x\n}\n",
+    );
+    let redirect_toml = redirect.with_extension("proxy.toml");
+    let imported = bin()
+        .args(["config", "import", "--from", "caddy", "--input"])
+        .arg(&redirect)
+        .arg("--output")
+        .arg(&redirect_toml)
+        .output()
+        .expect("run config import (caddy hostport)");
+    assert!(
+        imported.status.success(),
+        "hostport import failed: {}",
+        String::from_utf8_lossy(&imported.stderr)
+    );
+    let toml = std::fs::read_to_string(&redirect_toml).expect("toml");
+    assert!(toml.contains("location = \"https://$host/x\""), "{toml}");
+    assert!(!toml.contains("{http.request"), "{toml}");
+
+    let (child, proxy_addr) = spawn_and_announce(&redirect_toml);
+    let port = proxy_addr.rsplit(':').next().unwrap_or_default();
+    let host = format!("c12.example:{port}");
+    let mut client = TcpStream::connect(proxy_addr.as_str()).expect("connect proxy");
+    client
+        .write_all(
+            format!("GET /a HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes(),
+        )
+        .expect("write GET");
+    client
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("read timeout");
+    let mut response = Vec::new();
+    client.read_to_end(&mut response).expect("read response");
+    let response_text = String::from_utf8_lossy(&response);
+    assert!(response_text.starts_with("HTTP/1.1 302"), "{response_text}");
+    assert!(
+        response_text
+            .to_ascii_lowercase()
+            .contains(&format!("location: https://{host}/x")),
+        "hostport translation changed the Location: {response_text}"
+    );
+    stop_run(child);
+    remove_temp(&redirect);
+    remove_temp(&redirect_toml);
+
+    // 3. A placeholder without an exact equivalent skips its site, is reported,
+    //    and never reaches the TOML; the good site still serves traffic.
+    let backend = start_labeled_backend("OK");
+    let mixed = temp_config(
+        "c12-review",
+        &format!(
+            ":0 {{\n reverse_proxy {backend}\n}}\n:0 {{\n header X-Host {{http.request.host}}\n reverse_proxy 127.0.0.1:9\n}}\n"
+        ),
+    );
+    let mixed_toml = mixed.with_extension("proxy.toml");
+    let mixed_report = mixed.with_extension("report.md");
+    let imported = bin()
+        .args(["config", "import", "--from", "caddy", "--input"])
+        .arg(&mixed)
+        .arg("--output")
+        .arg(&mixed_toml)
+        .arg("--report")
+        .arg(&mixed_report)
+        .output()
+        .expect("run config import (caddy review)");
+    assert_eq!(
+        imported.status.code(),
+        Some(2),
+        "a rejected site must make the import exit 2: {}",
+        String::from_utf8_lossy(&imported.stderr)
+    );
+    let toml = std::fs::read_to_string(&mixed_toml).expect("toml");
+    let report = std::fs::read_to_string(&mixed_report).expect("report");
+    assert!(!toml.contains("X-Host"), "{toml}");
+    assert!(!toml.contains("{http.request"), "{toml}");
+    assert!(report.contains("http.request.host"), "{report}");
+    assert!(report.contains("revisar"), "{report}");
+    let validated = bin()
+        .args(["config", "validate", "--config"])
+        .arg(&mixed_toml)
+        .output()
+        .expect("validate generated config");
+    assert!(
+        validated.status.success(),
+        "generated config must validate: {}",
+        String::from_utf8_lossy(&validated.stderr)
+    );
+
+    let (child, proxy_addr) = spawn_and_announce(&mixed_toml);
+    let mut client = TcpStream::connect(proxy_addr.as_str()).expect("connect proxy");
+    client
+        .write_all(b"GET /x HTTP/1.1\r\nHost: c12\r\nConnection: close\r\n\r\n")
+        .expect("write GET");
+    client
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("read timeout");
+    let mut response = Vec::new();
+    client.read_to_end(&mut response).expect("read response");
+    assert!(
+        String::from_utf8_lossy(&response).contains("OK"),
+        "the good site must still serve: {}",
+        String::from_utf8_lossy(&response)
+    );
+    stop_run(child);
+    remove_temp(&mixed);
+    remove_temp(&mixed_toml);
+    remove_temp(&mixed_report);
 }
 
 #[cfg_attr(

@@ -1,0 +1,19 @@
+# Generado por `eqproxy config import`.
+# Revise el informe de conversión antes de usarlo en producción.
+schema_version = 1
+
+[backend.traefik_s]
+server = "127.0.0.1:9000"
+
+[listener.traefik_web]
+listen = "0.0.0.0:59317"
+mode = "http"
+[listener.traefik_web.default_response]
+status = 404
+content_type = "text/plain"
+body = ""
+
+[[listener.traefik_web.rules]]
+name = "plain_r0_0"
+use_backend = "traefik_s"
+host = "tls4.example"

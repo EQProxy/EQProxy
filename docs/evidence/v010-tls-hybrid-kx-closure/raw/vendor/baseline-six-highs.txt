@@ -1,0 +1,30 @@
+1. R20 high Cargo.toml:1
+   fingerprint=2fde4adc4e42e556 expected_count=1
+   evidence: pprof ~ approx
+   review: False positive R20: pprof 0.15 is a real crates.io package (cargo tree -i pprof proves it), optional behind the profile feature; approx is only a similarly spelled popular crate. pprof is intentional, documented in eqproxy-cli/Cargo.toml, and not a typosquat.
+
+2. R21 high eqproxy-cli/build.rs:14
+   fingerprint=cc31ebbeb40fa231 expected_count=1
+   evidence: Command::new(
+   review: False positive R21: eqproxy-cli/build.rs runs the checked-in eqproxy-net/build-support/gen-test-certs.sh to create ephemeral test certificates in OUT_DIR. It uses no network and returns before Command::new for release builds; tests depend on the fixtures. The script is fixed source, not an invented dependency.
+
+3. R21 high eqproxy-net/build.rs:14
+   fingerprint=1f25a2e88a4f7cef expected_count=1
+   evidence: Command::new(
+   review: False positive R21: eqproxy-net/build.rs runs the checked-in build-support/gen-test-certs.sh to create ephemeral test certificates in OUT_DIR. It uses no network and returns before Command::new for release builds; tests depend on the fixtures. The script is fixed source, not an invented dependency.
+
+4. R18c high lints/eqproxy-lints/src/lib.rs:7
+   fingerprint=25b32411b8f4be17 expected_count=1
+   evidence: rustc_ast ~ rustc_hash
+   review: False positive R18c: lints/eqproxy-lints is a rustc-private Dylint crate (#![feature(rustc_private)]); rustc_ast is supplied by the compiler sysroot, not crates.io. rustc_hash is a wrong near-miss suggestion for this context.
+
+5. R18a high lints/eqproxy-lints/src/lib.rs:8
+   fingerprint=8ec05820e0acb28f expected_count=1
+   evidence: use rustc_errors::
+   review: False positive R18a: rustc_errors is a compiler-private crate supplied by the rustc sysroot; lints/eqproxy-lints declares rustc_private and is built with the pinned nightly Dylint toolchain, not a crates.io dependency.
+
+6. R18a high lints/eqproxy-lints/src/lib.rs:9
+   fingerprint=febb6c6ded901e05 expected_count=1
+   evidence: use rustc_lint::
+   review: False positive R18a: rustc_lint is a compiler-private crate supplied by the rustc sysroot; lints/eqproxy-lints declares rustc_private and is built with the pinned nightly Dylint toolchain, not a crates.io dependency.
+

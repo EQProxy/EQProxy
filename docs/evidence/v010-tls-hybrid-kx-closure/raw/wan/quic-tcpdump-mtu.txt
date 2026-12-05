@@ -1,0 +1,61 @@
+tcpdump: listening on eth0, link-type EN10MB (Ethernet), snapshot length 262144 bytes
+00:20:20.982722 IP (tos 0x2,ECT(0), ttl 51, id 0, offset 0, flags [DF], proto UDP (17), length 2428)
+    64.181.243.113.52329 > 159.195.138.135.30443: UDP, length 2400
+00:20:20.984474 IP (tos 0x2,ECT(0), ttl 64, id 0, offset 0, flags [DF], proto UDP (17), length 1228)
+    159.195.138.135.30443 > 64.181.243.113.52329: UDP, length 1200
+00:20:20.984482 IP (tos 0x2,ECT(0), ttl 64, id 1, offset 0, flags [DF], proto UDP (17), length 1228)
+    159.195.138.135.30443 > 64.181.243.113.52329: UDP, length 1200
+00:20:20.984483 IP (tos 0x2,ECT(0), ttl 64, id 2, offset 0, flags [DF], proto UDP (17), length 307)
+    159.195.138.135.30443 > 64.181.243.113.52329: UDP, length 279
+00:20:20.984539 IP (tos 0x2,ECT(0), ttl 64, id 0, offset 0, flags [DF], proto UDP (17), length 166)
+    159.195.138.135.30443 > 64.181.243.113.52329: UDP, length 138
+00:20:21.146347 IP (tos 0x2,ECT(0), ttl 51, id 0, offset 0, flags [DF], proto UDP (17), length 1228)
+    64.181.243.113.52329 > 159.195.138.135.30443: UDP, length 1200
+00:20:21.146347 IP (tos 0x2,ECT(0), ttl 51, id 0, offset 0, flags [DF], proto UDP (17), length 1492)
+    64.181.243.113.52329 > 159.195.138.135.30443: UDP, length 1464
+00:20:21.146434 IP (tos 0x2,ECT(0), ttl 51, id 0, offset 0, flags [DF], proto UDP (17), length 133)
+    64.181.243.113.52329 > 159.195.138.135.30443: UDP, length 105
+00:20:21.146931 IP (tos 0x2,ECT(0), ttl 64, id 0, offset 0, flags [DF], proto UDP (17), length 487)
+    159.195.138.135.30443 > 64.181.243.113.52329: UDP, length 459
+00:20:21.146964 IP (tos 0x2,ECT(0), ttl 64, id 0, offset 0, flags [DF], proto UDP (17), length 1354)
+    159.195.138.135.30443 > 64.181.243.113.52329: UDP, length 1326
+00:20:21.147146 IP (tos 0x2,ECT(0), ttl 64, id 0, offset 0, flags [DF], proto UDP (17), length 91)
+    159.195.138.135.30443 > 64.181.243.113.52329: UDP, length 63
+00:20:21.148662 IP (tos 0x2,ECT(0), ttl 64, id 0, offset 0, flags [DF], proto UDP (17), length 135)
+    159.195.138.135.30443 > 64.181.243.113.52329: UDP, length 107
+00:20:21.148823 IP (tos 0x2,ECT(0), ttl 64, id 0, offset 0, flags [DF], proto UDP (17), length 83)
+    159.195.138.135.30443 > 64.181.243.113.52329: UDP, length 55
+00:20:21.308310 IP (tos 0x2,ECT(0), ttl 51, id 0, offset 0, flags [DF], proto UDP (17), length 62)
+    64.181.243.113.52329 > 159.195.138.135.30443: UDP, length 34
+00:20:21.308311 IP (tos 0x2,ECT(0), ttl 51, id 0, offset 0, flags [DF], proto UDP (17), length 1479)
+    64.181.243.113.52329 > 159.195.138.135.30443: UDP, length 1451
+00:20:21.308396 IP (tos 0x2,ECT(0), ttl 51, id 0, offset 0, flags [DF], proto UDP (17), length 80)
+    64.181.243.113.52329 > 159.195.138.135.30443: UDP, length 52
+00:20:21.308749 IP (tos 0x2,ECT(0), ttl 64, id 0, offset 0, flags [DF], proto UDP (17), length 62)
+    159.195.138.135.30443 > 64.181.243.113.52329: UDP, length 34
+00:20:21.308784 IP (tos 0x2,ECT(0), ttl 64, id 0, offset 0, flags [DF], proto UDP (17), length 1417)
+    159.195.138.135.30443 > 64.181.243.113.52329: UDP, length 1389
+00:20:21.308857 IP (tos 0x2,ECT(0), ttl 64, id 0, offset 0, flags [DF], proto UDP (17), length 58)
+    159.195.138.135.30443 > 64.181.243.113.52329: UDP, length 30
+00:20:21.310032 IP (tos 0x2,ECT(0), ttl 51, id 0, offset 0, flags [DF], proto UDP (17), length 62)
+    64.181.243.113.52329 > 159.195.138.135.30443: UDP, length 34
+00:20:21.310065 IP (tos 0x2,ECT(0), ttl 51, id 0, offset 0, flags [DF], proto UDP (17), length 69)
+    64.181.243.113.52329 > 159.195.138.135.30443: UDP, length 41
+00:20:21.310220 IP (tos 0x2,ECT(0), ttl 64, id 0, offset 0, flags [DF], proto UDP (17), length 66)
+    159.195.138.135.30443 > 64.181.243.113.52329: UDP, length 38
+00:20:21.310479 IP (tos 0x2,ECT(0), ttl 51, id 0, offset 0, flags [DF], proto UDP (17), length 1228)
+    64.181.243.113.34804 > 159.195.138.135.30443: UDP, length 1200
+00:20:21.310855 IP (tos 0x0, ttl 64, id 0, offset 0, flags [DF], proto UDP (17), length 116)
+    159.195.138.135.30443 > 64.181.243.113.34804: UDP, length 88
+00:20:23.258799 IP (tos 0x2,ECT(0), ttl 64, id 0, offset 0, flags [DF], proto UDP (17), length 70)
+    159.195.138.135.30443 > 64.181.243.113.47680: UDP, length 42
+00:20:23.258830 IP (tos 0x2,ECT(0), ttl 64, id 0, offset 0, flags [DF], proto UDP (17), length 59)
+    159.195.138.135.30443 > 64.181.243.113.47680: UDP, length 31
+00:20:25.760767 IP (tos 0x2,ECT(0), ttl 64, id 0, offset 0, flags [DF], proto UDP (17), length 67)
+    159.195.138.135.30443 > 64.181.243.113.33247: UDP, length 39
+00:20:25.760812 IP (tos 0x2,ECT(0), ttl 64, id 0, offset 0, flags [DF], proto UDP (17), length 59)
+    159.195.138.135.30443 > 64.181.243.113.33247: UDP, length 31
+
+28 packets captured
+28 packets received by filter
+0 packets dropped by kernel

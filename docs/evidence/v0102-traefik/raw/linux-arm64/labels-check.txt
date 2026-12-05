@@ -1,0 +1,9 @@
+exit=0
+«Nunca se descarta en silencio»: cada directiva del origen aparece abajo. «Con degradación» son directivas que sí están en el TOML pero con menos seguridad que la que declaraba el origen; junto con «con aviso» forman la columna «revisar». El fichero generado se ha parseado y validado con el propio parser de EQProxy (`schema_version = 1`) antes de escribirlo. La conversión es estática: no se ha ejecutado nada de la configuración de origen ni se ha medido tráfico.
+### ⛔ rechazado (sin equivalente en EQProxy) (0)
+### ⚠️ convertido con degradación (revisar) (0)
+### ⚠️ revisar (0)
+- `loadbalancer.server.port` — *docker labels*: puerto 18080 de la etiqueta
+2. Leer las secciones «revisar» y «rechazado» de arriba y corregir a mano lo que falte.
+--- labels.toml vs equivalent dynamic TOML
+MATCH

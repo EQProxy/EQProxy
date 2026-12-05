@@ -1,0 +1,2 @@
+exit=1
+error: /tmp/tmp.0eu6VpZqeF/missing.yaml is not a convertible traefik configuration: ningún listener de Traefik pudo emitirse sin aproximación: middleware `missing@file` no encontrado (referenciado por http.routers.broken); Traefik lo ignoraría y serviría una ruta distinta, EQProxy no emite la ruta

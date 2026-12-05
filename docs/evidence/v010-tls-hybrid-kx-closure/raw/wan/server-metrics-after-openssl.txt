@@ -1,0 +1,2 @@
+eqproxy_tls_handshakes_total{direction="ingress",transport="quic",tls_version="1.3",kx_group="X25519MLKEM768"} 1
+eqproxy_tls_handshakes_total{direction="ingress",transport="quic",tls_version="1.3",kx_group="X25519"} 1

@@ -824,7 +824,7 @@
           "default": "1000ms"
         },
         "type": {
-          "description": "Check type (`\"type\"` key): `\"tcp\"` (connect only, default) or\n`\"http\"` (B-H6: request + `expect` matching).",
+          "description": "Check type (`\"type\"` key): `\"tcp\"` (connect only, default), `\"http\"`\n(B-H6: request + `expect` matching) or `\"https\"` (the same HTTP check\nover TLS, using this backend's `[backend.*.tls]`: CA, SNI, key-exchange\npolicy and client certificate when configured). `\"https\"` requires\n`[backend.*.tls]` and an IP/hostname server (not a Unix socket).",
           "$ref": "#/$defs/HealthCheckKind"
         }
       },
@@ -842,6 +842,11 @@
           "description": "HTTP request with `expect status`/`expect rstring` (B-H6).",
           "type": "string",
           "const": "http"
+        },
+        {
+          "description": "The same HTTP request over TLS, using the backend's TLS configuration\n(verification, `ca_file`, `server_name`, key-exchange policy and the\noptional client certificate).",
+          "type": "string",
+          "const": "https"
         }
       ]
     },
@@ -1247,6 +1252,26 @@
           "description": "Forward the request unchanged; the failure is counted.",
           "type": "string",
           "const": "open"
+        }
+      ]
+    },
+    "PqcMode": {
+      "description": "Post-quantum key-exchange policy of a TLS endpoint (`tls.pqc`).\n\nThe hybrid group is `X25519MLKEM768` (X25519 + ML-KEM-768) and applies to\nTLS 1.3 only; `off` and `prefer` keep TLS 1.2 and its classical groups\nexactly as before. `require` pins the endpoint at TLS 1.3 and fails a peer\nwithout a common hybrid group instead of falling back.",
+      "oneOf": [
+        {
+          "description": "Classical groups only: the hybrid group is neither offered nor\naccepted.",
+          "type": "string",
+          "const": "off"
+        },
+        {
+          "description": "Prefer `X25519MLKEM768` and keep classical fallbacks (default: the\norder the pinned rustls/aws-lc-rs build already uses).",
+          "type": "string",
+          "const": "prefer"
+        },
+        {
+          "description": "Only `X25519MLKEM768`, TLS 1.3 only: no silent downgrade.",
+          "type": "string",
+          "const": "require"
         }
       ]
     },
@@ -1720,9 +1745,38 @@
             "null"
           ]
         },
+        "client_cert": {
+          "description": "Client certificate chain PEM presented to the backend (mTLS egress,\nleaf first). Requires `client_key`; absent = no client certificate.\nIndependent of `verify`: the backend is still verified when `verify`\nis true.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "client_key": {
+          "description": "PEM private key of `client_cert` (PKCS#8, PKCS#1 or SEC1). Requires\n`client_cert`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "groups": {
+          "description": "Explicit key-exchange groups offered to backends, most preferred\nfirst. Absent = the `pqc` mode default. Same accepted names and\ncoherence rules as the listener field `listener.*.tls.groups`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        },
         "min_version": {
-          "description": "Minimum TLS version (default 1.2).",
+          "description": "Minimum TLS version (default 1.2). With `pqc = \"require\"` the client\npins TLS 1.3 regardless, because the hybrid group does not exist in\nTLS 1.2.",
           "$ref": "#/$defs/TlsVersion"
+        },
+        "pqc": {
+          "description": "Post-quantum key-exchange policy offered to backends (default\n`prefer`). `prefer` only controls what `EQProxy` offers: the backend\nstill chooses the group, so it may answer classically. `require`\noffers only `X25519MLKEM768` and pins TLS 1.3, so a backend without a\ncommon hybrid group fails instead of downgrading.",
+          "$ref": "#/$defs/PqcMode"
         },
         "server_name": {
           "description": "Name to verify/SNI; defaults to the host part of the address.",
@@ -1769,6 +1823,17 @@
             "null"
           ]
         },
+        "groups": {
+          "description": "Explicit key-exchange groups, most preferred first (e.g.\n`[\"X25519MLKEM768\", \"X25519\"]`). Absent = the `pqc` mode default.\nAccepted names: `X25519MLKEM768`, `X25519`, `secp256r1`, `secp384r1`\n(case-insensitive; `P-256`/`prime256v1` and `P-384` are aliases). The\nlist must be coherent with `pqc`: no hybrid group under `off`, the\nhybrid group plus a classical fallback under `prefer`, and only\n`X25519MLKEM768` under `require`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        },
         "key": {
           "description": "Path to the PEM private key (PKCS#8, PKCS#1 or SEC1).",
           "type": "string"
@@ -1787,6 +1852,10 @@
         "min_version": {
           "description": "Minimum TLS version (default 1.2).",
           "$ref": "#/$defs/TlsVersion"
+        },
+        "pqc": {
+          "description": "Post-quantum key-exchange policy for TLS 1.3 (default `prefer`; `off`\nremoves the hybrid group, `require` accepts only it and pins TLS 1.3).",
+          "$ref": "#/$defs/PqcMode"
         }
       },
       "additionalProperties": false,

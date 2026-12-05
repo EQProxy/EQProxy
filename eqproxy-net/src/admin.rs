@@ -396,6 +396,10 @@ struct Status<'a> {
     /// (CE4): `enabled`, `budget`, `series`, `dropped` and the rows.
     metrics_detail: eqproxy_core::metrics::DetailSnapshot,
     counters: eqproxy_core::MetricsSnapshot,
+    /// TLS facts actually negotiated by completed handshakes (direction,
+    /// transport, TLS version and key-exchange group), bounded by label
+    /// construction. Empty until a TLS handshake completes.
+    tls_negotiations: Vec<eqproxy_core::TlsNegotiationRow>,
 }
 
 #[derive(Serialize)]
@@ -1439,6 +1443,7 @@ fn respond<'a>(
                             .collect(),
                         metrics_detail: state.metrics.detail.snapshot(),
                         counters: state.metrics.snapshot(),
+                        tls_negotiations: state.metrics.tls_negotiations().rows().collect(),
                     };
                     match serde_json::to_vec(&status) {
                         // `ETag` lets a client cache the status and send the
@@ -1456,6 +1461,7 @@ fn respond<'a>(
                     body: prometheus_body(
                         &state.metrics.snapshot(),
                         &state.metrics.detail.snapshot(),
+                        &state.metrics.tls_negotiations(),
                         &topology,
                     )
                     .into_bytes(),
@@ -1697,10 +1703,12 @@ fn post_certificates<'a>(
 fn prometheus_body(
     snapshot: &eqproxy_core::MetricsSnapshot,
     detail: &eqproxy_core::metrics::DetailSnapshot,
+    tls: &eqproxy_core::TlsNegotiationSnapshot,
     topology: &AdminTopology,
 ) -> String {
     let mut body = snapshot.prometheus();
     body.push_str(&detail.prometheus());
+    body.push_str(&tls.prometheus());
     let mut draining = 0u64;
     let mut maintenance = 0u64;
     let mut completed = 0u64;
@@ -2290,16 +2298,16 @@ mod tests {
         assert!(!body.contains("eqproxy_server_requests_total{"));
         assert!(!body.contains("eqproxy_route_requests_total{"));
         // Every value line is `metric_name {value}` with no labels; only the
-        // build-info gauge carries one, so cardinality cannot grow per scrape.
+        // build-info gauge and the bounded TLS family carry labels (fixed
+        // label sets: direction × transport × version × group), so
+        // cardinality cannot grow per scrape.
         for line in body
             .lines()
             .filter(|l| !l.starts_with('#') && !l.is_empty())
         {
-            assert_eq!(
-                line.matches('{').count(),
-                usize::from(line.starts_with("eqproxy_build_info")),
-                "{line}"
-            );
+            let labelled = line.starts_with("eqproxy_build_info")
+                || line.starts_with("eqproxy_tls_handshakes_total{");
+            assert_eq!(line.matches('{').count(), usize::from(labelled), "{line}");
         }
     }
 

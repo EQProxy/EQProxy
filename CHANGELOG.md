@@ -3,9 +3,64 @@
 Language: **English**. Format follows "Keep a Changelog" (Added / Changed /
 Fixed); versions are `vMAJOR.MINOR.PATCH` git tags.
 
-## [Unreleased]
+## [v0.10.2] — 2026-12-05
+
+### Security
+
+- **`wasmtime` 50.0.2 → 50.0.4** for the plugin runtime after the 2026-12-04
+  RustSec batch: eight advisories applied to 50.0.2, including
+  `RUSTSEC-2026-0634` (CVSS 9.8, Cranelift spill-slot offsets), and the
+  patched release is 50.0.4. `cargo audit` against the 2026-12-05 advisory
+  database reports 0 vulnerabilities and 0 warnings; the workspace suite,
+  the release E2E, the images and Docker Scout were re-run on the updated
+  binary. See `docs/evidence/v010-tls-hybrid-kx-closure.md`.
+
+### Changed
+
+- **Release image base repinned to a Wolfi digest with zero known CVEs.**
+  Docker Scout on the previous `wolfi-base` pin reported 27 high findings in
+  its OpenSSL 4.0 packages. The runtime base digest in `docker/Dockerfile`
+  (and its `org.opencontainers.image.base.digest` label) was updated to
+  `sha256:2e22ccbd…`, rebuilt natively on amd64 and arm64 and rescanned:
+  0 critical, 0 high, 0 medium, 0 low, with the SBOM kept as evidence. See
+  `docs/evidence/v010-tls-hybrid-kx-closure.md`.
 
 ### Added
+
+- **Hybrid TLS key exchange (`X25519MLKEM768`) with an explicit policy.**
+  `[listener.*.tls].pqc` / `[backend.*.tls].pqc` select `off` (classical
+  only), `prefer` (default: offer X25519 + ML-KEM-768 first, keep a classical
+  fallback) or `require` (hybrid only, TLS 1.3 only, no silent downgrade), and
+  `groups` sets the explicit order from the groups this build really ships
+  (`X25519MLKEM768`, `X25519`, `secp256r1`, `secp384r1`); unknown names,
+  duplicates and incoherent lists fail the gate with the field path. It
+  applies to TCP listeners (HTTP/1.1 and HTTP/2), QUIC/HTTP/3 and TLS to
+  backends, and `require` also refuses TLS 1.2. The **negotiated** TLS version
+  and key-exchange group are exported in `GET /metrics`
+  (`eqproxy_tls_handshakes_total{direction,transport,tls_version,kx_group}`)
+  and in `GET /api/v1/status` (`tls_negotiations`), never inferred from the
+  configuration, on TCP **and** QUIC/HTTP/3 (the QUIC session publishes the
+  group through a locally vendored, one-field `quinn-proto` 0.11.19 patch,
+  [ADR-0059](docs/adr/0059-vendored-quinn-proto-negotiated-group.md)).
+  Certificates/signatures stay classical and no FIPS claim is made. Verified
+  against the real binary on TCP, HTTP/2, QUIC/HTTP/3 and backend TLS,
+  including reload, resumption and failure cases; see
+  [ADR-0057](docs/adr/0057-tls-hybrid-key-exchange-policy.md) and
+  [the evidence](docs/evidence/v010-tls-hybrid-kx.md).
+
+- **TLS production scope around the hybrid policy.** A SIGHUP or admin write
+  that changes ALPN, the mTLS client CA, the TLS version range or the
+  key-exchange policy of a live QUIC listener now replaces the endpoint TLS
+  configuration for **new** connections (`Endpoint::set_server_config`); the
+  established QUIC connections keep serving and no restart is needed
+  ([ADR-0058](docs/adr/0058-live-quic-replacement-egress-mtls-and-https-health.md)).
+  `[backend.*.tls]` accepts `client_cert` + `client_key` for mTLS egress (both
+  or neither, independent of `verify`), and
+  `[backend.*.health_check] type = "https"` probes over TLS with that exact
+  backend TLS configuration (CA, SNI, policy and client certificate). Verified
+  against a second real EQProxy, an independent `openssl s_server` (group, TLS
+  1.2 and required client certificate cases), a real cross-host WAN trip and
+  the 0-RTT/ticket/resumption journeys.
 
 - **Safe public deployments: listener `default_response` and an abuse-scan
   check.** `[listener.*].default_response` answers requests that match no rule
@@ -27,7 +82,8 @@ Fixed); versions are `vMAJOR.MINOR.PATCH` git tags.
   round-robin), health checks and `https://` upstreams. Named and inline
   matchers, `handle`/`handle_path`/`route` are emitted in Caddy's effective
   order with path specificity and an overlap warning. `redir` keeps its status
-  and `Location` (placeholders `{uri}`/`{path}`/`{host}`), an exact `rewrite`
+  and `Location`; C-12 replaces the old blind placeholder substitution with a
+  measured table (only `{http.request.hostport}` → `$host` is exact). An exact `rewrite`
   is approximated as a prefix with a review, and `file_server`/`root`/
   `try_files`/`php_fastcgi` reject the site **without partial TOML**. `map`
   with string equality becomes `[maps.*]` plus a rule condition; several
@@ -38,10 +94,51 @@ Fixed); versions are `vMAJOR.MINOR.PATCH` git tags.
   their paths), and Caddy's native JSON (`caddy adapt`) imports
   `reverse_proxy` and `static_response`/redirect with the same IR and
   validation. Scope and staged plan:
+- **Caddy global block and placeholders (C-12, `0.10.2-a`).** The importer now
+  classifies `email`, `admin`, `auto_https` and `servers` per option:
+  `admin off` and `auto_https off` are recorded as explicit decisions
+  (`auto_https off` no longer turns a host site into HTTP:80 — Caddy keeps it
+  on HTTPS), `0rtt off` maps to EQProxy's existing no-0-RTT guarantee,
+  `servers` options are reviewed one by one and never applied across listeners,
+  and duplicate `servers` blocks are rejected like Caddy. Caddyfile globals are
+  no longer mistaken for native JSON. Placeholders are decided by behaviour
+  measured on Caddy v2.11.9 and EQProxy 0.10.1: only
+  `{http.request.hostport}` is byte-identical to `$host`; `{http.request.host}`,
+  `{http.request.uri.path}`, `{http.request.uri}`, its query and
+  `{http.error.status_code}` are reviewed with cause, impact and action (Caddy
+  strips the port and decodes escapes; EQProxy does not). A site with an
+  untranslatable placeholder in an emitted position is not generated: the
+  import exits `2`, the report keeps every occurrence with location, context
+  and original text, and a final scan refuses to write any TOML containing a
+  raw Caddy placeholder. Evidence:
+  [C-12 differential](docs/evidence/v0102-caddy-c12.md), table in
+  [Caddy migration](docs/caddy-migration.md#5-global-options-and-placeholders-c-12),
+  decisions in [ADR-0060](docs/adr/0060-caddy-globals-and-placeholders.md).
   [ADR-0056](docs/adr/0056-caddy-importer-scope.md); the operator-facing
   differences and migration loop are in
   [Caddy migration](docs/caddy-migration.md), with the real Caddy differential
   in [the v0.10.2 evidence](docs/evidence/v0102-caddy-differential.md).
+
+### Added
+
+- **Traefik importer (`0.10.2` batch `b`, T-01…T-13).** `eqproxy config import
+  --from traefik --input dynamic.{yaml,toml} --static static.yaml` imports
+  routers, services and middlewares; `--from traefik-labels` reconstructs them
+  from a real `docker inspect` dump. Static `entryPoints` become listeners
+  (TLS entrypoints are never emitted as plain HTTP); providers, ACME resolvers,
+  API, ping and metrics are rejected. Rules are parsed structurally (Host,
+  HostRegexp, Path, PathPrefix, Method, Headers, Query, ClientIP, `&&`, `||`,
+  parentheses); routers are emitted in Traefik priority order; references are
+  resolved before emitting and missing ones reject the route. Middlewares:
+  stripPrefix/addPrefix, headers (two middlewares merged), redirectScheme,
+  rateLimit, ipAllowList and entrypoint defaults are converted; retry,
+  circuitBreaker, errors, replacePathRegex and compress are reviewed. Services
+  support weighted servers (3:1 measured), HTTP health checks and cookie
+  affinity. Traefik v3.8.0 differential on native amd64/arm64:
+  `docs/evidence/v0102-traefik.md`; scope in ADR-0061; guide in
+  `docs/traefik-migration.md`. T-09 health/sticky E2E passed on Netcup/amd64
+  and Oracle/arm64; T-02 seven-source matrix and T-13 corpus/positive-negative
+  cross-provider evidence are complete: the batch is **T01_T13_COMPLETADAS**.
 
 ### Fixed
 

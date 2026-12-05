@@ -1,0 +1,11 @@
+    Finished `release` profile [optimized] target(s) in 0.12s
+     Running tests/e2e_tls_hybrid.rs (target/release/build/eqproxy-cli/efdfebc1b321a957/out/e2e_tls_hybrid-efdfebc1b321a957)
+
+running 1 test
+test cross_host_wan_hybrid_handshake_and_request ... BENCH wan tcp-tls13 group=X25519 samples=30 p50_us=315506.2 p95_us=329778.9 p99_us=330119.5 mean_us=317421.4 observed=X25519 version=TLSv1_3
+BENCH wan tcp-tls13 group=X25519MLKEM768 samples=30 p50_us=317827.0 p95_us=334030.0 p99_us=344196.2 mean_us=319518.7 observed=X25519MLKEM768 version=TLSv1_3
+BENCH wan request status=200 bytes=317
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 20 filtered out; finished in 22.20s
+

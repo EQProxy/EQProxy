@@ -1,0 +1,28 @@
+license hashes (vendor vs registry upstream):
+c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4  vendor/quinn-proto/LICENSE-APACHE
+4b2d0aca6789fa39e03d6738e869ea0988cceba210ca34ebb59c15c463e93a04  vendor/quinn-proto/LICENSE-MIT
+c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4  /Users/toni/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/quinn-proto-0.11.19/LICENSE-APACHE
+4b2d0aca6789fa39e03d6738e869ea0988cceba210ca34ebb59c15c463e93a04  /Users/toni/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/quinn-proto-0.11.19/LICENSE-MIT
+
+Cargo.lock entry:
+name = "quinn-proto"
+version = "0.11.19"
+dependencies = [
+ "aws-lc-rs",
+ "bytes",
+ "getrandom 0.4.3",
+ "lru-slab",
+ "rand",
+ "rand_pcg",
+
+cargo tree -i quinn-proto:
+quinn-proto v0.11.19 (/Volumes/Lexar/Cursor/EQProxy/vendor/quinn-proto)
+└── quinn v0.11.12
+    ├── eqproxy-net v0.10.1 (/Volumes/Lexar/Cursor/EQProxy/eqproxy-net)
+    │   └── eqproxy-cli v0.10.1 (/Volumes/Lexar/Cursor/EQProxy/eqproxy-cli)
+    └── h3-quinn v0.0.10
+        └── eqproxy-net v0.10.1 (/Volumes/Lexar/Cursor/EQProxy/eqproxy-net) (*)
+        [dev-dependencies]
+        └── eqproxy-cli v0.10.1 (/Volumes/Lexar/Cursor/EQProxy/eqproxy-cli)
+    [dev-dependencies]
+    └── eqproxy-cli v0.10.1 (/Volumes/Lexar/Cursor/EQProxy/eqproxy-cli)

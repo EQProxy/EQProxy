@@ -1,0 +1,31 @@
+=== classical-backend ===
+backend: openssl s_server -groups X25519
+front policy: pqc = "prefer"
+front identity: none
+status=200 body_prefix=b'<HTML><BODY BGCOLOR="#ff'
+=== hybrid-backend ===
+backend: openssl s_server -groups X25519MLKEM768
+front policy: pqc = "prefer"
+front identity: none
+status=200 body_prefix=b'<HTML><BODY BGCOLOR="#ff'
+=== mtls-backend-with-identity ===
+backend: openssl s_server -Verify 1 -CAfile /var/folders/7z/2dgl35v966d7hs3w_jbg8klr0000gn/T//eqproxy-kx-sserver.SMa9Fo/mtls-ca.pem
+front policy: pqc = "prefer"
+front identity: client_cert = "/var/folders/7z/2dgl35v966d7hs3w_jbg8klr0000gn/T//eqproxy-kx-sserver.SMa9Fo/mtls-client.pem"
+client_key = "/var/folders/7z/2dgl35v966d7hs3w_jbg8klr0000gn/T//eqproxy-kx-sserver.SMa9Fo/mtls-client.key"
+status=200 body_prefix=b'<HTML><BODY BGCOLOR="#ff'
+=== mtls-backend-without-identity ===
+backend: openssl s_server -Verify 1 -CAfile /var/folders/7z/2dgl35v966d7hs3w_jbg8klr0000gn/T//eqproxy-kx-sserver.SMa9Fo/mtls-ca.pem
+front policy: pqc = "prefer"
+front identity: none
+status=502
+=== tls12-backend-prefer ===
+backend: openssl s_server -tls1_2
+front policy: pqc = "prefer"
+front identity: none
+status=200 body_prefix=b'<HTML><BODY BGCOLOR="#ff'
+=== tls12-backend-require ===
+backend: openssl s_server -tls1_2
+front policy: pqc = "require"
+front identity: none
+status=502

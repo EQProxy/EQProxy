@@ -1,0 +1,11 @@
+http:
+  routers:
+    broken:
+      rule: Host(`broken.example`)
+      service: s
+      middlewares: ["missing@file"]
+  services:
+    s:
+      loadBalancer:
+        servers:
+          - url: "http://127.0.0.1:19001"

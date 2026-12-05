@@ -1,0 +1,76 @@
+CONNECTED(00000003)
+---
+Certificate chain
+ 0 s:CN=localhost
+   i:CN=localhost
+   a:PKEY: RSA, 2048 (bit); sigalg: sha256WithRSAEncryption
+   v:NotBefore: Dec  4 21:46:12 2026 GMT; NotAfter: Dec  1 21:46:12 2036 GMT
+---
+Server certificate
+-----BEGIN CERTIFICATE-----
+MIIDJjCCAg6gAwIBAgIUW6/VpN5Q4acvHJfX1RL8vXzyTakwDQYJKoZIhvcNAQEL
+BQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIwNDIxNDYxMloXDTM2MTIw
+MTIxNDYxMlowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEF
+AAOCAQ8AMIIBCgKCAQEA7Wk7L3YPoexr/PXz6QuBXYzjCirG9UcsNmd8Cha7cu4Y
+zF5h2fgfoZT397+gwg7WFcougLNMprUapISsCJ7e7ICklT5keRHJC+pmTfmlBsVS
+lf1NcddOjOvLm0e1SEi4YwYrBKnNkz/CbiULtrCjoalrBCtBweLNHLbrZfHODRyy
+CzBNvJQ/GKVRKPdFtXVK3npzpceWDHYJOTktVCXm5qAbe0inG0hTu8uO1VHgbesT
+lDvO8HCs62zvXYuRbo1y08xMTJaySW2c4E4hPbixX/BFo9yQIVk49aPitSRTFNA8
+g6Koynhi2H3Dgd5kenLRsxatS/vDYbXoojD2KctwSwIDAQABo3AwbjAdBgNVHQ4E
+FgQU09/ohh/gq/m3NcLvIpqYqkVNsfYwGgYDVR0RBBMwEYIJbG9jYWxob3N0hwR/
+AAABMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgWgMBMGA1UdJQQMMAoGCCsG
+AQUFBwMBMA0GCSqGSIb3DQEBCwUAA4IBAQBnYpE+14k4Wvq8HZ/uUX0coDLUJymi
+frcIBEBRwu8CT1cGrkCMmiuU03q+ay3sOIJ2YgeNuIpOnmQWBLagkpxwW6COMDUR
+5RQa0RdcXnCMH+XjmahbRWkQSUNB+8x19Xpv50laoEpAzTSu9aR8U/JOipzTVL7H
+L8SdUxNcSVERIbQBjX6DgG2a6+cgrIDT9BCVN2YFZo5/U5QJZYoTRNnEuHi1RVns
+Rauws1PIaXqrWiSEulTE5N5E/scoJXpilUhzkVEVvI9gWivPk2tFeu9iZGUlGZgs
+mzJyhdxoQZuMiLUWfyIm+JasVJBJEemofH0xcjuLLmhShkATLNXnnbYo
+-----END CERTIFICATE-----
+subject=CN=localhost
+issuer=CN=localhost
+---
+No client certificate CA names sent
+Peer signing digest: SHA512
+Peer signature type: rsa_pss_rsae_sha512
+Peer Temp Key: X25519, 253 bits
+---
+SSL handshake has read 1448 bytes and written 304 bytes
+Verification: OK
+Verified peername: localhost
+---
+New, TLSv1.2, Cipher is ECDHE-RSA-AES256-GCM-SHA384
+Protocol: TLSv1.2
+Server public key is 2048 bit
+Secure Renegotiation IS supported
+Compression: NONE
+Expansion: NONE
+No ALPN negotiated
+SSL-Session:
+    Protocol  : TLSv1.2
+    Cipher    : ECDHE-RSA-AES256-GCM-SHA384
+    Session-ID: A591F7E4E27B477DA9CD6BE9535EEE0FF260F120107A815A1B63D78BA53D20E9
+    Session-ID-ctx: 
+    Master-Key: 5FFB6BA222F2D1C0A57FC68CBCD768DE9F340B0C468CA4B9CB31A54F28D35CA9AC7A5A0587D5246EF42F2C2A04CF5868
+    PSK identity: None
+    PSK identity hint: None
+    SRP username: None
+    TLS session ticket lifetime hint: 43200 (seconds)
+    TLS session ticket:
+    0000 - 0e f4 99 67 4e 44 c8 a4-fa 13 7f 32 7f 41 58 1d   ...gND.....2.AX.
+    0010 - 06 72 12 91 c7 3b f0 07-ad 60 33 f6 d0 32 69 29   .r...;...`3..2i)
+    0020 - 82 f0 7d bc e4 5c 76 0b-46 a5 cd b9 b3 d1 ad 13   ..}..\v.F.......
+    0030 - 57 d6 c3 58 fc 87 77 a9-8b 36 4c d7 06 6c d0 04   W..X..w..6L..l..
+    0040 - 94 1d 59 27 ec c1 c2 c1-c7 d5 78 56 64 34 28 d9   ..Y'......xVd4(.
+    0050 - 97 0a d7 f3 93 78 45 84-b3 fc df 85 c6 f3 87 20   .....xE........ 
+    0060 - 8f 86 b2 9c 4d db 60 1b-56 d0 c3 28 af 11 f1 fb   ....M.`.V..(....
+    0070 - 54 6f 2e 9f d4 ce ff aa-8a 61 65 70 ff 44 1c cb   To.......aep.D..
+    0080 - 16 cc 9e 62 fa 88 06 c0-93 a2 50 28 b0 b9 da f8   ...b......P(....
+    0090 - aa 73 26 ea 8d 68 01 45-b8 ab 4b ff 08 d7 92 d7   .s&..h.E..K.....
+
+    Start Time: 1796420927
+    Timeout   : 7200 (sec)
+    Verify return code: 0 (ok)
+    Extended master secret: yes
+---
+ECH: NOT CONFIGURED: -103
+---

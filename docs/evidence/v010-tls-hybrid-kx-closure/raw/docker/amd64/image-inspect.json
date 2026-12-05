@@ -1,0 +1,101 @@
+[
+    {
+        "Id": "sha256:bd3bb57a85c5be88f479cef2e5bc661206d5f10c664284a1f173dc019841137d",
+        "RepoTags": [
+            "eqproxy-tls-hybrid:amd64"
+        ],
+        "RepoDigests": [
+            "eqproxy-tls-hybrid@sha256:bd3bb57a85c5be88f479cef2e5bc661206d5f10c664284a1f173dc019841137d"
+        ],
+        "Comment": "buildkit.dockerfile.v0",
+        "Created": "2026-12-05T01:24:14.742803702+01:00",
+        "Author": "github.com/chainguard-dev/apko",
+        "Config": {
+            "User": "65532:65532",
+            "ExposedPorts": {
+                "8080/tcp": {},
+                "8443/tcp": {}
+            },
+            "Env": [
+                "PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/sbin:/bin",
+                "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt",
+                "EQPROXY_STATE_DIR=/var/lib/eqproxy",
+                "EQPROXY_PPROF_DIR=/tmp/eqproxy-profile",
+                "EQPROXY_PROFILE_SAMPLES=1",
+                "MIMALLOC_SHOW_STATS=1"
+            ],
+            "Entrypoint": [
+                "/opt/eqproxy"
+            ],
+            "Cmd": [
+                "--help"
+            ],
+            "Labels": {
+                "dev.chainguard.image.title": "wolfi-base",
+                "dev.chainguard.package.main": "",
+                "org.opencontainers.image.authors": "ExyonQ",
+                "org.opencontainers.image.base.digest": "sha256:2e22ccbdda930c47e6b315a6a41a7480c595fc0a0ddfadda0fad58b1edb86e54",
+                "org.opencontainers.image.base.name": "cgr.dev/chainguard/wolfi-base:latest",
+                "org.opencontainers.image.created": "2026-12-05T00:24:13Z",
+                "org.opencontainers.image.description": "Reverse proxy and load balancer",
+                "org.opencontainers.image.documentation": "https://github.com/EQProxy/EQProxy#readme",
+                "org.opencontainers.image.licenses": "MIT OR Apache-2.0",
+                "org.opencontainers.image.revision": "4720c73a83239e42acb3ba99a8af6c22ad8e9fe22702ce29336f9f936817ec0a",
+                "org.opencontainers.image.source": "https://github.com/EQProxy/EQProxy",
+                "org.opencontainers.image.title": "EQProxy",
+                "org.opencontainers.image.url": "https://github.com/EQProxy/EQProxy",
+                "org.opencontainers.image.vendor": "ExyonQ",
+                "org.opencontainers.image.version": "0.10.1-dev"
+            },
+            "ArgsEscaped": true,
+            "Healthcheck": {
+                "Test": [
+                    "CMD",
+                    "/opt/eqproxy",
+                    "healthcheck"
+                ],
+                "Interval": 30000000000,
+                "Timeout": 5000000000,
+                "StartPeriod": 10000000000,
+                "Retries": 3
+            }
+        },
+        "Architecture": "amd64",
+        "Os": "linux",
+        "Size": 20828202,
+        "RootFS": {
+            "Type": "layers",
+            "Layers": [
+                "sha256:13868dc76ef8b286c136e20910ba08ce25bd0fc7009dfb57adb0417730e75410",
+                "sha256:f3d5a6f23da2646e0770535c3d4fd14ba3c98fa77e468c2a9b33e15405b673b0",
+                "sha256:966b3c97a0506258779b9d0f271429eea02de730c5ce948ab59a157df572cf2b",
+                "sha256:46ffdf21cf17f7ca23305061498a297998d4c77383059d165079cfde94497acf",
+                "sha256:3994149e60e03259157af3fdaa68a3cf0283cf562bf47872e263a5e62b638b58",
+                "sha256:9a5af3c2653f7d6d3a12beb2f639b46246b03c9def6fbf03653bcdc2fbf769be",
+                "sha256:c77049249d91fe78f3e8aebf20efb151aa6ff5a0d3dd938af712a4aa6e8eee6c",
+                "sha256:9d1c9722a32dfefe8d5f2da19145bffb5ef101766874b306036cfcd2b2c5a162",
+                "sha256:807d63ccc741d9da0cef87e1e94286aaf6b38c604dc59114e4c26321035f05e4",
+                "sha256:b2fef7a0915305751dbde5c6c12939c144a02b70f506d12b174492160de4b65e",
+                "sha256:63f106fe01f60d63b89b692242e74f966f7bbf7fdfa5771b9e4f12d99f982fb8",
+                "sha256:1411ceb2eaa2a10bef373847c0a84f69c33fd435f4f6caad11efc5e591cf7c17",
+                "sha256:0c42cc5294117ad400bf0f0c00a748f450564d3bb3515c959efbdaea88e707ae"
+            ]
+        },
+        "Metadata": {
+            "LastTagTime": "2026-12-05T00:24:16.159940414Z"
+        },
+        "Descriptor": {
+            "mediaType": "application/vnd.oci.image.index.v1+json",
+            "digest": "sha256:bd3bb57a85c5be88f479cef2e5bc661206d5f10c664284a1f173dc019841137d",
+            "size": 856
+        },
+        "Identity": {
+            "Build": [
+                {
+                    "Ref": "rz5k5zoowuh4ul2aqio373ct0",
+                    "CreatedAt": "2026-12-05T01:24:16.314960168+01:00"
+                }
+            ]
+        }
+    }
+]

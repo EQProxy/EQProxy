@@ -1,0 +1,34 @@
+CONNECTED(00000003)
+---
+no peer certificate available
+---
+No client certificate CA names sent
+---
+SSL handshake has read 0 bytes and written 0 bytes
+Verification: OK
+---
+New, (NONE), Cipher is (NONE)
+Protocol: QUICv1
+Secure Renegotiation IS NOT supported
+Compression: NONE
+Expansion: NONE
+No ALPN negotiated
+SSL-Session:
+    Protocol  : TLSv1.3
+    Cipher    : 0000
+    Session-ID: 
+    Session-ID-ctx: 
+    Resumption PSK: 
+    PSK identity: None
+    PSK identity hint: None
+    SRP username: None
+    Start Time: 1796429923
+    Timeout   : 7200 (sec)
+    Verify return code: 0 (ok)
+    Extended master secret: no
+    Max Early Data: 0
+---
+ECH: NOT CONFIGURED: -103
+---
+Connecting to 159.195.138.135
+809E86EE01000000:error:0A0000CF:SSL routines:quic_do_handshake:protocol is shutdown:ssl/quic/quic_impl.c:2043:

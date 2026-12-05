@@ -87,7 +87,9 @@ exit code 2
 - Matchers, `handle`/`route` ordering (`C-07`), `redir`/`rewrite`/`map`/
   `respond` (`C-08`/`C-09`), certificate forms of `tls` (`C-10`), native JSON
   conversion (`C-11`), globals beyond `auto_https off` and placeholders
-  (`C-12`).
+  (`C-12`). **C-12 closed on 2026-12-05**: globals and placeholders are now
+  classified from measured Caddy v2.11.9 behaviour; see
+  [v0102-caddy-c12.md](v0102-caddy-c12.md).
 - These are declared in the report as refusals and in the roadmap as pending
   tasks, never presented as converted.
 

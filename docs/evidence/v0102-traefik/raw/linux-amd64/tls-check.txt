@@ -1,0 +1,9 @@
+--- certificate paths in TOML (must be empty)
+--- report rows
+- `routers.acme.tls.certResolver` — *http.routers.acme*: certResolver `le`: ACME/certificados automáticos fuera del alcance (ADR-0044); la ruta no se emite
+- `routers.domains` — *http.routers.domains*: router `domains` usa TLS que no puede representarse sin certificado; no se emite en claro
+- `routers.files.tls.certificates` — *http.routers.files*: certificados por fichero: las rutas no se copian; declara cert/key en el listener de EQProxy (T-10)
+- `routers.domains.tls.domains` — *http.routers.domains*: TLS de Traefik sin equivalente exacto; revisa dominios/opciones antes de migrar
+- `routers.domains.tls.options` — *http.routers.domains*: TLS de Traefik sin equivalente exacto; revisa dominios/opciones antes de migrar
+- certResolver `le`: ACME/certificados automáticos fuera del alcance (ADR-0044); la ruta no se emite (1)
+- router `domains` usa TLS que no puede representarse sin certificado; no se emite en claro (1)

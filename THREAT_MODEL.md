@@ -76,6 +76,7 @@ defined at high level; detail in its phase) / *Pending* (no mitigation yet).
 | T18 | Attacks on explain/trace diagnostics (data leakage, resource abuse) | F4 | Leakage / degradation | Dedicated permissions; sampling; bounded memory/time; redaction (SPEC §8) | 3–4 | Designed (scope) |
 | T19 | HTTP/3-QUIC specific (UDP amplification, state exhaustion, handshake DoS) | F1 | Degradation | QUIC path validation before responding; connection/half-open limits; address validation cookies; tested in Phase 5 with QUIC adversaries | 5 | **Partially tested** (2026-10-23 two-client interop; the adversarial QUIC suite is still pending, which is why HTTP/3 stays labelled experimental. No separate amplification or half-open test is claimed) |
 | T20 | DNS advertisements / rebinding to backends | F3 | SSRF, theft | See T12; DNS cache with bounded TTL; private range blocking in safe mode | 4 | Designed (scope) |
+| T22 | Harvest-now-decrypt-later on TLS key exchange | F1/F3 (passive recorder) | Long-term confidentiality of proxied sessions | TLS 1.3 key exchange can be the hybrid `X25519MLKEM768` (X25519 + ML-KEM-768) on TCP, QUIC and egress, selected by a validated `off`/`prefer`/`require` policy; `require` fails a peer without a common hybrid group instead of downgrading. It protects the **exchange only** (certificates/signatures stay classical) and no end-to-end guarantee exists across TLS termination | 4 | **Tested** (2026-12-04: the real binary negotiates the group on TCP TLS 1.3, HTTP/2 and QUIC/HTTP/3 and towards backends, with the negotiated group observed on the connection, not inferred from configuration; `require` refuses TLS 1.2 and classical-only peers, the QUIC group is observed from the session and reload is fail-closed, replacing a live QUIC endpoint's TLS configuration for new connections without dropping established ones ([ADR-0057](docs/adr/0057-tls-hybrid-key-exchange-policy.md), [ADR-0058](docs/adr/0058-live-quic-replacement-egress-mtls-and-https-health.md), `docs/evidence/v010-tls-hybrid-kx.md`)) |
 | T21 | Metrics cardinality explosion (traffic or DNS churn creating series) | F1/F3 | Metrics store and process memory | The labelled export is opt-in (`[metrics] detailed`, off by default) and bounded by `max_series` (1..=4096): a series that does not fit is refused and counted in `eqproxy_metrics_detail_dropped_total`, never admitted; the default export stays label-free (ADR-0026) | 6 | **Tested** (2026-10-25, CE4: unit budget/refusal tests, config validation, and a journey against the release binary with `max_series = 2` tracking two series and counting the refused observation ✓) |
 
 ## 4. Secret handling
@@ -122,6 +123,15 @@ defined at high level; detail in its phase) / *Pending* (no mitigation yet).
   cookies, anycast, scrubbing) lives outside this project.
 - No resistance is promised to physical/ICMP-layer attacks nor to link
   bandwidth exhaustion.
+- **Post-quantum protection is key-exchange only and opt-in by policy.**
+  `tls.pqc = "prefer"` (the default) offers the hybrid group but keeps a
+  classical fallback, so a peer that does not support ML-KEM still connects
+  classically. Certificates and signatures (RSA/ECDSA) are not post-quantum,
+  no FIPS claim is made, and a TLS-terminating proxy never provides
+  end-to-end protection. Only `require` turns the offer into a guarantee, at
+    cost of refusing peers without a common hybrid group. Client certificates
+  towards backends and TLS health checks are authentication/operations
+  features of the same slice; they add no post-quantum property.
 
 ## 8. Known residual risk
 
@@ -134,3 +144,7 @@ defined at high level; detail in its phase) / *Pending* (no mitigation yet).
   until the Phase 5 adversarial tests are completed.
 - Config semantic validation may not detect every dangerous configuration (e.g.
   contradictory rules): it warns, it does not guarantee.
+- The negotiated key-exchange group is reported for TCP and egress TLS, but a
+  QUIC connection reports it as `unknown` because `quinn 0.11` does not expose
+  it; QUIC's TLS 1.3 is a protocol fact (RFC 9001 §4.2) and the group is proven
+  in the evidence by restricted offer, not by server-side observation.

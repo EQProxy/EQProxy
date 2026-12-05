@@ -1,0 +1,10 @@
+nginx.conf auto_detected=nginx exit=0
+haproxy.cfg auto_detected=HAProxy exit=0
+ingress.yaml auto_detected=ingress-nginx exit=0
+envoy.yaml auto_detected=error: /tmp/seven/envoy.yaml is not a convertible envoy conf exit=1
+Caddyfile auto_detected=Caddy exit=0
+traefik.yaml auto_detected=error: /tmp/seven/traefik.yaml is not a convertible traefik  exit=1
+labels.json auto_detected=error: /tmp/seven/labels.json is not a convertible traefik-l exit=1
+traefik.yaml auto_detected=Traefik exit=0
+labels.json auto_detected=Traefik Docker labels exit=0
+envoy-valid auto_detected=Envoy exit=2 (valid TOML, 1 rejected)

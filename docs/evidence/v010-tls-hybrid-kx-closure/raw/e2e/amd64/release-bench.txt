@@ -1,0 +1,14 @@
+    Finished `release` profile [optimized] target(s) in 0.11s
+     Running tests/e2e_tls_hybrid.rs (target/release/build/eqproxy-cli/0d1bd713858f01cd/out/e2e_tls_hybrid-0d1bd713858f01cd)
+
+running 2 tests
+test handshake_latency_classic_vs_hybrid ... BENCH tcp-tls13 group=X25519 samples=300 failed=0 p50_us=712.9 p95_us=934.1 p99_us=1054.4 mean_us=726.8
+BENCH tcp-tls13 group=X25519MLKEM768 samples=300 failed=0 p50_us=740.8 p95_us=969.3 p99_us=1153.2 mean_us=749.2
+BENCH eqproxy_rss_kib=24312
+ok
+test quic_handshake_latency_classic_vs_hybrid ... BENCH quic group=X25519 samples=300 failed=0 p50_us=1100.1 p95_us=1350.6 p99_us=1475.7 mean_us=1115.0
+BENCH quic group=X25519MLKEM768 samples=300 failed=0 p50_us=1127.0 p95_us=1316.1 p99_us=1475.9 mean_us=1134.9
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 22 filtered out; finished in 4.05s
+

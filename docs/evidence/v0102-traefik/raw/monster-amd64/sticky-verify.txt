@@ -1,0 +1,18 @@
+### amd64
+traefik_health_sticky_initial=True eqproxy_health_sticky_initial=True
+traefik pinned cookie='eqstick=abb8f3d574f79b88' body=A repeat=A
+traefik sticky_health_A_down_after_s=1.01
+traefik after_down cookie='eqstick=abb8f3d574f79b88' -> body=B set_cookie_after_down='eqstick=db10b0537fc4ef70; Path=/'
+traefik old_cookie_again -> body=B set_cookie='eqstick=db10b0537fc4ef70; Path=/'
+traefik new_cookie='eqstick=db10b0537fc4ef70' -> body=B set_cookie=''
+traefik sticky_health_A_up_after_s=1.02
+traefik after_recovery old_cookie -> A; new_session -> A
+eqproxy pinned cookie='eqstick=0' body=A repeat=A
+eqproxy sticky_health_A_down_after_s=2.78
+eqproxy after_down cookie='eqstick=0' -> body=B set_cookie_after_down='eqstick=1; Path=/; HttpOnly'
+eqproxy old_cookie_again -> body=B set_cookie='eqstick=1; Path=/; HttpOnly'
+eqproxy new_cookie='eqstick=1' -> body=B set_cookie=''
+eqproxy sticky_health_A_up_after_s=2.02
+eqproxy after_recovery old_cookie -> A; new_session -> B
+traefik weighted_400 A=300 B=100
+eqproxy weighted_400 A=300 B=100

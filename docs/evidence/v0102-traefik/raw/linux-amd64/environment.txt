@@ -1,0 +1,11 @@
+eqproxy
+eqproxy 0.10.1
+abd5bdd1019c8aaf108524dac40312aba61e80e2adf0d3396be70d779be21649  /root/eqproxy-trf/target/release/eqproxy
+traefik
+Version:      3.8.0
+b5d73027657c7bee8ed00ec5459312a76892fd0005d86d7bd1708a4a387ab089  /tmp/traefik
+host
+Linux 6.8.0-147-generic
+x86_64
+docker
+29.6.1

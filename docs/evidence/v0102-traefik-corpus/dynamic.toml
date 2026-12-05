@@ -1,0 +1,21 @@
+[http.routers.api]
+rule = "Host(`trf.example`) && PathPrefix(`/api`)"
+service = "a"
+middlewares = ["strip"]
+priority = 20
+
+[http.routers.fallback]
+rule = "Host(`trf.example`)"
+service = "b"
+priority = 1
+
+[http.services.a.loadBalancer]
+[[http.services.a.loadBalancer.servers]]
+url = "http://127.0.0.1:19001"
+
+[http.services.b.loadBalancer]
+[[http.services.b.loadBalancer.servers]]
+url = "http://127.0.0.1:19002"
+
+[http.middlewares.strip.stripPrefix]
+prefixes = ["/api"]

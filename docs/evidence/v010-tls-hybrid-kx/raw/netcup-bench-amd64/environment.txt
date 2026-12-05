@@ -1,0 +1,5 @@
+Linux 6.8.0-147-generic x86_64
+rustc 1.100.0 (0ef1bc386 2026-11-09)
+8
+               total        used        free      shared  buff/cache   available
+Mem:              15           1           1           0          12          14

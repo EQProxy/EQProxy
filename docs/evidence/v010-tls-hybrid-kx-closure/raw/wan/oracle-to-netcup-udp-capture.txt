@@ -1,0 +1,12 @@
+tcpdump: verbose output suppressed, use -v[v]... for full protocol decode
+listening on eth0, link-type EN10MB (Ethernet), snapshot length 262144 bytes
+00:17:24.230924 IP 64.181.243.113.59629 > 159.195.138.135.30443: UDP, length 16
+00:17:24.431014 IP 64.181.243.113.59629 > 159.195.138.135.30443: UDP, length 16
+00:17:24.631255 IP 64.181.243.113.59629 > 159.195.138.135.30443: UDP, length 16
+00:17:24.837770 IP 64.181.243.113.46095 > 159.195.138.135.443: UDP, length 16
+00:17:25.037926 IP 64.181.243.113.46095 > 159.195.138.135.443: UDP, length 16
+00:17:25.238012 IP 64.181.243.113.46095 > 159.195.138.135.443: UDP, length 16
+
+6 packets captured
+6 packets received by filter
+0 packets dropped by kernel

@@ -1,0 +1,2 @@
+config OK: 1 listener(s), 2 backend(s) in /tmp/stick-amj6m3xm/eq.toml
+warning: listener "traefik_web" listens on 0.0.0.0:49239 without TLS: expose it only on trusted networks or enable [listener.traefik_web.tls]

@@ -109,6 +109,7 @@ fn table(source: Source) -> &'static [SecurityField] {
         Source::Ingress => INGRESS,
         Source::Envoy => ENVOY,
         Source::Caddy => CADDY,
+        Source::Traefik | Source::TraefikLabels => &[],
     }
 }
 
@@ -129,6 +130,7 @@ fn looks_security(source: Source, directive: &str) -> bool {
                 || directive.starts_with("http-request deny")
                 || directive.starts_with("http-request reject")
         }
+        Source::Traefik | Source::TraefikLabels => false,
         Source::Caddy => {
             directive.starts_with("tls") || directive.starts_with("reverse_proxy https://")
         }
@@ -217,6 +219,10 @@ mod tests {
             Source::Ingress => super::super::ingress::convert(&mut conv, text),
             Source::Envoy => super::super::envoy::convert(&mut conv, text),
             Source::Caddy => super::super::caddy::convert(&mut conv, text),
+            Source::Traefik => super::super::traefik::convert(&mut conv, text, None, false, None),
+            Source::TraefikLabels => {
+                super::super::traefik::convert(&mut conv, text, None, true, None)
+            }
         }
         .expect("fixture must convert");
         let toml = report::emit_toml(&conv);

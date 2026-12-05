@@ -5849,6 +5849,9 @@ mod tests {
             source,
             super::super::ImportOptions {
                 include_root: Some(&root),
+                traefik_static: None,
+                traefik_docker: None,
+                traefik_file: None,
             },
         )
         .expect_err("an include outside the root must be refused");
@@ -5894,6 +5897,9 @@ mod tests {
             source,
             super::super::ImportOptions {
                 include_root: Some(&root),
+                traefik_static: None,
+                traefik_docker: None,
+                traefik_file: None,
             },
         )
         .expect("included vhosts convert");
@@ -5932,6 +5938,9 @@ mod tests {
             source,
             super::super::ImportOptions {
                 include_root: Some(&root),
+                traefik_static: None,
+                traefik_docker: None,
+                traefik_file: None,
             },
         )
         .expect("second include pass");
@@ -6007,6 +6016,9 @@ mod tests {
             source,
             super::super::ImportOptions {
                 include_root: Some(&root),
+                traefik_static: None,
+                traefik_docker: None,
+                traefik_file: None,
             },
         )
         .expect_err("a cycle must fail the import");
@@ -6114,6 +6126,9 @@ mod tests {
             &source,
             super::super::ImportOptions {
                 include_root: Some(&root),
+                traefik_static: None,
+                traefik_docker: None,
+                traefik_file: None,
             },
         )
         .expect("an absolute include converts");
@@ -6139,6 +6154,9 @@ mod tests {
             source,
             super::super::ImportOptions {
                 include_root: Some(&root),
+                traefik_static: None,
+                traefik_docker: None,
+                traefik_file: None,
             },
         )
         .expect("an empty glob is valid in nginx");

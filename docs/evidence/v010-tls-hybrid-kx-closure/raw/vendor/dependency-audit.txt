@@ -1,0 +1,48 @@
+cargo-audit: cargo-audit-audit 0.22.2
+advisory-db commit: 7720381ba9643c278c87f0a39c94c5e129d1522d 2026-12-05 00:15:37 +0100
+project audit (cargo audit --json):
+{"database":{"advisory-count":1597,"last-commit":"082b4a100cf7077087002c142cb68df26fc6a4d1","last-updated":"2026-12-04T23:47:40+01:00"},"lockfile":{"dependency-count":261},"settings":{"target_arch":[],"target_os":[],"severity":null,"ignore":[],"informational_warnings":["unmaintained","unsound","notice"]},"vulnerabilities":{"found":false,"count":0,"list":[]},"warnings":{"unsound":[{"kind":"unsound","package":{"name":"rustix","version":"1.1.5","source":"registry+https://github.com/rust-lang/crates.io-index","checksum":"891efababe418670775f199f0d233d84843c227a0949a883ce15b37c78d6629d","dependencies":[{"name":"bitflags","version":"2.13.2","source":"registry+https://github.com/rust-lang/crates.io-index"},{"name":"errno","version":"0.3.14","source":"registry+https://github.com/rust-lang/crates.io-index"},{"name":"libc","version":"0.2.190","source":"registry+https://github.com/rust-lang/crates.io-index"},{"name":"linux-raw-sys","version":"0.12.1","source":"registry+https://github.com/rust-lang/crates.io-index"},{"name":"windows-sys","version":"0.52.0","source":"registry+https://github.com/rust-lang/crates.io-index"}],"replace":null},"advisory":{"id":"RUSTSEC-2026-0486","package":"rustix","title":"xattr functions mark unwritten bytes as initialized when given a zero-length buffer","description":"The extended-attribute functions in `rustix::fs` (`getxattr`, `lgetxattr`, `fgetxattr`, `listxattr`, `llistxattr` and `flistxattr`) write into a `Buffer` and then mark as many bytes initialized as the system call reported. When the buffer has zero length, the operating system treats the call as a size query: it writes nothing and returns the size of the attribute value or of the name list. rustix still marked that many bytes as initialized.\n\nPassing a `Vec` whose length equals its capacity through `spare_capacity` gives such a zero-length buffer, and rustix then set the vector's length past its capacity over memory that was never written. This is undefined behavior reachable from safe code. With an empty `&mut [MaybeUninit<u8>]` the call panics instead.\n\nFrom 1.1.6 these functions return an empty result for a zero-length buffer, and new `getxattr_query`, `lgetxattr_query`, `fgetxattr_query`, `listxattr_query`, `llistxattr_query` and `flistxattr_query` functions return the size. The 0.38 series did not have the `Buffer` API and is not affected.","date":"2026-10-27","aliases":["GHSA-jh2m-fhpj-3vr7"],"related":[],"collection":"crates","categories":[],"keywords":["xattr","uninitialized-memory"],"cvss":null,"informational":"unsound","references":[],"source":null,"url":"https://github.com/bytecodealliance/rustix/commit/8e6aaa6713d2bb64b1fdd8c472e3a32a10a76d70","withdrawn":null,"license":"CC0-1.0","expect-deleted":false},"affected":{"arch":[],"os":[],"functions":{"rustix::fs::fgetxattr":[">=1.0.0, <1.1.6"],"rustix::fs::flistxattr":[">=1.0.0, <1.1.6"],"rustix::fs::getxattr":[">=1.0.0, <1.1.6"],"rustix::fs::lgetxattr":[">=1.0.0, <1.1.6"],"rustix::fs::listxattr":[">=1.0.0, <1.1.6"],"rustix::fs::llistxattr":[">=1.0.0, <1.1.6"]}},"versions":{"patched":[">=1.1.6"],"unaffected":["<1.0.0"]}}]}}
+
+quinn-proto advisories in the database:
+== /Users/toni/.cargo/advisory-db/crates/quinn-proto/RUSTSEC-2026-0342.md
+```toml
+[advisory]
+id = "RUSTSEC-2026-0342"
+package = "quinn-proto"
+date = "2026-08-17"
+url = "https://github.com/quinn-rs/quinn/pull/2790"
+categories = ["denial-of-service"]
+keywords = ["oom"]
+aliases = ["GHSA-2hv7-gw8g-gpq5"]
+
+[versions]
+patched = [">= 0.11.17"]
+unaffected = ["< 0.5.0"]
+```
+
+# Zero-length DATAGRAM frames bypass the receive buffer limit in quinn-proto
+
+quinn-proto bounds its queue of received datagrams by charging each queued frame's payload length
+against `TransportConfig::datagram_receive_buffer_size`, evicting the oldest datagrams when the
+limit is exceeded. A DATAGRAM frame with an empty payload was charged zero bytes, so it never
+== /Users/toni/.cargo/advisory-db/crates/quinn-proto/RUSTSEC-2026-0343.md
+```toml
+[advisory]
+id = "RUSTSEC-2026-0343"
+package = "quinn-proto"
+date = "2026-09-14"
+url = "https://github.com/quinn-rs/quinn/pull/2806"
+categories = ["denial-of-service"]
+cvss = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+keywords = ["panic"]
+aliases = ["GHSA-ppcp-v39w-8jq2"]
+
+[versions]
+patched = [">= 0.11.18"]
+unaffected = ["< 0.11.17"]
+```
+
+# Outgoing datagram buffer accounting can panic the sender in quinn-proto
+
+The limit on memory used to buffer outgoing datagrams, introduced in 0.11.17, subtracted an
+evicted datagram's size from the buffered byte counter twice when `Datagrams::send` was called

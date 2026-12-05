@@ -1,0 +1,47 @@
+http:
+  routers:
+    api:
+      rule: Host(`trf.example`) && PathPrefix(`/api`)
+      service: a
+      middlewares: [def, strip, h1, h2]
+      priority: 20
+    fallback:
+      rule: Host(`trf.example`)
+      service: b
+      priority: 1
+    weighted:
+      rule: Host(`trf.example`) && PathPrefix(`/w`)
+      service: weighted
+      priority: 30
+  services:
+    a:
+      loadBalancer:
+        servers:
+          - url: "http://127.0.0.1:19001"
+    b:
+      loadBalancer:
+        servers:
+          - url: "http://127.0.0.1:19002"
+    weighted:
+      loadBalancer:
+        servers:
+          - url: "http://127.0.0.1:19001"
+            weight: 3
+          - url: "http://127.0.0.1:19002"
+            weight: 1
+  middlewares:
+    def:
+      headers:
+        customRequestHeaders:
+          X-Default: yes
+    strip:
+      stripPrefix:
+        prefixes: ["/api"]
+    h1:
+      headers:
+        customResponseHeaders:
+          X-One: one
+    h2:
+      headers:
+        customResponseHeaders:
+          X-Two: two

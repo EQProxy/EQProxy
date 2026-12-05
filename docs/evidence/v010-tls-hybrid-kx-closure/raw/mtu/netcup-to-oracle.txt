@@ -1,0 +1,11 @@
+== netcup -> oracle 64.181.243.113
+64.181.243.113 via 159.195.136.1 dev eth0 src 159.195.138.135 uid 0 
+    cache 
+2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc mq state UP mode DEFAULT group default qlen 1000
+-- TCP pmtu/mss of an established connection --
+mss:1448 pmtu:1500
+-- ping DF (blocked ICMP means no answer) --
+size=1200 fail
+size=1400 fail
+size=1472 fail
+size=1473 fail

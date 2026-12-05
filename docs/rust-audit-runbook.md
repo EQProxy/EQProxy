@@ -114,3 +114,12 @@ left as a permanent allow-list; a human must still review the diff.
 - `CONTRIBUTING.md`, “Audits”, is the published contributor-facing summary.
 - `.github/scripts/check-rust-audit-highs.py` documents the fingerprint/count
   contract and carries its own synthetic self-test.
+
+## Scope: vendored third-party source
+
+`vendor/` holds a pinned upstream crate with a reviewed one-field patch
+(ADR-0059). The gate runs the scan with `--exclude "vendor/*,vendor/**"`: those
+findings are upstream's code and the reviewed baseline fingerprints cannot
+describe them. This is scope, not suppression; every first-party path remains
+in scope and the vendored diff is reviewed in
+`vendor/quinn-proto/EQPROXY-PATCH.md`.

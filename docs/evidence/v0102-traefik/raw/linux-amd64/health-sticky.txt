@@ -1,0 +1,17 @@
+### amd64
+## weighted 400 requests (both healthy, no affinity)
+traefik A=300 B=100
+eqproxy A=300 B=100
+## health: A /health -> 503, wait until only B
+elapsed_s=1
+## health: EQProxy with A bad
+only_b=1 elapsed_s=2
+## restore A
+traefik A_returned=1 elapsed_s=1
+eqproxy A_returned=1 elapsed_s=0
+## sticky
+traefik first=A:/s cookie=eqstick=130046ee8ad2b4d8 repeat=A:/s,A:/s
+eqproxy first=A:/s cookie=eqstick=0 repeat=A:/s,A:/s
+## sticky failover (A bad for the cookie that points to A)
+traefik invalid/forced cookie -> B:/s eqstick=efb24d0a39839705; Path=/
+eqproxy invalid/forced cookie -> A:/s 

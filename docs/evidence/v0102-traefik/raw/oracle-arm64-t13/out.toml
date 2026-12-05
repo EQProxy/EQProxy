@@ -1,0 +1,21 @@
+# Generado por `eqproxy config import`.
+# Revise el informe de conversión antes de usarlo en producción.
+schema_version = 1
+
+[backend.traefik_xp]
+server = "172.17.0.5:18080"
+
+[listener.traefik_web]
+listen = "127.0.0.1:18085"
+mode = "http"
+[listener.traefik_web.default_response]
+status = 404
+content_type = "text/plain"
+body = ""
+
+[[listener.traefik_web.rules]]
+name = "xp_r0_1"
+use_backend = "traefik_xp"
+path_prefix = "/api"
+host = "xp.example"
+rewrite = { path_prefix_rewrite = "" }

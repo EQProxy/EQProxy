@@ -8,6 +8,7 @@ use std::time::Duration;
 use eqproxy_core::expectation::{IpBlock, RegexMatcher, StatusExpectation};
 use eqproxy_core::maps;
 use eqproxy_core::rules::{Rule, validate_header_value, validate_location};
+use eqproxy_core::tls_policy::{KxGroupName, PqMode, validate_groups};
 
 use crate::error::{ConfigError, Location};
 use crate::find_line;
@@ -16,8 +17,8 @@ use crate::schema::{
     MAX_ADMIN_ACL_UIDS, MAX_AUTH_USERS, MAX_ERROR_PAGE_BYTES, MAX_ERROR_PAGES,
     MAX_LOCAL_RESPONSE_BYTES, MAX_MAP_RELOAD_INTERVAL, MAX_METRICS_SERIES, MAX_QUEUE, MAX_RETRIES,
     MAX_RULES, MAX_SECTIONS, MAX_SERVER_MAXCONN, MAX_SERVER_PRIORITY, MAX_SERVER_WEIGHT,
-    MAX_SPLIT_TARGETS, MIN_ADMIN_TOKEN_BYTES, MIN_MAP_RELOAD_INTERVAL, RuleConfig, SCHEMA_VERSION,
-    TlsVersion,
+    MAX_SPLIT_TARGETS, MIN_ADMIN_TOKEN_BYTES, MIN_MAP_RELOAD_INTERVAL, PqcMode, RuleConfig,
+    SCHEMA_VERSION, TlsVersion,
 };
 
 /// Result of validating a full configuration.
@@ -2379,6 +2380,7 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
             example,
         });
     };
+    let mut kx_errors: Vec<ConfigError> = Vec::new();
     for (name, backend) in &config.backend {
         let section = format!("[backend.{name}]");
         let field = |suffix: &str| format!("backend.{name}.{suffix}");
@@ -2652,7 +2654,32 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
                 );
             }
 
-            if hc.kind == HealthCheckKind::Http {
+            if hc.kind == HealthCheckKind::Https {
+                if backend.tls.is_none() {
+                    err(
+                        field("health_check.type"),
+                        "type = \"https\" needs [backend.<name>.tls]: the check uses that TLS configuration (CA, SNI, key-exchange policy and client certificate)"
+                            .to_owned(),
+                        "add [backend.api.tls] with verify/ca_file/server_name, or use type = \"http\""
+                            .to_owned(),
+                        &section,
+                    );
+                }
+                for entry in backend.server_entries() {
+                    if let Ok(crate::schema::ServerTarget::Unix(_)) =
+                        crate::schema::parse_server_target(entry.addr)
+                    {
+                        err(
+                            field("health_check.type"),
+                            "type = \"https\" cannot probe a Unix-domain socket: TLS needs an IP or hostname"
+                                .to_owned(),
+                            "use type = \"http\" for this Unix backend".to_owned(),
+                            &section,
+                        );
+                    }
+                }
+            }
+            if hc.kind == HealthCheckKind::Http || hc.kind == HealthCheckKind::Https {
                 if let Err(cause) = StatusExpectation::parse(&hc.expect_status) {
                     err(
                         field("health_check.expect_status"),
@@ -2725,6 +2752,38 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
             for (cause, example) in alpn_problems(&tls.alpn) {
                 err(field("tls.alpn"), cause, example, &section);
             }
+            // Post-quantum key-exchange policy offered to the backend
+            // (`backend.*.tls.pqc`/`groups`): same names and coherence rules
+            // as the listener side.
+            kx_errors.extend(tls_kx_policy_errors(
+                &format!("backend.{name}.tls"),
+                tls.pqc,
+                tls.groups.as_deref(),
+                None,
+                &section,
+                source,
+                file,
+            ));
+            // mTLS egress (v0.10.x): a client identity needs both PEMs, and
+            // either one alone is a configuration error, never a silent
+            // half-identity.
+            match (&tls.client_cert, &tls.client_key) {
+                (Some(_), None) => err(
+                    field("tls.client_cert"),
+                    "client_cert needs client_key: both PEMs are required to present a client certificate"
+                        .to_owned(),
+                    "client_key = \"certs/client.key\"".to_owned(),
+                    &section,
+                ),
+                (None, Some(_)) => err(
+                    field("tls.client_key"),
+                    "client_key needs client_cert: both PEMs are required to present a client certificate"
+                        .to_owned(),
+                    "client_cert = \"certs/client.pem\"".to_owned(),
+                    &section,
+                ),
+                _ => {}
+            }
             // v0.7: `alpn = ["h2"]` on a backend is a real opt-in — the
             // dataplane speaks HTTP/2 to that backend (a `tcp` listener
             // relays bytes and ignores ALPN, as it always did).
@@ -2735,6 +2794,8 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
             }
         }
     }
+    drop(err);
+    result.errors.extend(kx_errors);
 }
 
 fn check_listener_tls(config: &Config, source: &str, file: &Path, result: &mut CheckResult) {
@@ -2747,6 +2808,7 @@ fn check_listener_tls(config: &Config, source: &str, file: &Path, result: &mut C
             example,
         });
     };
+    let mut kx_errors: Vec<ConfigError> = Vec::new();
     for (name, listener) in &config.listener {
         if let Some(tls) = &listener.tls {
             let section = format!("[listener.{name}]");
@@ -2776,6 +2838,18 @@ fn check_listener_tls(config: &Config, source: &str, file: &Path, result: &mut C
                     &section,
                 );
             }
+            // Post-quantum key-exchange policy (`tls.pqc`/`tls.groups`):
+            // names, duplicates and mode coherence are the same rules the
+            // dataplane enforces.
+            kx_errors.extend(tls_kx_policy_errors(
+                &format!("listener.{name}.tls"),
+                tls.pqc,
+                tls.groups.as_deref(),
+                tls.max_version,
+                &section,
+                source,
+                file,
+            ));
             // v0.7: a `mode = "http"` listener serves every ALPN protocol
             // it offers (`h2` terminates HTTP/2 and speaks HTTP/1.1 to the
             // backend; `http/1.1` terminates HTTP/1.1). Nothing to gate.
@@ -2823,6 +2897,79 @@ fn check_listener_tls(config: &Config, source: &str, file: &Path, result: &mut C
             }
         }
     }
+    drop(err);
+    result.errors.extend(kx_errors);
+}
+
+/// Builds the diagnostics of a `tls.pqc`/`tls.groups` pair on a listener or
+/// backend TLS section.
+///
+/// Names, duplicates and mode coherence are the same rules the dataplane
+/// enforces (`eqproxy_core::tls_policy`), so the gate cannot accept a policy
+/// the runtime would reject — and a `require` policy cannot be combined with
+/// a TLS 1.2 cap that would make the requirement unreachable (silently
+/// overriding the cap is not an option). Returns the errors instead of
+/// pushing them so a caller's own `err` closure keeps its borrow.
+#[allow(clippy::too_many_arguments)]
+fn tls_kx_policy_errors(
+    prefix: &str,
+    pqc: PqcMode,
+    groups: Option<&[String]>,
+    max: Option<TlsVersion>,
+    needle: &str,
+    source: &str,
+    file: &Path,
+) -> Vec<ConfigError> {
+    let location = || find_line(source, needle).map(|line| Location { line, column: None });
+    let mode = match pqc {
+        PqcMode::Off => PqMode::Off,
+        PqcMode::Prefer => PqMode::Prefer,
+        PqcMode::Require => PqMode::Require,
+    };
+    let field = |suffix: &str| format!("{prefix}.{suffix}");
+    let mut errors = Vec::new();
+    let mut parsed = Vec::new();
+    let mut names_ok = true;
+    if let Some(raw_groups) = groups {
+        for name in raw_groups {
+            match KxGroupName::parse(name) {
+                Ok(group) => parsed.push(group),
+                Err(cause) => {
+                    names_ok = false;
+                    errors.push(ConfigError {
+                        file: file.to_path_buf(),
+                        location: location(),
+                        field: Some(field("groups")),
+                        cause,
+                        example: "groups = [\"X25519MLKEM768\", \"X25519\", \"secp256r1\", \"secp384r1\"]"
+                            .to_owned(),
+                    });
+                }
+            }
+        }
+    }
+    if names_ok && let Err(cause) = validate_groups(mode, groups.map(|_| parsed.as_slice())) {
+        errors.push(ConfigError {
+            file: file.to_path_buf(),
+            location: location(),
+            field: Some(field("groups")),
+            cause,
+            example: "groups = [\"X25519MLKEM768\", \"X25519\"] with pqc = \"prefer\"".to_owned(),
+        });
+    }
+    if mode == PqMode::Require && max == Some(TlsVersion::V1_2) {
+        errors.push(ConfigError {
+            file: file.to_path_buf(),
+            location: location(),
+            field: Some(field("max_version")),
+            cause: "pqc = \"require\" accepts only the hybrid group, which exists in TLS 1.3 \
+                    only, but max_version = \"1.2\" caps the endpoint at TLS 1.2: no handshake \
+                    could ever satisfy both"
+                .to_owned(),
+            example: "max_version = \"1.3\" (or remove it), or use pqc = \"prefer\"".to_owned(),
+        });
+    }
+    errors
 }
 
 /// Problems of an error-page redirect target (`errorloc`, B-H16).
@@ -3630,6 +3777,202 @@ mod tests {
             }),
             "QUIC cannot run with max_version 1.2: {:?}",
             quic_cap.errors
+        );
+    }
+
+    #[test]
+    fn pqc_modes_and_group_lists_are_validated_on_listeners_and_backends() {
+        let listener = |extra: &str| {
+            format!(
+                "schema_version = 1\n[listener.web]\nlisten = \"127.0.0.1:8080\"\nmode = \"http\"\nbackend = \"api\"\n[listener.web.tls]\ncert = \"c.pem\"\nkey = \"k.pem\"\n{extra}[backend.api]\nserver = \"127.0.0.1:9000\"\n"
+            )
+        };
+        // The default (`prefer`, mode-default groups) and every coherent
+        // explicit combination are accepted.
+        for extra in [
+            "",
+            "pqc = \"prefer\"\n",
+            "pqc = \"prefer\"\ngroups = [\"X25519MLKEM768\", \"X25519\"]\n",
+            "pqc = \"off\"\n",
+            "pqc = \"off\"\ngroups = [\"X25519\", \"secp256r1\"]\n",
+            "pqc = \"require\"\n",
+            "pqc = \"require\"\ngroups = [\"X25519MLKEM768\"]\nmax_version = \"1.3\"\n",
+        ] {
+            let result = check_source(&listener(extra));
+            assert!(result.is_valid(), "{extra}: {:?}", result.errors);
+        }
+        let field_errors = |result: &CheckResult, field: &str| {
+            result
+                .errors
+                .iter()
+                .filter(|error| error.field.as_deref() == Some(field))
+                .map(|error| error.cause.clone())
+                .collect::<Vec<_>>()
+        };
+        // require + 1.2 cap: unreachable requirement, rejected with the
+        // field that contradicts it.
+        let capped = check_source(&listener("pqc = \"require\"\nmax_version = \"1.2\"\n"));
+        let causes = field_errors(&capped, "listener.web.tls.max_version");
+        assert!(
+            causes.iter().any(|cause| cause.contains("TLS 1.3")),
+            "require + max 1.2 must be rejected: {causes:?}"
+        );
+        // require cannot keep a classical fallback in the list.
+        let classical = check_source(&listener(
+            "pqc = \"require\"\ngroups = [\"X25519MLKEM768\", \"X25519\"]\n",
+        ));
+        assert!(
+            field_errors(&classical, "listener.web.tls.groups")
+                .iter()
+                .any(|cause| cause.contains("only the hybrid group")),
+            "{:?}",
+            classical.errors
+        );
+        // prefer needs the hybrid group and a classical fallback.
+        let no_hybrid = check_source(&listener("pqc = \"prefer\"\ngroups = [\"X25519\"]\n"));
+        assert!(
+            field_errors(&no_hybrid, "listener.web.tls.groups")
+                .iter()
+                .any(|cause| cause.contains("needs the hybrid group")),
+            "{:?}",
+            no_hybrid.errors
+        );
+        let no_fallback = check_source(&listener(
+            "pqc = \"prefer\"\ngroups = [\"X25519MLKEM768\"]\n",
+        ));
+        assert!(
+            field_errors(&no_fallback, "listener.web.tls.groups")
+                .iter()
+                .any(|cause| cause.contains("classical fallback")),
+            "{:?}",
+            no_fallback.errors
+        );
+        // off cannot offer the hybrid group at all.
+        let off_hybrid = check_source(&listener("pqc = \"off\"\ngroups = [\"X25519MLKEM768\"]\n"));
+        assert!(
+            field_errors(&off_hybrid, "listener.web.tls.groups")
+                .iter()
+                .any(|cause| cause.contains("cannot offer the hybrid group")),
+            "{:?}",
+            off_hybrid.errors
+        );
+        // Unknown names, duplicates and an explicitly empty list are errors,
+        // never silently dropped.
+        let unknown = check_source(&listener(
+            "pqc = \"prefer\"\ngroups = [\"SecP256r1MLKEM768\"]\n",
+        ));
+        assert!(
+            field_errors(&unknown, "listener.web.tls.groups")
+                .iter()
+                .any(|cause| cause.contains("not a supported key-exchange group")),
+            "{:?}",
+            unknown.errors
+        );
+        let duplicate = check_source(&listener(
+            "pqc = \"prefer\"\ngroups = [\"X25519MLKEM768\", \"X25519\", \"X25519\"]\n",
+        ));
+        assert!(
+            field_errors(&duplicate, "listener.web.tls.groups")
+                .iter()
+                .any(|cause| cause.contains("more than once")),
+            "{:?}",
+            duplicate.errors
+        );
+        let empty = check_source(&listener("pqc = \"prefer\"\ngroups = []\n"));
+        assert!(
+            field_errors(&empty, "listener.web.tls.groups")
+                .iter()
+                .any(|cause| cause.contains("groups is empty")),
+            "{:?}",
+            empty.errors
+        );
+    }
+
+    #[test]
+    fn backend_client_identity_and_https_health_are_validated() {
+        let base = |extra_tls: &str, health: &str| {
+            format!(
+                "schema_version = 1\n[backend.api]\nserver = \"127.0.0.1:9000\"\n[backend.api.tls]\nverify = true\n{extra_tls}\n[backend.api.health_check]\n{health}"
+            )
+        };
+        let fields = |result: &CheckResult| {
+            result
+                .errors
+                .iter()
+                .filter_map(|error| error.field.clone())
+                .collect::<Vec<_>>()
+        };
+
+        // Both PEMs or neither: a half identity is an error with its field.
+        let only_cert = check_source(&base("client_cert = \"c.pem\"", "type = \"tcp\""));
+        assert!(
+            fields(&only_cert)
+                .iter()
+                .any(|field| field == "backend.api.tls.client_cert"),
+            "{:?}",
+            only_cert.errors
+        );
+        let only_key = check_source(&base("client_key = \"k.pem\"", "type = \"tcp\""));
+        assert!(
+            fields(&only_key)
+                .iter()
+                .any(|field| field == "backend.api.tls.client_key"),
+            "{:?}",
+            only_key.errors
+        );
+        let pair = check_source(&base(
+            "client_cert = \"c.pem\"\nclient_key = \"k.pem\"",
+            "type = \"tcp\"",
+        ));
+        assert!(pair.is_valid(), "{:?}", pair.errors);
+
+        // `https` needs the backend TLS section...
+        let no_tls = check_source(
+            "schema_version = 1\n[backend.api]\nserver = \"127.0.0.1:9000\"\n[backend.api.health_check]\ntype = \"https\"\n",
+        );
+        assert!(
+            fields(&no_tls)
+                .iter()
+                .any(|field| field == "backend.api.health_check.type"),
+            "{:?}",
+            no_tls.errors
+        );
+        // ... and cannot probe a Unix socket.
+        let unix_backend = check_source(
+            "schema_version = 1\n[backend.api]\nserver = \"unix:/run/app.sock\"\n[backend.api.tls]\nverify = true\n[backend.api.health_check]\ntype = \"https\"\n",
+        );
+        assert!(
+            fields(&unix_backend)
+                .iter()
+                .any(|field| field == "backend.api.health_check.type"),
+            "{:?}",
+            unix_backend.errors
+        );
+        // A TCP backend with TLS and an https check is valid.
+        let ok = check_source(&base(
+            "",
+            "type = \"https\"\nhttp_path = \"/healthz\"\nexpect_status = \"200-299\"",
+        ));
+        assert!(ok.is_valid(), "{:?}", ok.errors);
+    }
+
+    #[test]
+    fn backend_pqc_policy_uses_the_same_rules_and_field_path() {
+        let base = "schema_version = 1\n[backend.api]\nserver = \"127.0.0.1:9000\"\n[backend.api.tls]\nverify = true\n";
+        let valid = check_source(&format!(
+            "{base}pqc = \"require\"\ngroups = [\"X25519MLKEM768\"]\n"
+        ));
+        assert!(valid.is_valid(), "errors: {:?}", valid.errors);
+        let invalid = check_source(&format!(
+            "{base}pqc = \"require\"\ngroups = [\"X25519MLKEM768\", \"X25519\"]\n"
+        ));
+        assert!(
+            invalid.errors.iter().any(|error| {
+                error.field.as_deref() == Some("backend.api.tls.groups")
+                    && error.cause.contains("only the hybrid group")
+            }),
+            "backend field path and rule: {:?}",
+            invalid.errors
         );
     }
 

@@ -1,0 +1,27 @@
+{
+	email ops@example.com
+	admin off
+	auto_https off
+	servers {
+		protocols h1 h2
+		0rtt off
+		max_header_size 1MB
+	}
+}
+
+http://example.test:18080 {
+	reverse_proxy 127.0.0.1:9000
+}
+
+:18081 {
+	redir https://{http.request.hostport}/x
+}
+
+:18082 {
+	header X-Host {http.request.host}
+	reverse_proxy 127.0.0.1:9001
+}
+
+:18083 {
+	redir https://x{http.request.uri.path}
+}

@@ -1,0 +1,83 @@
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded cranelift-assembler-x64 v0.137.4
+  Downloaded cranelift-bitset v0.137.4
+  Downloaded cranelift-control v0.137.4
+  Downloaded cranelift-native v0.137.4
+  Downloaded cranelift-codegen-shared v0.137.4
+  Downloaded cranelift-frontend v0.137.4
+  Downloaded cranelift-bforest v0.137.4
+  Downloaded cranelift-entity v0.137.4
+  Downloaded cranelift-srcgen v0.137.4
+  Downloaded pulley-macros v50.0.4
+  Downloaded cranelift-assembler-x64-meta v0.137.4
+  Downloaded cranelift-isle v0.137.4
+  Downloaded cranelift-codegen-meta v0.137.4
+  Downloaded pulley-interpreter v50.0.4
+  Downloaded wasmtime-internal-fiber v50.0.4
+  Downloaded cranelift-codegen v0.137.4
+  Downloaded wasmtime-internal-component-util v50.0.4
+  Downloaded wasmtime-internal-core v50.0.4
+  Downloaded wasmtime-internal-jit-debug v50.0.4
+  Downloaded wasmtime-internal-unwinder v50.0.4
+  Downloaded wasmtime-internal-jit-icache-coherence v50.0.4
+  Downloaded wasmtime-internal-versioned-export-macros v50.0.4
+  Downloaded wasmtime-internal-cranelift v50.0.4
+  Downloaded wasmtime-environ v50.0.4
+  Downloaded wasmtime v50.0.4
+   Compiling wasmtime-internal-core v50.0.4
+   Compiling cranelift-srcgen v0.137.4
+   Compiling pulley-macros v50.0.4
+   Compiling cranelift-assembler-x64-meta v0.137.4
+   Compiling cranelift-isle v0.137.4
+   Compiling cranelift-codegen-shared v0.137.4
+   Compiling cranelift-bitset v0.137.4
+   Compiling cranelift-entity v0.137.4
+   Compiling pulley-interpreter v50.0.4
+   Compiling cranelift-bforest v0.137.4
+   Compiling cranelift-control v0.137.4
+   Compiling cranelift-assembler-x64 v0.137.4
+   Compiling cranelift-codegen-meta v0.137.4
+   Compiling wasmtime-internal-versioned-export-macros v50.0.4
+   Compiling wasmtime-internal-component-util v50.0.4
+   Compiling wasmtime-internal-unwinder v50.0.4
+   Compiling wasmtime-environ v50.0.4
+   Compiling cranelift-codegen v0.137.4
+   Compiling wasmtime-internal-cranelift v50.0.4
+   Compiling wasmtime v50.0.4
+   Compiling wasmtime-internal-jit-icache-coherence v50.0.4
+   Compiling cranelift-native v0.137.4
+   Compiling cranelift-frontend v0.137.4
+   Compiling eqproxy-net v0.10.1 (/home/ubuntu/eqproxy-kx/eqproxy-net)
+   Compiling eqproxy-cli v0.10.1 (/home/ubuntu/eqproxy-kx/eqproxy-cli)
+    Finished `release` profile [optimized] target(s) in 2m 02s
+     Running tests/e2e_tls_hybrid.rs (target/release/build/eqproxy-cli/5751f5d665314f19/out/e2e_tls_hybrid-5751f5d665314f19)
+
+running 24 tests
+test client_offer_order_and_require_select_the_expected_group ... ok
+test concurrent_quic_handshakes_are_attributed_per_connection ... ok
+test container_image_tls_scope_journeys ... ignored, container image journeys: run on the host with the image running
+test cross_host_wan_hybrid_handshake_and_request ... ignored, WAN evidence: run on an authorized host with EQPROXY_WAN_PEER/SNI/CA
+test cross_host_wan_quic_http3_hybrid_and_policy ... ignored, WAN QUIC evidence: needs EQPROXY_WAN_QUIC and the remote listener
+test egress_certificate_verification_still_fails_closed_under_the_policy ... ok
+test egress_mtls_backend_rejects_a_client_without_a_certificate ... ok
+test egress_mtls_presents_the_configured_client_certificate ... ok
+test egress_policy_selects_the_documented_group_and_keeps_verification ... ok
+test egress_pool_reuses_a_clean_connection_without_a_new_handshake ... ok
+test handshake_latency_classic_vs_hybrid ... ignored, performance measurement: run explicitly with --ignored --nocapture
+test http2_over_a_hybrid_handshake_answers_a_real_request ... ok
+test https_health_check_probes_tls_and_marks_the_backend_down ... ok
+test invalid_policy_is_rejected_by_config_validate_and_by_run ... ok
+test metrics_and_status_report_the_negotiated_facts ... ok
+test no_0rtt_is_negotiated_on_tcp_or_quic ... ok
+test quic_handshake_latency_classic_vs_hybrid ... ignored, performance measurement: run explicitly with --ignored --nocapture
+test quic_http3_matrix_accepts_or_refuses_the_offered_group_per_policy ... ok
+test reload_applies_a_new_policy_to_tcp_and_quic_without_restart ... ok
+test reload_does_not_reuse_a_pooled_egress_connection ... ok
+test session_resumption_under_require_keeps_the_hybrid_group ... ok
+test tcp_matrix_negotiates_the_documented_group_per_policy ... ok
+test ticket_resumption_respects_the_current_policy_and_tls12_is_unknown ... ok
+test tls12_stays_available_under_prefer_and_is_refused_by_require ... ok
+
+test result: ok. 19 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out; finished in 10.99s
+

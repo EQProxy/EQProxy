@@ -1,0 +1,8 @@
+HTTP/1.1 302 Found
+Location: https://c12.example:55085/x
+Server: Caddy
+Date: Sat, 05 Dec 2026 01:46:43 GMT
+Content-Length: 0
+Connection: close
+
+

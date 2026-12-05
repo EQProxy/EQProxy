@@ -32,6 +32,7 @@ use eqproxy_core::Shutdown;
 use eqproxy_core::expectation::{RegexMatcher, StatusExpectation};
 
 use crate::balancer::{Balancer, Endpoint};
+use crate::tls::ClientTls;
 
 /// Maximum bytes read from a health-check response (head + body).
 pub const MAX_CHECK_RESPONSE_BYTES: usize = 64 * 1024;
@@ -68,7 +69,7 @@ pub enum CheckKind {
     Http(HttpCheck),
 }
 
-/// Parameters of a health check (B11 + B-H6).
+/// Parameters of a health check (B11 + B-H6 + HTTPS).
 #[derive(Debug, Clone)]
 pub struct HealthCheck {
     /// Interval between check cycles.
@@ -77,6 +78,10 @@ pub struct HealthCheck {
     pub timeout: Duration,
     /// What to do per attempt.
     pub kind: CheckKind,
+    /// TLS client for an HTTP check over TLS (`type = "https"`). `None` keeps
+    /// the plaintext behaviour; `Some` also reuses the backend's key-exchange
+    /// policy, CA, SNI and client certificate.
+    pub tls: Option<ClientTls>,
     /// Passive detection (B-N10): live-traffic verdicts also feed the
     /// `fall`/`rise` machine — connect-phase failures and HTTP 5xx
     /// responses count as failures, other completed exchanges as success.
@@ -91,8 +96,18 @@ impl HealthCheck {
             interval,
             timeout,
             kind: CheckKind::Tcp,
+            tls: None,
             passive: false,
         }
+    }
+
+    /// Makes an HTTP check run over TLS with `tls` as the client (the
+    /// backend's own TLS configuration). A TCP-only check ignores it; the
+    /// configuration gate only accepts it for `type = "https"`.
+    #[must_use]
+    pub fn with_tls(mut self, tls: ClientTls) -> Self {
+        self.tls = Some(tls);
+        self
     }
 
     /// Enables the HTTP check with `expect` matching (B-H6).
@@ -142,11 +157,28 @@ impl<T: AsyncRead + AsyncWrite + Send + Unpin> CheckStream for T {}
 async fn connect(
     endpoint: &Endpoint,
     source: Option<IpAddr>,
+    tls: Option<&ClientTls>,
 ) -> std::io::Result<Box<dyn CheckStream>> {
     match endpoint {
-        Endpoint::Tcp(addr) => tcp_connect(*addr, source)
-            .await
-            .map(|stream| Box::new(stream) as Box<dyn CheckStream>),
+        Endpoint::Tcp(addr) => {
+            let stream = tcp_connect(*addr, source).await?;
+            let Some(client_tls) = tls else {
+                return Ok(Box::new(stream) as Box<dyn CheckStream>);
+            };
+            let name = crate::tls::server_name_for(client_tls, *addr);
+            let stream = client_tls
+                .connector
+                .connect(name, stream)
+                .await
+                .map_err(std::io::Error::other)?;
+            Ok(Box::new(stream) as Box<dyn CheckStream>)
+        }
+        // The configuration gate refuses `type = "https"` on a Unix socket;
+        // reaching this means a config that bypassed it, so fail the attempt
+        // explicitly instead of silently probing plaintext.
+        Endpoint::Unix(_) if tls.is_some() => Err(std::io::Error::other(
+            "an HTTPS health check cannot probe a Unix-domain socket",
+        )),
         Endpoint::Unix(path) => UnixStream::connect(path.as_path())
             .await
             .map(|stream| Box::new(stream) as Box<dyn CheckStream>),
@@ -170,9 +202,10 @@ async fn tcp_connect(addr: SocketAddr, source: Option<IpAddr>) -> std::io::Resul
 
 async fn check_one(balancer: Arc<Balancer>, addr: Endpoint, check: HealthCheck) {
     let source = balancer.source_of(&addr);
+    let tls = check.tls.as_ref();
     let ok = match &check.kind {
-        CheckKind::Tcp => tcp_ok(&addr, source, check.timeout).await,
-        CheckKind::Http(http) => http_ok_from(&addr, source, http, check.timeout).await,
+        CheckKind::Tcp => tcp_ok(&addr, source, tls, check.timeout).await,
+        CheckKind::Http(http) => http_ok_from(&addr, source, tls, http, check.timeout).await,
     };
     if ok {
         balancer.report_ok(&addr);
@@ -183,32 +216,44 @@ async fn check_one(balancer: Arc<Balancer>, addr: Endpoint, check: HealthCheck) 
 
 /// Connect attempt (B11): TCP connect (with the optional source bind), or a
 /// Unix socket connect.
-async fn tcp_ok(addr: &Endpoint, source: Option<IpAddr>, timeout: Duration) -> bool {
+async fn tcp_ok(
+    addr: &Endpoint,
+    source: Option<IpAddr>,
+    tls: Option<&ClientTls>,
+    timeout: Duration,
+) -> bool {
     matches!(
-        tokio::time::timeout(timeout, connect(addr, source)).await,
+        tokio::time::timeout(timeout, connect(addr, source, tls)).await,
         Ok(Ok(_))
     )
 }
 
 /// HTTP attempt with `expect` matching (B-H6): one real exchange.
 pub async fn http_ok(addr: &Endpoint, http: &HttpCheck, timeout: Duration) -> bool {
-    http_ok_from(addr, None, http, timeout).await
+    http_ok_from(addr, None, None, http, timeout).await
 }
 
-/// [`http_ok`] for a server with a configured `source` bind (ADR-0043).
+/// [`http_ok`] for a server with a configured `source` bind (ADR-0043) and an
+/// optional TLS client (a check over TLS performs a real handshake first).
 async fn http_ok_from(
     addr: &Endpoint,
     source: Option<IpAddr>,
+    tls: Option<&ClientTls>,
     http: &HttpCheck,
     timeout: Duration,
 ) -> bool {
-    tokio::time::timeout(timeout, http_exchange(addr, source, http))
+    tokio::time::timeout(timeout, http_exchange(addr, source, tls, http))
         .await
         .unwrap_or_default()
 }
 
-async fn http_exchange(addr: &Endpoint, source: Option<IpAddr>, http: &HttpCheck) -> bool {
-    let Ok(mut stream) = connect(addr, source).await else {
+async fn http_exchange(
+    addr: &Endpoint,
+    source: Option<IpAddr>,
+    tls: Option<&ClientTls>,
+    http: &HttpCheck,
+) -> bool {
+    let Ok(mut stream) = connect(addr, source, tls).await else {
         return false;
     };
     let host = http.host.clone().unwrap_or_else(|| match addr {
@@ -504,12 +549,12 @@ mod tests {
         let addr = listener.local_addr().expect("addr");
         let endpoint = endpoint(addr);
         assert!(
-            tcp_ok(&endpoint, None, Duration::from_secs(2)).await,
+            tcp_ok(&endpoint, None, None, Duration::from_secs(2)).await,
             "the plain check reaches the listener"
         );
         let mismatched: IpAddr = "::1".parse().expect("v6 loopback");
         assert!(
-            !tcp_ok(&endpoint, Some(mismatched), Duration::from_secs(2)).await,
+            !tcp_ok(&endpoint, Some(mismatched), None, Duration::from_secs(2)).await,
             "the check must dial from the configured source, not the default"
         );
     }

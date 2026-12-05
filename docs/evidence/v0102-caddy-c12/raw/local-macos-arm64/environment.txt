@@ -1,0 +1,9 @@
+--- eqproxy
+eqproxy 0.10.1
+sha256 a53e914a2e2998d8115c21893342240943d4fbd7692cf6c8926855b415e721dd
+--- host
+Darwin 25.5.0
+arm64
+--- caddy
+v2.11.9 h1:bhZtcRKQOq0fuLvEgCdPYvUxXyGn9kzjG4lh2332DTE=
+sha256 151fe2febcc0e7baf8a88d2e206953b813975aca3b0e35dd5573d826972caecd

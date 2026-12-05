@@ -1,0 +1,306 @@
+
+
+## Overview
+
+                   │              Analyzed Image               
+───────────────────┼───────────────────────────────────────────
+ Target            │  local://eqproxy-tls-hybrid:before-repin  
+   digest          │  a87a258a8d78                             
+   platform        │ linux/amd64                               
+   vulnerabilities │    0C    27H    20M     4L                
+   size            │ 21 MB                                     
+   packages        │ 36                                        
+
+
+## Packages and Vulnerabilities
+
+   0C     9H     4M     0L  openssl-4.0-libcrypto 4.0.3-r8
+pkg:apk/wolfi/openssl-4.0-libcrypto@4.0.3-r8?os_name=wolfi&os_version=rolling
+
+    ✗ HIGH CVE-2026-95691
+      https://scout.docker.com/v/CVE-2026-95691?s=chainguard&n=openssl-4.0-libcrypto&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ HIGH CVE-2026-107493
+      https://scout.docker.com/v/CVE-2026-107493?s=chainguard&n=openssl-4.0-libcrypto&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ HIGH CVE-2026-95692
+      https://scout.docker.com/v/CVE-2026-95692?s=chainguard&n=openssl-4.0-libcrypto&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ HIGH CVE-2026-88823
+      https://scout.docker.com/v/CVE-2026-88823?s=chainguard&n=openssl-4.0-libcrypto&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ HIGH CVE-2026-84786
+      https://scout.docker.com/v/CVE-2026-84786?s=chainguard&n=openssl-4.0-libcrypto&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ HIGH CVE-2026-124709
+      https://scout.docker.com/v/CVE-2026-124709?s=chainguard&n=openssl-4.0-libcrypto&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ HIGH CVE-2026-121482
+      https://scout.docker.com/v/CVE-2026-121482?s=chainguard&n=openssl-4.0-libcrypto&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ HIGH CVE-2026-107496
+      https://scout.docker.com/v/CVE-2026-107496?s=chainguard&n=openssl-4.0-libcrypto&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ HIGH CVE-2026-107494
+      https://scout.docker.com/v/CVE-2026-107494?s=chainguard&n=openssl-4.0-libcrypto&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ MEDIUM CVE-2026-88822
+      https://scout.docker.com/v/CVE-2026-88822?s=chainguard&n=openssl-4.0-libcrypto&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ MEDIUM CVE-2026-121481
+      https://scout.docker.com/v/CVE-2026-121481?s=chainguard&n=openssl-4.0-libcrypto&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ MEDIUM CVE-2026-95690
+      https://scout.docker.com/v/CVE-2026-95690?s=chainguard&n=openssl-4.0-libcrypto&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ MEDIUM CVE-2026-35190
+      https://scout.docker.com/v/CVE-2026-35190?s=chainguard&n=openssl-4.0-libcrypto&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+
+   0C     9H     4M     0L  openssl-4.0-libssl 4.0.3-r8
+pkg:apk/wolfi/openssl-4.0-libssl@4.0.3-r8?os_name=wolfi&os_version=rolling
+
+    ✗ HIGH CVE-2026-95691
+      https://scout.docker.com/v/CVE-2026-95691?s=chainguard&n=openssl-4.0-libssl&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ HIGH CVE-2026-107493
+      https://scout.docker.com/v/CVE-2026-107493?s=chainguard&n=openssl-4.0-libssl&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ HIGH CVE-2026-95692
+      https://scout.docker.com/v/CVE-2026-95692?s=chainguard&n=openssl-4.0-libssl&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ HIGH CVE-2026-88823
+      https://scout.docker.com/v/CVE-2026-88823?s=chainguard&n=openssl-4.0-libssl&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ HIGH CVE-2026-84786
+      https://scout.docker.com/v/CVE-2026-84786?s=chainguard&n=openssl-4.0-libssl&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ HIGH CVE-2026-124709
+      https://scout.docker.com/v/CVE-2026-124709?s=chainguard&n=openssl-4.0-libssl&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ HIGH CVE-2026-121482
+      https://scout.docker.com/v/CVE-2026-121482?s=chainguard&n=openssl-4.0-libssl&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ HIGH CVE-2026-107496
+      https://scout.docker.com/v/CVE-2026-107496?s=chainguard&n=openssl-4.0-libssl&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ HIGH CVE-2026-107494
+      https://scout.docker.com/v/CVE-2026-107494?s=chainguard&n=openssl-4.0-libssl&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ MEDIUM CVE-2026-88822
+      https://scout.docker.com/v/CVE-2026-88822?s=chainguard&n=openssl-4.0-libssl&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ MEDIUM CVE-2026-121481
+      https://scout.docker.com/v/CVE-2026-121481?s=chainguard&n=openssl-4.0-libssl&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ MEDIUM CVE-2026-95690
+      https://scout.docker.com/v/CVE-2026-95690?s=chainguard&n=openssl-4.0-libssl&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ MEDIUM CVE-2026-35190
+      https://scout.docker.com/v/CVE-2026-35190?s=chainguard&n=openssl-4.0-libssl&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+
+   0C     9H     4M     0L  openssl-4.0 4.0.3-r8
+pkg:apk/wolfi/openssl-4.0@4.0.3-r8?os_name=wolfi&os_version=rolling
+
+    ✗ HIGH CVE-2026-95691
+      https://scout.docker.com/v/CVE-2026-95691?s=chainguard&n=openssl-4.0&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ HIGH CVE-2026-107493
+      https://scout.docker.com/v/CVE-2026-107493?s=chainguard&n=openssl-4.0&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ HIGH CVE-2026-95692
+      https://scout.docker.com/v/CVE-2026-95692?s=chainguard&n=openssl-4.0&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ HIGH CVE-2026-88823
+      https://scout.docker.com/v/CVE-2026-88823?s=chainguard&n=openssl-4.0&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ HIGH CVE-2026-84786
+      https://scout.docker.com/v/CVE-2026-84786?s=chainguard&n=openssl-4.0&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ HIGH CVE-2026-124709
+      https://scout.docker.com/v/CVE-2026-124709?s=chainguard&n=openssl-4.0&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ HIGH CVE-2026-121482
+      https://scout.docker.com/v/CVE-2026-121482?s=chainguard&n=openssl-4.0&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ HIGH CVE-2026-107496
+      https://scout.docker.com/v/CVE-2026-107496?s=chainguard&n=openssl-4.0&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ HIGH CVE-2026-107494
+      https://scout.docker.com/v/CVE-2026-107494?s=chainguard&n=openssl-4.0&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ MEDIUM CVE-2026-88822
+      https://scout.docker.com/v/CVE-2026-88822?s=chainguard&n=openssl-4.0&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ MEDIUM CVE-2026-121481
+      https://scout.docker.com/v/CVE-2026-121481?s=chainguard&n=openssl-4.0&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ MEDIUM CVE-2026-95690
+      https://scout.docker.com/v/CVE-2026-95690?s=chainguard&n=openssl-4.0&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+    ✗ MEDIUM CVE-2026-35190
+      https://scout.docker.com/v/CVE-2026-35190?s=chainguard&n=openssl-4.0&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C4.0.4-r0
+      Affected range : <4.0.4-r0 
+      Fixed version  : 4.0.4-r0  
+    
+
+   0C     0H     2M     1L  ld-linux-2.44 2.44-r21
+pkg:apk/wolfi/ld-linux-2.44@2.44-r21?os_name=wolfi&os_version=rolling
+
+    ✗ MEDIUM CVE-2026-124024
+      https://scout.docker.com/v/CVE-2026-124024?s=chainguard&n=ld-linux-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r30
+      Affected range : <2.44-r30 
+      Fixed version  : 2.44-r30  
+    
+    ✗ MEDIUM CVE-2026-121758
+      https://scout.docker.com/v/CVE-2026-121758?s=chainguard&n=ld-linux-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r23
+      Affected range : <2.44-r23 
+      Fixed version  : 2.44-r23  
+    
+    ✗ LOW CVE-2026-126765
+      https://scout.docker.com/v/CVE-2026-126765?s=chainguard&n=ld-linux-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r26
+      Affected range : <2.44-r26 
+      Fixed version  : 2.44-r26  
+    
+
+   0C     0H     2M     1L  libcrypt1-2.44 2.44-r21
+pkg:apk/wolfi/libcrypt1-2.44@2.44-r21?os_name=wolfi&os_version=rolling
+
+    ✗ MEDIUM CVE-2026-124024
+      https://scout.docker.com/v/CVE-2026-124024?s=chainguard&n=libcrypt1-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r30
+      Affected range : <2.44-r30 
+      Fixed version  : 2.44-r30  
+    
+    ✗ MEDIUM CVE-2026-121758
+      https://scout.docker.com/v/CVE-2026-121758?s=chainguard&n=libcrypt1-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r23
+      Affected range : <2.44-r23 
+      Fixed version  : 2.44-r23  
+    
+    ✗ LOW CVE-2026-126765
+      https://scout.docker.com/v/CVE-2026-126765?s=chainguard&n=libcrypt1-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r26
+      Affected range : <2.44-r26 
+      Fixed version  : 2.44-r26  
+    
+
+   0C     0H     2M     1L  glibc-2.44-locale-posix 2.44-r21
+pkg:apk/wolfi/glibc-2.44-locale-posix@2.44-r21?os_name=wolfi&os_version=rolling
+
+    ✗ MEDIUM CVE-2026-124024
+      https://scout.docker.com/v/CVE-2026-124024?s=chainguard&n=glibc-2.44-locale-posix&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r30
+      Affected range : <2.44-r30 
+      Fixed version  : 2.44-r30  
+    
+    ✗ MEDIUM CVE-2026-121758
+      https://scout.docker.com/v/CVE-2026-121758?s=chainguard&n=glibc-2.44-locale-posix&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r23
+      Affected range : <2.44-r23 
+      Fixed version  : 2.44-r23  
+    
+    ✗ LOW CVE-2026-126765
+      https://scout.docker.com/v/CVE-2026-126765?s=chainguard&n=glibc-2.44-locale-posix&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r26
+      Affected range : <2.44-r26 
+      Fixed version  : 2.44-r26  
+    
+
+   0C     0H     2M     1L  glibc-2.44 2.44-r21
+pkg:apk/wolfi/glibc-2.44@2.44-r21?os_name=wolfi&os_version=rolling
+
+    ✗ MEDIUM CVE-2026-124024
+      https://scout.docker.com/v/CVE-2026-124024?s=chainguard&n=glibc-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r30
+      Affected range : <2.44-r30 
+      Fixed version  : 2.44-r30  
+    
+    ✗ MEDIUM CVE-2026-121758
+      https://scout.docker.com/v/CVE-2026-121758?s=chainguard&n=glibc-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r23
+      Affected range : <2.44-r23 
+      Fixed version  : 2.44-r23  
+    
+    ✗ LOW CVE-2026-126765
+      https://scout.docker.com/v/CVE-2026-126765?s=chainguard&n=glibc-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r26
+      Affected range : <2.44-r26 
+      Fixed version  : 2.44-r26  
+    
+
+
+51 vulnerabilities found in 7 packages
+  CRITICAL  0  
+  HIGH      27 
+  MEDIUM    20 
+  LOW       4  
+

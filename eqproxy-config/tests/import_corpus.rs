@@ -321,6 +321,9 @@ fn nginx_include_corpus_keeps_every_vhost_in_glob_order() {
     let text = std::fs::read_to_string(&path).expect("read include corpus");
     let options = import::ImportOptions {
         include_root: Some(&root),
+        traefik_static: None,
+        traefik_docker: None,
+        traefik_file: None,
     };
     let outcome = import::convert_with_options(Source::Nginx, &text, options)
         .expect("the include corpus must convert");
@@ -812,6 +815,9 @@ fn nginx_include_corpus_cycle_fails_with_an_actionable_chain() {
         &text,
         import::ImportOptions {
             include_root: Some(&root),
+            traefik_static: None,
+            traefik_docker: None,
+            traefik_file: None,
         },
     )
     .expect_err("the cycle corpus must be rejected");

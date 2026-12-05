@@ -36,7 +36,7 @@ use eqproxy_net::admin::{
 };
 use eqproxy_net::health::HealthCheck;
 use eqproxy_net::proxy::SwapRequest;
-use eqproxy_net::tls::{self, TlsVersion};
+use eqproxy_net::tls::{self, KxPolicy, TlsVersion};
 use eqproxy_net::{
     AdminEndpoint, AdminState, ListenerInfo, ProxyMode, ProxyProtocolMode, ResolvedAdmin,
     ResolvedBackend, ResolvedListener, ResolvedServer, UnixSocketOptions, bind,
@@ -199,7 +199,10 @@ enum ConfigCommand {
     /// 1 = the source could not be read or produced an invalid configuration
     Import {
         /// Source dialect; omit to detect it from the file
-        #[arg(long, value_name = "nginx|haproxy|ingress|envoy|caddy")]
+        #[arg(
+            long,
+            value_name = "nginx|haproxy|ingress|envoy|caddy|traefik|traefik-labels"
+        )]
         from: Option<String>,
         /// Source file (reference-proxy configuration)
         #[arg(long)]
@@ -215,6 +218,17 @@ enum ConfigCommand {
         /// Without this flag, `include` is reported for manual review.
         #[arg(long, value_name = "DIR")]
         include_root: Option<PathBuf>,
+        /// Traefik static configuration (YAML/TOML/JSON with `entryPoints`).
+        /// Required to derive listener addresses for `--from traefik` and
+        /// `--from traefik-labels`; providers are not started.
+        #[arg(long = "static", value_name = "FILE")]
+        static_config: Option<PathBuf>,
+        /// Docker inspect dump for `@docker` references (with `--from traefik`)
+        #[arg(long, value_name = "FILE")]
+        labels: Option<PathBuf>,
+        /// Dynamic file for `@file` references (with `--from traefik-labels`)
+        #[arg(long, value_name = "FILE")]
+        file: Option<PathBuf>,
     },
 }
 
@@ -274,12 +288,18 @@ async fn config_command(command: ConfigCommand) -> u8 {
             output,
             report,
             include_root,
+            static_config,
+            labels,
+            file,
         } => import(
             from.as_deref(),
             &input,
             &output,
             report.as_deref(),
             include_root.as_deref(),
+            static_config.as_deref(),
+            labels.as_deref(),
+            file.as_deref(),
         ),
     }
 }
@@ -1246,12 +1266,17 @@ fn absolute_base(path: &Path) -> PathBuf {
 /// converted with less security than the source declared (the report names
 /// it); 1 = unreadable source, failed conversion or unwritable destination,
 /// and then nothing is written.
+#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments)]
 fn import(
     from: Option<&str>,
     input: &Path,
     output: &Path,
     report_path: Option<&Path>,
     include_root: Option<&Path>,
+    static_path: Option<&Path>,
+    labels_path: Option<&Path>,
+    file_path: Option<&Path>,
 ) -> u8 {
     let text = match std::fs::read_to_string(input) {
         Ok(text) => text,
@@ -1260,13 +1285,43 @@ fn import(
             return 1;
         }
     };
+    let read_optional = |path: Option<&Path>, what: &str| -> Option<String> {
+        path.and_then(|path| match std::fs::read_to_string(path) {
+            Ok(text) => Some(text),
+            Err(e) => {
+                eprintln!("error: cannot read Traefik {what} {}: {e}", path.display());
+                None
+            }
+        })
+    };
+    let labels_text = match (labels_path, read_optional(labels_path, "labels dump")) {
+        (Some(_), None) => return 1,
+        (_, text) => text,
+    };
+    let file_text = match (file_path, read_optional(file_path, "dynamic file")) {
+        (Some(_), None) => return 1,
+        (_, text) => text,
+    };
+    let static_text = match static_path {
+        Some(path) => match std::fs::read_to_string(path) {
+            Ok(text) => Some(text),
+            Err(e) => {
+                eprintln!(
+                    "error: cannot read Traefik static config {}: {e}",
+                    path.display()
+                );
+                return 1;
+            }
+        },
+        None => None,
+    };
     let source = match from {
         Some(name) => {
             if let Some(source) = eqproxy_config::import::Source::parse(name) {
                 source
             } else {
                 eprintln!(
-                    "error: unknown source dialect \"{name}\" (expected nginx, haproxy, ingress, envoy or caddy)"
+                    "error: unknown source dialect \"{name}\" (expected nginx, haproxy, ingress, envoy, caddy, traefik or traefik-labels)"
                 );
                 return 1;
             }
@@ -1277,7 +1332,12 @@ fn import(
         eprintln!("error: --include-root only applies to nginx configurations");
         return 1;
     }
-    let options = eqproxy_config::import::ImportOptions { include_root };
+    let options = eqproxy_config::import::ImportOptions {
+        include_root,
+        traefik_static: static_text.as_deref(),
+        traefik_docker: labels_text.as_deref(),
+        traefik_file: file_text.as_deref(),
+    };
     let (outcome, degraded) =
         match eqproxy_config::import::convert_with_options_and_degraded(source, &text, options) {
             Ok(converted) => converted,
@@ -3158,9 +3218,74 @@ fn resolve_with(
                     .unwrap_or_else(|| "eqproxy_affinity".to_owned()),
             });
         }
+        // Bounded wait queue (B-H7): `maxqueue = 0` = reject immediately.
+        if backend.maxqueue > 0 {
+            resolved = resolved.with_queue(eqproxy_net::proxy::QueueSettings {
+                maxqueue: backend.maxqueue,
+                timeout: backend.timeout_queue,
+            });
+        }
+        // Connect-phase retries (B-H7): idempotent only unless the
+        // explicit `retry_non_idempotent` opt-in.
+        resolved = resolved.with_retries(eqproxy_net::proxy::RetryPolicy {
+            max: backend.retries,
+            non_idempotent: backend.retry_non_idempotent,
+        });
+        if let Some(client_tls) = &backend.tls {
+            let ca = client_tls
+                .ca_file
+                .as_deref()
+                .map(|ca| read_pem(base_dir, &format!("backend.{name}.tls.ca_file"), ca))
+                .transpose()?;
+            // mTLS egress: the gate requires both PEMs together; reading both
+            // here keeps a valid pair a load-time check (a mismatched key
+            // fails before the first backend handshake).
+            let client_cert = client_tls
+                .client_cert
+                .as_deref()
+                .map(|cert| read_pem(base_dir, &format!("backend.{name}.tls.client_cert"), cert))
+                .transpose()?;
+            let client_key = client_tls
+                .client_key
+                .as_deref()
+                .map(|key| read_pem(base_dir, &format!("backend.{name}.tls.client_key"), key))
+                .transpose()?;
+            let identity = match (client_cert.as_deref(), client_key.as_deref()) {
+                (Some(cert_chain_pem), Some(key_pem)) => Some(tls::ClientIdentity {
+                    cert_chain_pem,
+                    key_pem,
+                }),
+                _ => None,
+            };
+            // P0-14/EXT-H-05: with no explicit `server_name`, the name to
+            // verify and to send as SNI is the host the backend declares, not
+            // the address it resolves to (the schema documents this default).
+            let declared = backend.declared_host();
+            let kx = kx_policy(
+                client_tls.pqc,
+                client_tls.groups.as_deref(),
+                &format!("backend.{name}.tls"),
+            )?;
+            let tls = tls::client_config_with_policy(
+                ca.as_deref(),
+                client_tls.verify,
+                client_tls.server_name.as_deref().or(declared.as_deref()),
+                &client_tls.alpn,
+                tls_version(client_tls.min_version),
+                identity,
+                &kx,
+            )
+            .map_err(|e| format!("backend.{name}.tls: {e}"))?;
+            resolved = resolved.with_tls(tls);
+        }
         if let Some(hc) = &backend.health_check {
             let mut check = HealthCheck::tcp(hc.interval, hc.timeout).with_passive(hc.passive);
-            if hc.kind == eqproxy_config::schema::HealthCheckKind::Http {
+            let http_like = matches!(
+                hc.kind,
+                eqproxy_config::schema::HealthCheckKind::Http
+                    | eqproxy_config::schema::HealthCheckKind::Https
+            );
+            if http_like {
                 let expect_status =
                     eqproxy_core::expectation::StatusExpectation::parse(&hc.expect_status)
                         .map_err(|why| {
@@ -3187,40 +3312,19 @@ fn resolve_with(
                     expect_rstring,
                 });
             }
+            // `type = "https"` performs a real TLS handshake first, with the
+            // very client the dataplane uses for this backend: same CA,
+            // `server_name`, ALPN, key-exchange policy and client certificate.
+            // The gate already refused a backend without `[backend.*.tls]`.
+            if hc.kind == eqproxy_config::schema::HealthCheckKind::Https {
+                let client_tls = resolved.tls.clone().ok_or_else(|| {
+                    format!(
+                        "backend.{name}.health_check: type = \"https\" requires [backend.{name}.tls]"
+                    )
+                })?;
+                check = check.with_tls(client_tls);
+            }
             resolved = resolved.with_health_check(check);
-        }
-        // Bounded wait queue (B-H7): `maxqueue = 0` = reject immediately.
-        if backend.maxqueue > 0 {
-            resolved = resolved.with_queue(eqproxy_net::proxy::QueueSettings {
-                maxqueue: backend.maxqueue,
-                timeout: backend.timeout_queue,
-            });
-        }
-        // Connect-phase retries (B-H7): idempotent only unless the
-        // explicit `retry_non_idempotent` opt-in.
-        resolved = resolved.with_retries(eqproxy_net::proxy::RetryPolicy {
-            max: backend.retries,
-            non_idempotent: backend.retry_non_idempotent,
-        });
-        if let Some(client_tls) = &backend.tls {
-            let ca = client_tls
-                .ca_file
-                .as_deref()
-                .map(|ca| read_pem(base_dir, &format!("backend.{name}.tls.ca_file"), ca))
-                .transpose()?;
-            // P0-14/EXT-H-05: with no explicit `server_name`, the name to
-            // verify and to send as SNI is the host the backend declares, not
-            // the address it resolves to (the schema documents this default).
-            let declared = backend.declared_host();
-            let tls = tls::client_config(
-                ca.as_deref(),
-                client_tls.verify,
-                client_tls.server_name.as_deref().or(declared.as_deref()),
-                &client_tls.alpn,
-                tls_version(client_tls.min_version),
-            )
-            .map_err(|e| format!("backend.{name}.tls: {e}"))?;
-            resolved = resolved.with_tls(tls);
         }
         resolved = resolved.with_server_modes(Arc::clone(modes));
         backends.insert(name.clone(), Arc::new(resolved));
@@ -3621,7 +3725,12 @@ fn resolve_with(
                         key_pem,
                     });
                 }
-                let acceptor = tls::server_config_with_sni_and_max(
+                let kx = kx_policy(
+                    server_tls.pqc,
+                    server_tls.groups.as_deref(),
+                    &format!("listener.{name}.tls"),
+                )?;
+                let acceptor = tls::server_config_with_policy(
                     &cert,
                     &key,
                     &sni,
@@ -3629,6 +3738,7 @@ fn resolve_with(
                     &server_tls.alpn,
                     tls_version(server_tls.min_version),
                     server_tls.max_version.map(tls_version),
+                    &kx,
                 )
                 .map_err(|e| format!("listener.{name}.tls: {e}"))?;
                 resolved = resolved.with_server_tls(acceptor);
@@ -3651,6 +3761,39 @@ fn tls_version(version: eqproxy_config::schema::TlsVersion) -> TlsVersion {
         eqproxy_config::schema::TlsVersion::V1_2 => TlsVersion::V1_2,
         eqproxy_config::schema::TlsVersion::V1_3 => TlsVersion::V1_3,
     }
+}
+
+/// Resolves a validated `tls.pqc`/`tls.groups` pair into the dataplane policy.
+///
+/// The configuration gate already rejected unknown names and incoherent
+/// lists; this repeats the check because the resolver is also the runtime
+/// guard for a value that bypassed the gate (admin API, future caller) and
+/// names the exact field in the error.
+fn kx_policy(
+    pqc: eqproxy_config::schema::PqcMode,
+    groups: Option<&[String]>,
+    field: &str,
+) -> Result<KxPolicy, String> {
+    use eqproxy_core::tls_policy::{KxGroupName, PqMode};
+
+    let mode = match pqc {
+        eqproxy_config::schema::PqcMode::Off => PqMode::Off,
+        eqproxy_config::schema::PqcMode::Prefer => PqMode::Prefer,
+        eqproxy_config::schema::PqcMode::Require => PqMode::Require,
+    };
+    let groups = groups
+        .map(|names| {
+            names
+                .iter()
+                .map(|name| {
+                    KxGroupName::parse(name).map_err(|why| format!("{field}.groups: {why}"))
+                })
+                .collect::<Result<Vec<_>, String>>()
+        })
+        .transpose()?;
+    let policy = KxPolicy::new(mode, groups);
+    policy.validate().map_err(|why| format!("{field}: {why}"))?;
+    Ok(policy)
 }
 
 /// Reads a PEM (cert, key or CA) with an actionable error when missing.

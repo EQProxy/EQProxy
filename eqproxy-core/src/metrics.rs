@@ -174,6 +174,9 @@ pub struct Metrics {
     /// Opt-in per-server/per-route series (CE4): disabled and empty until the
     /// configuration asks for it.
     pub detail: DetailMetrics,
+    /// TLS facts actually negotiated by completed handshakes (bounded label
+    /// sets; see [`TlsNegotiations`]).
+    pub tls: TlsNegotiations,
     /// Active connections **per listener**, keyed by listener name (EXT-H-06):
     /// `maxconn` is scoped to the listener that accepted the connection, not
     /// to the process. The public `connections_active` gauge stays the sum of
@@ -546,6 +549,288 @@ impl DetailMetrics {
     }
 }
 
+/// Direction of a completed TLS handshake.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TlsDirection {
+    /// A client connected to a TLS listener (TLS termination).
+    Ingress,
+    /// The proxy opened a TLS connection to a backend.
+    Egress,
+}
+
+impl TlsDirection {
+    /// Every direction, in label order.
+    pub const ALL: [Self; 2] = [Self::Ingress, Self::Egress];
+
+    /// Wire name used as the `direction` label.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ingress => "ingress",
+            Self::Egress => "egress",
+        }
+    }
+
+    const fn index(self) -> usize {
+        match self {
+            Self::Ingress => 0,
+            Self::Egress => 1,
+        }
+    }
+}
+
+/// Transport that carried a completed TLS handshake.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TlsTransport {
+    /// TLS over TCP (HTTP/1.1, HTTP/2 or raw TCP relay).
+    Tcp,
+    /// QUIC (TLS 1.3 is mandatory there); HTTP/3.
+    Quic,
+}
+
+impl TlsTransport {
+    /// Every transport, in label order.
+    pub const ALL: [Self; 2] = [Self::Tcp, Self::Quic];
+
+    /// Wire name used as the `transport` label.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Tcp => "tcp",
+            Self::Quic => "quic",
+        }
+    }
+
+    const fn index(self) -> usize {
+        match self {
+            Self::Tcp => 0,
+            Self::Quic => 1,
+        }
+    }
+}
+
+/// TLS version actually negotiated (never inferred from the configuration).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TlsVersionSeen {
+    /// TLS 1.2.
+    Tls12,
+    /// TLS 1.3.
+    Tls13,
+    /// The stack did not expose it; never guessed.
+    Unknown,
+}
+
+impl TlsVersionSeen {
+    /// Every version label, in label order.
+    pub const ALL: [Self; 3] = [Self::Tls12, Self::Tls13, Self::Unknown];
+
+    /// Wire name used as the `tls_version` label.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Tls12 => "1.2",
+            Self::Tls13 => "1.3",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    const fn index(self) -> usize {
+        match self {
+            Self::Tls12 => 0,
+            Self::Tls13 => 1,
+            Self::Unknown => 2,
+        }
+    }
+}
+
+/// Key-exchange group actually negotiated (never inferred from the policy).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TlsKxGroupSeen {
+    /// `X25519MLKEM768`: hybrid X25519 + ML-KEM-768 (TLS 1.3 only).
+    X25519MlKem768,
+    /// `X25519`.
+    X25519,
+    /// `secp256r1` (NIST P-256).
+    Secp256r1,
+    /// `secp384r1` (NIST P-384).
+    Secp384r1,
+    /// Not available from the completed handshake: the group is not settled
+    /// yet, or the session resumed without a new exchange (TLS 1.2). Never
+    /// guessed.
+    Unknown,
+}
+
+impl TlsKxGroupSeen {
+    /// Every group label, in label order.
+    pub const ALL: [Self; 5] = [
+        Self::X25519MlKem768,
+        Self::X25519,
+        Self::Secp256r1,
+        Self::Secp384r1,
+        Self::Unknown,
+    ];
+
+    /// Wire name used as the `kx_group` label.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::X25519MlKem768 => "X25519MLKEM768",
+            Self::X25519 => "X25519",
+            Self::Secp256r1 => "secp256r1",
+            Self::Secp384r1 => "secp384r1",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    const fn index(self) -> usize {
+        match self {
+            Self::X25519MlKem768 => 0,
+            Self::X25519 => 1,
+            Self::Secp256r1 => 2,
+            Self::Secp384r1 => 3,
+            Self::Unknown => 4,
+        }
+    }
+}
+
+/// Number of cells in the TLS negotiation registry: direction (2) × transport
+/// (2) × TLS version (3) × key-exchange group (5).
+pub const TLS_NEGOTIATION_CELLS: usize = 2 * 2 * 3 * 5;
+
+/// Bounded registry of the TLS facts **actually negotiated** by completed
+/// handshakes (SPEC §7.3): fixed label sets, no per-client, per-name or
+/// per-address labels, so a scrape cannot grow the index.
+///
+/// A handshake that fails before the version or the group is settled is not
+/// recorded here; [`Metrics::tls_handshake_failures`] counts those.
+#[derive(Debug)]
+pub struct TlsNegotiations {
+    cells: [AtomicU64; TLS_NEGOTIATION_CELLS],
+}
+
+impl Default for TlsNegotiations {
+    fn default() -> Self {
+        Self {
+            cells: std::array::from_fn(|_| AtomicU64::new(0)),
+        }
+    }
+}
+
+impl TlsNegotiations {
+    const fn index(
+        direction: TlsDirection,
+        transport: TlsTransport,
+        version: TlsVersionSeen,
+        group: TlsKxGroupSeen,
+    ) -> usize {
+        ((direction.index() * 2 + transport.index()) * 3 + version.index()) * 5 + group.index()
+    }
+
+    /// Counts one completed handshake with the facts the stack reported.
+    pub fn record(
+        &self,
+        direction: TlsDirection,
+        transport: TlsTransport,
+        version: TlsVersionSeen,
+        group: TlsKxGroupSeen,
+    ) {
+        self.cells[Self::index(direction, transport, version, group)]
+            .fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Coherent copy for one export or status response.
+    #[must_use]
+    pub fn snapshot(&self) -> TlsNegotiationSnapshot {
+        TlsNegotiationSnapshot {
+            cells: std::array::from_fn(|index| self.cells[index].load(Ordering::Relaxed)),
+        }
+    }
+}
+
+/// One non-zero combination of negotiated TLS facts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct TlsNegotiationRow {
+    /// `ingress` or `egress`.
+    pub direction: &'static str,
+    /// `tcp` or `quic`.
+    pub transport: &'static str,
+    /// `1.2`, `1.3` or `unknown`.
+    pub tls_version: &'static str,
+    /// Canonical IANA group name, or `unknown`.
+    pub kx_group: &'static str,
+    /// Completed handshakes in this cell.
+    pub handshakes: u64,
+}
+
+/// Immutable snapshot of [`TlsNegotiations`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TlsNegotiationSnapshot {
+    cells: [u64; TLS_NEGOTIATION_CELLS],
+}
+
+impl TlsNegotiationSnapshot {
+    /// Non-zero cells, in label order. Zero cells are omitted so a scrape
+    /// only reports combinations that really happened.
+    pub fn rows(&self) -> impl Iterator<Item = TlsNegotiationRow> + '_ {
+        let mut rows = Vec::with_capacity(TLS_NEGOTIATION_CELLS);
+        for direction in TlsDirection::ALL {
+            for transport in TlsTransport::ALL {
+                for version in TlsVersionSeen::ALL {
+                    for group in TlsKxGroupSeen::ALL {
+                        let handshakes = self.cells
+                            [TlsNegotiations::index(direction, transport, version, group)];
+                        if handshakes > 0 {
+                            rows.push(TlsNegotiationRow {
+                                direction: direction.as_str(),
+                                transport: transport.as_str(),
+                                tls_version: version.as_str(),
+                                kx_group: group.as_str(),
+                                handshakes,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        rows.into_iter()
+    }
+
+    /// Prometheus exposition of the negotiated TLS facts.
+    ///
+    /// One labelled family with the bounded label sets above; it exists even
+    /// when no handshake completed (type line only) so a scrape can tell
+    /// "no TLS traffic" apart from a missing exporter.
+    #[must_use]
+    pub fn prometheus(&self) -> String {
+        let mut out = String::with_capacity(256 + 64 * TLS_NEGOTIATION_CELLS);
+        out.push_str("# TYPE eqproxy_tls_handshakes_total counter\n");
+        for row in self.rows() {
+            push_line(
+                &mut out,
+                format_args!(
+                    "eqproxy_tls_handshakes_total{{direction=\"{}\",transport=\"{}\",tls_version=\"{}\",kx_group=\"{}\"}} {}\n",
+                    row.direction, row.transport, row.tls_version, row.kx_group, row.handshakes
+                ),
+            );
+        }
+        out
+    }
+}
+
+impl Serialize for TlsNegotiationSnapshot {
+    /// The status API reports the non-zero rows, never the internal cell
+    /// array: the public shape is the labelled fact set.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq as _;
+        let rows: Vec<TlsNegotiationRow> = self.rows().collect();
+        let mut sequence = serializer.serialize_seq(Some(rows.len()))?;
+        for row in rows {
+            sequence.serialize_element(&row)?;
+        }
+        sequence.end()
+    }
+}
+
 /// Immutable snapshot of the counters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct MetricsSnapshot {
@@ -901,6 +1186,25 @@ impl Metrics {
         self.detail.note_trailer_limit_exceeded();
     }
 
+    /// Records one completed TLS handshake with the facts the stack reported
+    /// (never the configured policy): `direction` and `transport` place it,
+    /// `version` and `group` are what the handshake agreed.
+    pub fn note_tls_negotiation(
+        &self,
+        direction: TlsDirection,
+        transport: TlsTransport,
+        version: TlsVersionSeen,
+        group: TlsKxGroupSeen,
+    ) {
+        self.tls.record(direction, transport, version, group);
+    }
+
+    /// Snapshot of the negotiated TLS facts, for `/metrics` and `/status`.
+    #[must_use]
+    pub fn tls_negotiations(&self) -> TlsNegotiationSnapshot {
+        self.tls.snapshot()
+    }
+
     /// Number of chunked trailer sections refused by the budget (AUD-03).
     #[must_use]
     pub fn trailer_limit_exceeded(&self) -> u64 {
@@ -1028,6 +1332,69 @@ impl fmt::Display for MetricsSnapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tls_negotiations_are_bounded_and_reported_per_completed_handshake() {
+        let metrics = Metrics::default();
+        metrics.note_tls_negotiation(
+            TlsDirection::Ingress,
+            TlsTransport::Tcp,
+            TlsVersionSeen::Tls13,
+            TlsKxGroupSeen::X25519MlKem768,
+        );
+        metrics.note_tls_negotiation(
+            TlsDirection::Ingress,
+            TlsTransport::Tcp,
+            TlsVersionSeen::Tls13,
+            TlsKxGroupSeen::X25519MlKem768,
+        );
+        metrics.note_tls_negotiation(
+            TlsDirection::Egress,
+            TlsTransport::Tcp,
+            TlsVersionSeen::Tls12,
+            TlsKxGroupSeen::Unknown,
+        );
+        metrics.note_tls_negotiation(
+            TlsDirection::Ingress,
+            TlsTransport::Quic,
+            TlsVersionSeen::Tls13,
+            TlsKxGroupSeen::Unknown,
+        );
+        let snapshot = metrics.tls_negotiations();
+        let rows: Vec<_> = snapshot.rows().collect();
+        assert_eq!(rows.len(), 3, "three non-zero combinations");
+        assert_eq!(rows.iter().map(|row| row.handshakes).sum::<u64>(), 4);
+
+        let prometheus = snapshot.prometheus();
+        assert!(
+            prometheus.contains("# TYPE eqproxy_tls_handshakes_total counter"),
+            "{prometheus}"
+        );
+        assert!(
+            prometheus.contains(
+                "direction=\"ingress\",transport=\"tcp\",tls_version=\"1.3\",kx_group=\"X25519MLKEM768\"} 2"
+            ),
+            "{prometheus}"
+        );
+        assert!(
+            prometheus.contains(
+                "direction=\"egress\",transport=\"tcp\",tls_version=\"1.2\",kx_group=\"unknown\"} 1"
+            ),
+            "{prometheus}"
+        );
+        assert!(
+            prometheus.contains(
+                "direction=\"ingress\",transport=\"quic\",tls_version=\"1.3\",kx_group=\"unknown\"} 1"
+            ),
+            "{prometheus}"
+        );
+        // Zero cells are not exported, so the exposition is bounded by the
+        // combinations that really happened.
+        assert!(
+            !prometheus.contains("direction=\"egress\",transport=\"quic\""),
+            "{prometheus}"
+        );
+    }
 
     #[test]
     fn acquire_respects_maxconn() {

@@ -113,6 +113,25 @@ pub(crate) async fn serve_endpoint(
     endpoint.close(0u32.into(), b"shutdown");
 }
 
+/// Records the facts of a completed QUIC handshake before the h3 layer takes
+/// the connection. QUIC version 1 mandates TLS 1.3 (RFC 9001 §4.2), so the
+/// version is a protocol fact. The key-exchange group is the one the TLS
+/// handshake really negotiated: the vendored quinn-proto patch publishes it in
+/// the `HandshakeData` the session already built (`None` before the group
+/// settles maps to the explicit `unknown` label, never a guess).
+fn note_quic_handshake(metrics: &Metrics, connection: &quinn::Connection) {
+    let negotiated_group = connection
+        .handshake_data()
+        .and_then(|data| data.downcast::<quinn::crypto::rustls::HandshakeData>().ok())
+        .and_then(|data| data.negotiated_key_exchange_group);
+    metrics.note_tls_negotiation(
+        eqproxy_core::TlsDirection::Ingress,
+        eqproxy_core::TlsTransport::Quic,
+        eqproxy_core::TlsVersionSeen::Tls13,
+        crate::tls::kx_group_seen_named(negotiated_group),
+    );
+}
+
 /// One QUIC connection: h3 handshake, then one task per accepted request.
 async fn serve_connection(
     incoming: quinn::Incoming,
@@ -143,6 +162,7 @@ async fn serve_connection(
             return;
         }
     };
+    note_quic_handshake(&metrics, &connection);
     // The QUIC handle is kept next to the h3 connection: the h3 error alone
     // does not say whether a peer closed normally (`ApplicationClose` code 0)
     // or with a real error, and only the QUIC close reason carries that code.

@@ -1,0 +1,5 @@
+caddy status: HTTP/1.1 302 Found
+caddy location: Location: https://c12.example:48907/x
+eqproxy status: HTTP/1.1 302 found
+eqproxy location: location: https://c12.example:56703/x
+MATCH

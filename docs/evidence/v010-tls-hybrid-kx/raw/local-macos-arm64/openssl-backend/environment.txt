@@ -1,0 +1,6 @@
+# egress evidence: OpenSSL s_server as an independent HTTPS backend
+# date_utc: 2026-12-04T21:48:30Z
+# host: Darwin 25.5.0 arm64
+# openssl: OpenSSL 4.1.0 23 Oct 2026 (Library: OpenSSL 4.1.0 23 Oct 2026)
+# eqproxy: eqproxy 0.10.1
+# eqproxy_sha256: d35fb0c70b5fd7285715661ded002be18bc1eb009e3e1865447b69a46bd17dc1

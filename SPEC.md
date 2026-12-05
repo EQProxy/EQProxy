@@ -164,11 +164,27 @@ only under the documented separation rule.
   accepted. ALPN is explicit per listener (A14). Cipher suites, OCSP
   stapling and DH parameters are provider-managed and deliberately have no
   operator knob ([ADR-0035](docs/adr/0035-hot-secrets-and-drift-runbook.md),
-  [ADR-0046](docs/adr/0046-tls-version-range-and-minor-gaps.md)).
+  [ADR-0046](docs/adr/0046-tls-version-range-and-minor-gaps.md)). Key exchange
+  is the one exception, because it is the part a recorded session can be
+  decrypted from later: `tls.pqc` selects `off` (no hybrid group), `prefer`
+  (default: offer `X25519MLKEM768` first, keep a classical fallback) or
+  `require` (only the hybrid group, TLS 1.3 only, no silent downgrade), and
+  `tls.groups` sets the explicit order (only the groups this build really
+  ships; unknown names and incoherent lists are rejected with the field path).
+  The hybrid group exists in TLS 1.3 only; `off`/`prefer` leave TLS 1.2
+  unchanged. It protects the key exchange, not the certificates or signatures,
+  and no FIPS claim is made ([ADR-0057](docs/adr/0057-tls-hybrid-key-exchange-policy.md)).
 - **Backend TLS (A12):** per-backend; certificate **and hostname verified by
   default** (Mozilla roots + `ca_file` for private CAs). The SNI/verified name
   defaults to the server's IP literal, overridable with `server_name`.
-  The handshake is bounded by `connect_timeout`.
+  The handshake is bounded by `connect_timeout`. `tls.pqc`/`tls.groups` apply
+  to the client side too: `prefer` offers the hybrid group but the backend
+  still chooses, so only `require` (hybrid only, TLS 1.3 pinned) turns the
+  offer into a guarantee against a classical-only backend. mTLS egress is
+  configured with `client_cert` + `client_key` (both or neither; independent
+  of `verify`), and `[backend.*.health_check] type = "https"` reuses the
+  backend TLS configuration (CA, SNI, policy and client certificate) for the
+  probe ([ADR-0058](docs/adr/0058-live-quic-replacement-egress-mtls-and-https-health.md)).
 - **Balancing (B1/B7 + B-H5/B-N12/B-E6 + B14):** one shared balancer per
   backend (also shared between listeners referencing it). Two algorithms:
   `balance = "roundrobin"` (default; smooth weighted round-robin) and
@@ -368,8 +384,11 @@ is an atomic swap: established connections are untouched, new h1/h2/h3
 handshakes get the new certificate, and no socket, port or QUIC endpoint is
 rebuilt. A candidate that fails validation (a PEM that does not parse, a key
 that does not match) answers `400`, moves `config_reload_failures`, logs the
-reason and leaves the previous certificate serving; ALPN, the mTLS client CA
-and the minimum TLS version still need a restart on a live HTTP/3 listener.
+reason and leaves the previous certificate serving; ALPN, the mTLS client CA,
+the version range and the key-exchange policy do not need a restart: a change
+replaces the live QUIC endpoint's TLS configuration for **new incoming**
+connections and established connections keep their handshake
+([ADR-0058](docs/adr/0058-live-quic-replacement-egress-mtls-and-https-health.md)).
 `GET /api/v1/status` reports each listener's live `tls_fingerprint`.
 Every other route is `404`, every other method `405`; bodies are
 bounded (8 KiB head, 5 s exchange) and no secret appears in an answer or a
@@ -390,7 +409,8 @@ returns a `revision` and an `ETag`; every write must send `If-Match` with it
 task serializes API writes and `SIGHUP`: it validates and resolves the whole
 candidate before the dataplane swaps, answers `200` only after the commit,
 and moves the revision and the reported topology only then. A valid candidate
-the dataplane refuses (bind conflict, frozen QUIC TLS) is `409`; a parse or
+the dataplane refuses (bind conflict, a QUIC TLS configuration that cannot be
+built) is `409`; a parse or
 validation failure is `400`; neither changes the running generation. A
 listener kept by name and address keeps its socket, and established
 connections drain on the generation they were accepted with. The changes are
@@ -518,6 +538,20 @@ the whole service), sanitizers/concurrency tools where appropriate.
      negotiating nothing silently. Backend TLS verifies certificate **and
      hostname by default** (Mozilla roots + `ca_file`); `verify = false` is an
      explicit opt-out with documented risk (THREAT_MODEL).
+  5.1. **Hybrid key exchange (v0.10.x):** TLS 1.3 key exchange can be
+     `X25519MLKEM768` (X25519 + ML-KEM-768) on every path this proxy really
+     terminates or originates: TCP listeners, QUIC/HTTP/3 (same rustls
+     configuration), and TLS to backends. `off`/`prefer`/`require` are
+     validated at the gate and on reload, `require` pins TLS 1.3 and fails a
+     peer without a common hybrid group, and the **negotiated** version and
+     group are exported (bounded labels) instead of inferred from the
+     configuration, on TCP and on QUIC (the session publishes it through the
+     narrowly patched `quinn-proto`, ADR-0059). A live QUIC endpoint replaces
+     its TLS configuration for new connections without a restart and without
+     dropping established ones, and mTLS egress plus `type = "https"` health
+     checks reuse the same TLS client (ADR-0058). Certificates/signatures stay
+     classical and no FIPS claim is made
+     ([ADR-0057](docs/adr/0057-tls-hybrid-key-exchange-policy.md)).
   6. **Load balancing (Phase 2b + v0.6 slice):** smooth weighted round-robin
      (deterministic; ties broken by configuration order) and weighted
      least-connections (`leastconn`; `active / effective weight`, ties

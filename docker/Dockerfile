@@ -49,6 +49,10 @@ RUN apk add --no-cache musl-dev cmake make gcc g++ perl linux-headers \
 
 # Dependencies first: the registry cache layer survives code changes.
 COPY Cargo.toml Cargo.lock ./
+# Vendored, minimally patched quinn-proto (ADR-0059). The root manifest points
+# `[patch.crates-io]` at this path, so the source must be present before
+# `cargo fetch --locked`.
+COPY vendor vendor
 # Compiled in by `eqproxy-config` (`include_str!`): the public JSON Schema
 # ships inside the binary, so it must exist before the crate is compiled.
 COPY eqproxy.schema.json ./
@@ -91,7 +95,7 @@ COPY --from=builder /opt/eqproxy /eqproxy
 # documented offline state commands used to fail with "Permission denied"
 # inside the container. It is created here and mounted as a volume by
 # operators that want it to survive a container replacement.
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:e9b8c3739e5fb5fc778843a2ce74f8620588c9ddc9c44918cead527abcb0b628 AS runtime
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:2e22ccbdda930c47e6b315a6a41a7480c595fc0a0ddfadda0fad58b1edb86e54 AS runtime
 ARG VERSION=dev
 ARG VCS_REF=unknown
 ARG BUILD_DATE=1970-01-01T00:00:00Z
@@ -108,7 +112,7 @@ LABEL org.opencontainers.image.title="EQProxy" \
       org.opencontainers.image.licenses="MIT OR Apache-2.0" \
       org.opencontainers.image.vendor="ExyonQ" \
       org.opencontainers.image.base.name="cgr.dev/chainguard/wolfi-base:latest" \
-      org.opencontainers.image.base.digest="sha256:e9b8c3739e5fb5fc778843a2ce74f8620588c9ddc9c44918cead527abcb0b628"
+      org.opencontainers.image.base.digest="sha256:2e22ccbdda930c47e6b315a6a41a7480c595fc0a0ddfadda0fad58b1edb86e54"
 RUN mkdir -p /var/lib/eqproxy \
     && chown 65532:65532 /var/lib/eqproxy
 COPY --from=builder /opt/eqproxy /opt/eqproxy

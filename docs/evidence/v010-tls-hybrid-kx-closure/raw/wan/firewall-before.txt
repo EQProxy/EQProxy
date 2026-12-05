@@ -1,0 +1,16 @@
+--- before ---
+Status: active
+
+     To                         Action      From
+     --                         ------      ----
+[ 1] OpenSSH                    ALLOW IN    Anywhere                   # SSH
+[ 2] 80/tcp                     ALLOW IN    Anywhere                  
+[ 3] 443/tcp                    ALLOW IN    Anywhere                  
+[ 4] OpenSSH (v6)               ALLOW IN    Anywhere (v6)              # SSH
+[ 5] 80/tcp (v6)                ALLOW IN    Anywhere (v6)             
+[ 6] 443/tcp (v6)               ALLOW IN    Anywhere (v6)             
+
+--- oracle ssh peer ---
+Recv-Q Send-Q   Local Address:Port  Peer Address:Port Process
+0      0      159.195.138.135:22   83.49.138.233:62531       
+0      700    159.195.138.135:22   83.49.138.233:62603       

@@ -1,0 +1,32 @@
+   Compiling eqproxy-cli v0.10.1 (/Volumes/Lexar/Cursor/EQProxy/eqproxy-cli)
+    Finished `release` profile [optimized] target(s) in 9.76s
+     Running tests/e2e_tls_hybrid.rs (target/release/build/eqproxy-cli/f68519b362f15bfd/out/e2e_tls_hybrid-f68519b362f15bfd)
+
+running 24 tests
+test client_offer_order_and_require_select_the_expected_group ... ok
+test concurrent_quic_handshakes_are_attributed_per_connection ... ok
+test container_image_tls_scope_journeys ... ignored, container image journeys: run on the host with the image running
+test cross_host_wan_hybrid_handshake_and_request ... ignored, WAN evidence: run on an authorized host with EQPROXY_WAN_PEER/SNI/CA
+test cross_host_wan_quic_http3_hybrid_and_policy ... ignored, WAN QUIC evidence: needs EQPROXY_WAN_QUIC and the remote listener
+test egress_certificate_verification_still_fails_closed_under_the_policy ... ok
+test egress_mtls_backend_rejects_a_client_without_a_certificate ... ok
+test egress_mtls_presents_the_configured_client_certificate ... ok
+test egress_policy_selects_the_documented_group_and_keeps_verification ... ok
+test egress_pool_reuses_a_clean_connection_without_a_new_handshake ... ok
+test handshake_latency_classic_vs_hybrid ... ignored, performance measurement: run explicitly with --ignored --nocapture
+test http2_over_a_hybrid_handshake_answers_a_real_request ... ok
+test https_health_check_probes_tls_and_marks_the_backend_down ... ok
+test invalid_policy_is_rejected_by_config_validate_and_by_run ... ok
+test metrics_and_status_report_the_negotiated_facts ... ok
+test no_0rtt_is_negotiated_on_tcp_or_quic ... ok
+test quic_handshake_latency_classic_vs_hybrid ... ignored, performance measurement: run explicitly with --ignored --nocapture
+test quic_http3_matrix_accepts_or_refuses_the_offered_group_per_policy ... ok
+test reload_applies_a_new_policy_to_tcp_and_quic_without_restart ... ok
+test reload_does_not_reuse_a_pooled_egress_connection ... ok
+test session_resumption_under_require_keeps_the_hybrid_group ... ok
+test tcp_matrix_negotiates_the_documented_group_per_policy ... ok
+test ticket_resumption_respects_the_current_policy_and_tls12_is_unknown ... ok
+test tls12_stays_available_under_prefer_and_is_refused_by_require ... ok
+
+test result: ok. 19 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out; finished in 7.33s
+

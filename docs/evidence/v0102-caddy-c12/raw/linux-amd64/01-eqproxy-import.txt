@@ -1,0 +1,2 @@
+import: /tmp/tmp.NDGUvgJOjN/01-globals-placeholders.caddyfile (caddy) → /tmp/c12-amd64/01-eqproxy.toml: 7 converted, 0 degraded, 4 with notes, 2 rejected
+  the generated file is valid; 2 directive(s) have no EQProxy equivalent yet (see the report)

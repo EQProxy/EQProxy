@@ -1,0 +1,52 @@
+CONNECTED(00000003)
+---
+Certificate chain
+ 0 s:CN=localhost
+   i:CN=localhost
+   a:PKEY: RSA, 2048 (bit); sigalg: sha256WithRSAEncryption
+   v:NotBefore: Dec  4 21:46:12 2026 GMT; NotAfter: Dec  1 21:46:12 2036 GMT
+---
+Server certificate
+-----BEGIN CERTIFICATE-----
+MIIDJjCCAg6gAwIBAgIUW6/VpN5Q4acvHJfX1RL8vXzyTakwDQYJKoZIhvcNAQEL
+BQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIwNDIxNDYxMloXDTM2MTIw
+MTIxNDYxMlowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEF
+AAOCAQ8AMIIBCgKCAQEA7Wk7L3YPoexr/PXz6QuBXYzjCirG9UcsNmd8Cha7cu4Y
+zF5h2fgfoZT397+gwg7WFcougLNMprUapISsCJ7e7ICklT5keRHJC+pmTfmlBsVS
+lf1NcddOjOvLm0e1SEi4YwYrBKnNkz/CbiULtrCjoalrBCtBweLNHLbrZfHODRyy
+CzBNvJQ/GKVRKPdFtXVK3npzpceWDHYJOTktVCXm5qAbe0inG0hTu8uO1VHgbesT
+lDvO8HCs62zvXYuRbo1y08xMTJaySW2c4E4hPbixX/BFo9yQIVk49aPitSRTFNA8
+g6Koynhi2H3Dgd5kenLRsxatS/vDYbXoojD2KctwSwIDAQABo3AwbjAdBgNVHQ4E
+FgQU09/ohh/gq/m3NcLvIpqYqkVNsfYwGgYDVR0RBBMwEYIJbG9jYWxob3N0hwR/
+AAABMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgWgMBMGA1UdJQQMMAoGCCsG
+AQUFBwMBMA0GCSqGSIb3DQEBCwUAA4IBAQBnYpE+14k4Wvq8HZ/uUX0coDLUJymi
+frcIBEBRwu8CT1cGrkCMmiuU03q+ay3sOIJ2YgeNuIpOnmQWBLagkpxwW6COMDUR
+5RQa0RdcXnCMH+XjmahbRWkQSUNB+8x19Xpv50laoEpAzTSu9aR8U/JOipzTVL7H
+L8SdUxNcSVERIbQBjX6DgG2a6+cgrIDT9BCVN2YFZo5/U5QJZYoTRNnEuHi1RVns
+Rauws1PIaXqrWiSEulTE5N5E/scoJXpilUhzkVEVvI9gWivPk2tFeu9iZGUlGZgs
+mzJyhdxoQZuMiLUWfyIm+JasVJBJEemofH0xcjuLLmhShkATLNXnnbYo
+-----END CERTIFICATE-----
+subject=CN=localhost
+issuer=CN=localhost
+---
+No client certificate CA names sent
+Peer signing digest: SHA512
+Peer signature type: rsa_pss_rsae_sha512
+Peer Temp Key: X25519, 253 bits
+---
+SSL handshake has read 1304 bytes and written 333 bytes
+Verification: OK
+Verified peername: localhost
+---
+New, TLSv1.3, Cipher is TLS_AES_256_GCM_SHA384
+Protocol: TLSv1.3
+Server public key is 2048 bit
+This TLS version forbids renegotiation.
+Compression: NONE
+Expansion: NONE
+No ALPN negotiated
+Early data was not sent
+Verify return code: 0 (ok)
+---
+ECH: NOT CONFIGURED: -103
+---

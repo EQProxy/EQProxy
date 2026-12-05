@@ -1,0 +1,174 @@
+{
+	"admin": {
+		"disabled": true
+	},
+	"apps": {
+		"http": {
+			"servers": {
+				"srv0": {
+					"listen": [
+						":18080"
+					],
+					"max_header_bytes": 1000000,
+					"routes": [
+						{
+							"match": [
+								{
+									"host": [
+										"example.test"
+									]
+								}
+							],
+							"handle": [
+								{
+									"handler": "subroute",
+									"routes": [
+										{
+											"handle": [
+												{
+													"handler": "reverse_proxy",
+													"upstreams": [
+														{
+															"dial": "127.0.0.1:9000"
+														}
+													]
+												}
+											]
+										}
+									]
+								}
+							],
+							"terminal": true
+						}
+					],
+					"automatic_https": {
+						"disable": true,
+						"skip": [
+							"example.test"
+						]
+					},
+					"protocols": [
+						"h1",
+						"h2"
+					],
+					"allow_0rtt": false
+				},
+				"srv1": {
+					"listen": [
+						":18081"
+					],
+					"max_header_bytes": 1000000,
+					"routes": [
+						{
+							"handle": [
+								{
+									"handler": "static_response",
+									"headers": {
+										"Location": [
+											"https://{http.request.hostport}/x"
+										]
+									},
+									"status_code": 302
+								}
+							]
+						}
+					],
+					"automatic_https": {
+						"disable": true
+					},
+					"protocols": [
+						"h1",
+						"h2"
+					],
+					"allow_0rtt": false
+				},
+				"srv2": {
+					"listen": [
+						":18082"
+					],
+					"max_header_bytes": 1000000,
+					"routes": [
+						{
+							"handle": [
+								{
+									"handler": "headers",
+									"response": {
+										"set": {
+											"X-Host": [
+												"{http.request.host}"
+											]
+										}
+									}
+								},
+								{
+									"handler": "reverse_proxy",
+									"upstreams": [
+										{
+											"dial": "127.0.0.1:9001"
+										}
+									]
+								}
+							]
+						}
+					],
+					"automatic_https": {
+						"disable": true
+					},
+					"protocols": [
+						"h1",
+						"h2"
+					],
+					"allow_0rtt": false
+				},
+				"srv3": {
+					"listen": [
+						":18083"
+					],
+					"max_header_bytes": 1000000,
+					"routes": [
+						{
+							"handle": [
+								{
+									"handler": "static_response",
+									"headers": {
+										"Location": [
+											"https://x{http.request.uri.path}"
+										]
+									},
+									"status_code": 302
+								}
+							]
+						}
+					],
+					"automatic_https": {
+						"disable": true
+					},
+					"protocols": [
+						"h1",
+						"h2"
+					],
+					"allow_0rtt": false
+				}
+			}
+		},
+		"tls": {
+			"automation": {
+				"policies": [
+					{
+						"issuers": [
+							{
+								"email": "ops@example.com",
+								"module": "acme"
+							},
+							{
+								"ca": "https://acme.zerossl.com/v2/DV90",
+								"email": "ops@example.com",
+								"module": "acme"
+							}
+						]
+					}
+				]
+			}
+		}
+	}
+}

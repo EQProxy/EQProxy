@@ -15,6 +15,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
+use eqproxy_core::tls_policy::{KxGroupName, PqMode, effective_groups, validate_groups};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::{DigitallySignedStruct, RootCertStore, SignatureScheme};
 use rustls_pki_types::pem::PemObject;
@@ -30,6 +31,153 @@ pub enum TlsVersion {
     V1_2,
     /// TLS 1.3 only.
     V1_3,
+}
+
+/// Key-exchange policy of one TLS endpoint (listener or backend): the shared
+/// mode/group rules from [`eqproxy_core::tls_policy`] plus the mapping to the
+/// pinned rustls/aws-lc-rs provider.
+///
+/// `groups` wins over the mode default when present; the mode is still
+/// enforced on top of the explicit list. The order is the **preference order**
+/// `EQProxy` offers: rustls sends a key share for the first group(s) and, on the
+/// server side, selects the first group in the list that the peer also
+/// offered. On the client side the backend still makes the final choice, so
+/// only `require` turns the offer into a guarantee.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct KxPolicy {
+    /// Post-quantum mode (`prefer` by default).
+    pub mode: PqMode,
+    /// Explicit group order; `None` uses the mode default.
+    pub groups: Option<Vec<KxGroupName>>,
+}
+
+impl KxPolicy {
+    /// Policy with an explicit group list.
+    #[must_use]
+    pub fn new(mode: PqMode, groups: Option<Vec<KxGroupName>>) -> Self {
+        Self { mode, groups }
+    }
+
+    /// Groups this policy really offers, in order.
+    #[must_use]
+    pub fn effective_groups(&self) -> Vec<KxGroupName> {
+        effective_groups(self.mode, self.groups.as_deref())
+    }
+
+    /// Whether this policy needs TLS 1.3 only (`require`): TLS 1.2 cannot
+    /// negotiate a hybrid group and must not become a silent bypass.
+    #[must_use]
+    pub fn tls13_only(&self) -> bool {
+        self.mode == PqMode::Require
+    }
+
+    /// Validates the mode/list coherence (shared with the configuration gate).
+    ///
+    ///# Errors
+    ///
+    ///Returns an actionable message when the list is empty, repeats a group or
+    ///contradicts the mode.
+    pub fn validate(&self) -> Result<(), String> {
+        validate_groups(self.mode, self.groups.as_deref())
+    }
+
+    /// rustls crypto provider with the effective groups in order.
+    ///
+    /// A clone of the pinned aws-lc-rs provider, so cipher suites, signature
+    /// schemes and the FIPS/non-FIPS build are exactly the ones rustls already
+    /// uses; only `kx_groups` changes. Callers validate the policy first, so
+    /// the list is never empty here.
+    fn provider(&self) -> Arc<rustls::crypto::CryptoProvider> {
+        let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+        provider.kx_groups = self
+            .effective_groups()
+            .iter()
+            .map(|group| crypto_group(*group))
+            .collect();
+        Arc::new(provider)
+    }
+}
+
+/// Provider object behind a supported group (the pinned aws-lc-rs build).
+fn crypto_group(group: KxGroupName) -> &'static dyn rustls::crypto::SupportedKxGroup {
+    use rustls::crypto::aws_lc_rs::kx_group::{SECP256R1, SECP384R1, X25519, X25519MLKEM768};
+    match group {
+        KxGroupName::X25519MlKem768 => X25519MLKEM768,
+        KxGroupName::X25519 => X25519,
+        KxGroupName::Secp256r1 => SECP256R1,
+        KxGroupName::Secp384r1 => SECP384R1,
+    }
+}
+
+/// Maps a rustls `NamedGroup` to the group this build can report.
+fn from_named(name: rustls::NamedGroup) -> Option<KxGroupName> {
+    match name {
+        rustls::NamedGroup::X25519MLKEM768 => Some(KxGroupName::X25519MlKem768),
+        rustls::NamedGroup::X25519 => Some(KxGroupName::X25519),
+        rustls::NamedGroup::secp256r1 => Some(KxGroupName::Secp256r1),
+        rustls::NamedGroup::secp384r1 => Some(KxGroupName::Secp384r1),
+        _ => None,
+    }
+}
+
+/// Maps a negotiated rustls group to the metric label.
+#[must_use]
+pub fn kx_group_seen(
+    group: Option<&'static dyn rustls::crypto::SupportedKxGroup>,
+) -> eqproxy_core::TlsKxGroupSeen {
+    kx_group_seen_named(group.map(rustls::crypto::SupportedKxGroup::name))
+}
+
+/// Maps a group name (as exposed by a completed handshake, e.g. the QUIC
+/// `HandshakeData`) to the metric label. `None` is `unknown`, never a guess.
+#[must_use]
+pub fn kx_group_seen_named(name: Option<rustls::NamedGroup>) -> eqproxy_core::TlsKxGroupSeen {
+    name.and_then(from_named)
+        .map_or(eqproxy_core::TlsKxGroupSeen::Unknown, |group| match group {
+            KxGroupName::X25519MlKem768 => eqproxy_core::TlsKxGroupSeen::X25519MlKem768,
+            KxGroupName::X25519 => eqproxy_core::TlsKxGroupSeen::X25519,
+            KxGroupName::Secp256r1 => eqproxy_core::TlsKxGroupSeen::Secp256r1,
+            KxGroupName::Secp384r1 => eqproxy_core::TlsKxGroupSeen::Secp384r1,
+        })
+}
+
+/// Maps a negotiated rustls version to the metric label (`None` = unknown,
+/// never inferred from the configuration).
+#[must_use]
+pub fn tls_version_seen(version: Option<rustls::ProtocolVersion>) -> eqproxy_core::TlsVersionSeen {
+    match version {
+        Some(rustls::ProtocolVersion::TLSv1_2) => eqproxy_core::TlsVersionSeen::Tls12,
+        Some(rustls::ProtocolVersion::TLSv1_3) => eqproxy_core::TlsVersionSeen::Tls13,
+        _ => eqproxy_core::TlsVersionSeen::Unknown,
+    }
+}
+
+/// Records one completed **listener** handshake in the metrics: the version
+/// and group the rustls connection actually agreed.
+pub fn note_server_handshake(
+    metrics: &eqproxy_core::Metrics,
+    transport: eqproxy_core::TlsTransport,
+    connection: &rustls::ServerConnection,
+) {
+    metrics.note_tls_negotiation(
+        eqproxy_core::TlsDirection::Ingress,
+        transport,
+        tls_version_seen(connection.protocol_version()),
+        kx_group_seen(connection.negotiated_key_exchange_group()),
+    );
+}
+
+/// Records one completed **backend** handshake in the metrics.
+pub fn note_client_handshake(
+    metrics: &eqproxy_core::Metrics,
+    connection: &rustls::ClientConnection,
+) {
+    metrics.note_tls_negotiation(
+        eqproxy_core::TlsDirection::Egress,
+        eqproxy_core::TlsTransport::Tcp,
+        tls_version_seen(connection.protocol_version()),
+        kx_group_seen(connection.negotiated_key_exchange_group()),
+    );
 }
 
 /// Actionable TLS configuration error.
@@ -57,6 +205,15 @@ pub struct ClientTls {
     /// ALPN protocols offered in the handshake, as configured. Listing `h2`
     /// is what opts a backend into HTTP/2 (B-H1).
     pub alpn: Vec<Vec<u8>>,
+}
+
+/// PEM client identity presented to a backend (mTLS egress).
+#[derive(Debug, Clone, Copy)]
+pub struct ClientIdentity<'a> {
+    /// Client certificate chain, leaf first.
+    pub cert_chain_pem: &'a [u8],
+    /// Private key of the leaf certificate.
+    pub key_pem: &'a [u8],
 }
 
 /// TLS acceptor of the listener (A11), with access to the negotiated (ALPN).
@@ -99,9 +256,10 @@ impl ServerTls {
     }
 
     /// Whether `other`'s certificate material can be installed in this live
-    /// acceptor. A QUIC endpoint freezes its ALPN, client-CA verifier and
-    /// minimum version, so a change to any of those cannot be adopted; every
-    /// certificate, key and SNI-name change can.
+    /// acceptor. A change to the ALPN, client-CA verifier, version range or
+    /// key-exchange policy is installed by replacing the QUIC endpoint's
+    /// server configuration for new connections (ADR-0058); every
+    /// certificate, key and SNI-name change is adopted in place.
     #[must_use]
     pub fn can_adopt_certificates(&self, other: &Self) -> bool {
         self.non_certificate_fingerprint == other.non_certificate_fingerprint
@@ -129,6 +287,13 @@ impl ServerTls {
     pub fn quic_server_config(&self, idle: Duration) -> Result<quinn::ServerConfig, TlsError> {
         let mut config = (*self.config).clone();
         config.alpn_protocols = vec![b"h3".to_vec()];
+        // 0-RTT is not enabled on QUIC either: early data is protected by the
+        // ticket's PSK, not by the new hybrid key exchange, so accepting it
+        // would let a resumed session carry application bytes before the
+        // `pqc = "require"` policy is enforced. rustls defaults to 0 and
+        // quinn's `TryFrom<Arc<ServerConfig>>` preserves the value; setting it
+        // explicitly keeps a future default change from silently enabling it.
+        config.max_early_data_size = 0;
         let crypto = quinn::crypto::rustls::QuicServerConfig::try_from(config).map_err(|_| {
             TlsError::Config(
                 "QUIC needs TLS 1.3 cipher suites (aws-lc-rs provides them; check min_version)"
@@ -265,7 +430,8 @@ impl SniResolver {
 
 /// The resolver a built acceptor consults. It owns the resolver behind a lock
 /// because a rotation must take effect on an acceptor that already exists —
-/// including a QUIC endpoint, whose TLS settings are frozen once created.
+/// including a QUIC endpoint, whose resolver is consulted on every handshake
+/// while its other TLS settings are replaced for new connections.
 #[derive(Debug)]
 struct HotCerts {
     current: RwLock<Arc<SniResolver>>,
@@ -345,11 +511,17 @@ impl std::fmt::Debug for ClientTls {
 fn protocol_versions(
     min: TlsVersion,
     max: Option<TlsVersion>,
+    policy: &KxPolicy,
 ) -> &'static [&'static rustls::SupportedProtocolVersion] {
     const V12: &[&rustls::SupportedProtocolVersion] =
         &[&rustls::version::TLS13, &rustls::version::TLS12];
     const V12_ONLY: &[&rustls::SupportedProtocolVersion] = &[&rustls::version::TLS12];
     const V13: &[&rustls::SupportedProtocolVersion] = &[&rustls::version::TLS13];
+    // `pqc = "require"` pins TLS 1.3: TLS 1.2 has no hybrid key exchange and
+    // must never become a silent bypass of the requirement.
+    if policy.tls13_only() {
+        return V13;
+    }
     match (min, max) {
         (TlsVersion::V1_2, Some(TlsVersion::V1_2)) => V12_ONLY,
         (TlsVersion::V1_2, _) => V12,
@@ -451,6 +623,43 @@ pub fn server_config_with_sni_and_max(
     min: TlsVersion,
     max: Option<TlsVersion>,
 ) -> Result<ServerTls, TlsError> {
+    server_config_with_policy(
+        cert_chain_pem,
+        key_pem,
+        sni,
+        client_ca_pem,
+        alpn,
+        min,
+        max,
+        &KxPolicy::default(),
+    )
+}
+
+/// [`server_config_with_sni_and_max`] with an explicit key-exchange policy
+/// (`tls.pqc`/`tls.groups`).
+///
+/// The policy is validated here again — the configuration gate runs first, so
+/// this is the runtime guard for a value that bypassed it — and it pins TLS
+/// 1.3 when it is `pqc = "require"`.
+#[allow(clippy::too_many_arguments)]
+///
+///# Errors
+///
+///Returns `TlsError` when the PEM does not parse, the key does not match
+///the leaf or the key-exchange policy is invalid.
+pub fn server_config_with_policy(
+    cert_chain_pem: &[u8],
+    key_pem: &[u8],
+    sni: &[SniCertPem],
+    client_ca_pem: Option<&[u8]>,
+    alpn: &[String],
+    min: TlsVersion,
+    max: Option<TlsVersion>,
+    policy: &KxPolicy,
+) -> Result<ServerTls, TlsError> {
+    policy.validate().map_err(TlsError::Config)?;
+    let provider = policy.provider();
+    let versions = protocol_versions(min, max, policy);
     let default = certified_key(cert_chain_pem, key_pem)?;
     let mut entries = Vec::with_capacity(sni.len());
     let mut sni_names = Vec::with_capacity(sni.len());
@@ -483,7 +692,9 @@ pub fn server_config_with_sni_and_max(
         default: Arc::clone(&default),
     }));
     let resolver = Arc::clone(&hot) as Arc<dyn rustls::server::ResolvesServerCert>;
-    let builder = rustls::ServerConfig::builder_with_protocol_versions(protocol_versions(min, max));
+    let builder = rustls::ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(versions)
+        .map_err(|e| TlsError::Config(format!("TLS versions for this key-exchange policy: {e}")))?;
     let mut config = if let Some(client_ca_pem) = client_ca_pem {
         // mTLS (A15): clients must present a certificate issued by this CA.
         let ca_certs = parse_certs(client_ca_pem)?;
@@ -512,9 +723,18 @@ pub fn server_config_with_sni_and_max(
     // per-listener tuning knob.
     config.ticketer = rustls::crypto::aws_lc_rs::Ticketer::new()
         .map_err(|e| TlsError::Config(format!("TLS session ticket keys: {e}")))?;
-    let fingerprint =
-        material_fingerprint(cert_chain_pem, key_pem, sni, client_ca_pem, alpn, min, max);
-    let non_certificate_fingerprint = fixed_material_fingerprint(client_ca_pem, alpn, min, max);
+    let fingerprint = material_fingerprint(
+        cert_chain_pem,
+        key_pem,
+        sni,
+        client_ca_pem,
+        alpn,
+        min,
+        max,
+        policy,
+    );
+    let non_certificate_fingerprint =
+        fixed_material_fingerprint(client_ca_pem, alpn, min, max, policy);
     let config = Arc::new(config);
     Ok(ServerTls {
         acceptor: TlsAcceptor::from(Arc::clone(&config)),
@@ -539,14 +759,17 @@ fn leaf_fingerprint_of(leaf: &CertificateDer<'_>) -> String {
     out
 }
 
-/// Digest of the material a live QUIC endpoint freezes: client CA, ALPN and
-/// minimum version. Equal values mean two acceptors differ only in
-/// certificates, which a renewal can adopt without a restart (D7).
+/// Digest of the material a live QUIC endpoint freezes: client CA, ALPN,
+/// minimum version and the key-exchange policy. Equal values mean two
+/// acceptors differ only in certificates, which a renewal can adopt without a
+/// restart (D7); a changed policy cannot be adopted, so a QUIC listener
+/// refuses that reload instead of serving the old policy.
 fn fixed_material_fingerprint(
     client_ca_pem: Option<&[u8]>,
     alpn: &[String],
     min: TlsVersion,
     max: Option<TlsVersion>,
+    policy: &KxPolicy,
 ) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -554,13 +777,26 @@ fn fixed_material_fingerprint(
     alpn.hash(&mut hasher);
     (min == TlsVersion::V1_3).hash(&mut hasher);
     max.hash(&mut hasher);
+    hash_kx_policy(policy, &mut hasher);
     hasher.finish()
 }
 
+/// Hashes the policy identity into a fingerprint: the mode and the effective
+/// group order. Two policies that differ only in an unreachable alias parse to
+/// the same [`KxGroup`] and are intentionally the same policy.
+fn hash_kx_policy(policy: &KxPolicy, hasher: &mut impl std::hash::Hasher) {
+    use std::hash::Hash as _;
+    policy.mode.hash(hasher);
+    for group in policy.effective_groups() {
+        group.hash(hasher);
+    }
+}
+
 /// Digest of everything that changes what the endpoint asserts: the default
-/// chain and key, every SNI chain/key/name set, the client CA, ALPN and the
-/// minimum version. Two acceptors with the same digest were built from the
-/// same TLS material.
+/// chain and key, every SNI chain/key/name set, the client CA, ALPN, the
+/// version range and the key-exchange policy. Two acceptors with the same
+/// digest were built from the same TLS material and policy.
+#[allow(clippy::too_many_arguments)]
 fn material_fingerprint(
     cert_chain_pem: &[u8],
     key_pem: &[u8],
@@ -569,6 +805,7 @@ fn material_fingerprint(
     alpn: &[String],
     min: TlsVersion,
     max: Option<TlsVersion>,
+    policy: &KxPolicy,
 ) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -583,6 +820,7 @@ fn material_fingerprint(
     alpn.hash(&mut hasher);
     (min == TlsVersion::V1_3).hash(&mut hasher);
     max.hash(&mut hasher);
+    hash_kx_policy(policy, &mut hasher);
     hasher.finish()
 }
 
@@ -632,8 +870,61 @@ pub fn client_config(
     alpn: &[String],
     min: TlsVersion,
 ) -> Result<ClientTls, TlsError> {
-    let versions = protocol_versions(min, None);
-    let builder = rustls::ClientConfig::builder_with_protocol_versions(versions);
+    client_config_with_policy(
+        ca_pem,
+        verify,
+        server_name,
+        alpn,
+        min,
+        None,
+        &KxPolicy::default(),
+    )
+}
+
+/// [`client_config`] with an explicit key-exchange policy
+/// (`backend.*.tls.pqc`/`groups`).
+///
+/// `pqc = "prefer"` only controls what `EQProxy` **offers**: on the client side
+/// the backend still chooses the group, so it can answer with a classical one
+/// even when the hybrid is offered. `pqc = "require"` removes that ambiguity:
+/// the only group offered is the hybrid one and TLS 1.3 is pinned, so a
+/// backend that cannot negotiate it fails the handshake instead of silently
+/// downgrading.
+#[allow(clippy::too_many_arguments)]
+///
+/// `identity` presents a client certificate to the backend (mTLS egress),
+/// independent of backend verification: both can be on at once, and
+/// `verify = false` does not disable the client identity.
+///
+///# Errors
+///
+///Returns `TlsError` when the CA bundle or the client PEMs do not parse, the
+///client key does not match its leaf, or the key-exchange policy is invalid.
+pub fn client_config_with_policy(
+    ca_pem: Option<&[u8]>,
+    verify: bool,
+    server_name: Option<&str>,
+    alpn: &[String],
+    min: TlsVersion,
+    identity: Option<ClientIdentity<'_>>,
+    policy: &KxPolicy,
+) -> Result<ClientTls, TlsError> {
+    policy.validate().map_err(TlsError::Config)?;
+    let provider = policy.provider();
+    let versions = protocol_versions(min, None, policy);
+    let builder = rustls::ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(versions)
+        .map_err(|e| TlsError::Config(format!("TLS versions for this key-exchange policy: {e}")))?;
+    // The client identity is parsed before the builder branch so a key that
+    // does not match its leaf fails at load time (with the field context the
+    // CLI adds), never at the first backend handshake.
+    let client_auth = identity
+        .map(|identity| {
+            let certs = parse_certs(identity.cert_chain_pem)?;
+            let key = parse_key(identity.key_pem)?;
+            Ok::<_, TlsError>((certs, key))
+        })
+        .transpose()?;
     let mut config = if verify {
         let mut roots = RootCertStore::empty();
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
@@ -644,14 +935,29 @@ pub fn client_config(
                     .map_err(|e| TlsError::Ca(format!("invalid root: {e}")))?;
             }
         }
-        builder.with_root_certificates(roots).with_no_client_auth()
+        let wants = builder.with_root_certificates(roots);
+        match client_auth {
+            Some((certs, key)) => wants.with_client_auth_cert(certs, key).map_err(|e| {
+                TlsError::Key(format!(
+                    "client certificate and key cannot be used together: {e}"
+                ))
+            })?,
+            None => wants.with_no_client_auth(),
+        }
     } else {
-        builder
+        let wants = builder
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(NoVerifier(
                 rustls::crypto::aws_lc_rs::default_provider(),
-            )))
-            .with_no_client_auth()
+            )));
+        match client_auth {
+            Some((certs, key)) => wants.with_client_auth_cert(certs, key).map_err(|e| {
+                TlsError::Key(format!(
+                    "client certificate and key cannot be used together: {e}"
+                ))
+            })?,
+            None => wants.with_no_client_auth(),
+        }
     };
     config.alpn_protocols = alpn.iter().map(|proto| proto.as_bytes().to_vec()).collect();
     let server_name = server_name
@@ -742,6 +1048,10 @@ mod tests {
     const BETA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fixtures/beta.pem"));
     const BETA_KEY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fixtures/beta.key"));
     const MTLS_CA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/fixtures/mtls-ca.pem"));
+    const MTLS_CLIENT: &[u8] =
+        include_bytes!(concat!(env!("OUT_DIR"), "/fixtures/mtls-client.pem"));
+    const MTLS_CLIENT_KEY: &[u8] =
+        include_bytes!(concat!(env!("OUT_DIR"), "/fixtures/mtls-client.key"));
 
     /// Leaf DER of a PEM chain (what the handshake serves).
     fn leaf(pem: &[u8]) -> Vec<u8> {
@@ -964,7 +1274,7 @@ mod tests {
     #[test]
     fn protocol_range_caps_tls12_and_keeps_tls13_by_default() {
         let versions = |min, max| {
-            protocol_versions(min, max)
+            protocol_versions(min, max, &KxPolicy::default())
                 .iter()
                 .map(|version| version.version)
                 .collect::<Vec<_>>()
@@ -985,6 +1295,136 @@ mod tests {
         assert_eq!(
             versions(TlsVersion::V1_3, Some(TlsVersion::V1_3)),
             vec![rustls::ProtocolVersion::TLSv1_3]
+        );
+    }
+
+    #[cfg_attr(miri, ignore = "uses rustls/aws-lc-rs (FFI not emulatable by miri)")]
+    #[test]
+    fn client_identity_is_loaded_and_a_mismatched_key_is_rejected_at_once() {
+        let identity = ClientIdentity {
+            cert_chain_pem: MTLS_CLIENT,
+            key_pem: MTLS_CLIENT_KEY,
+        };
+        client_config_with_policy(
+            Some(MTLS_CA),
+            true,
+            Some("localhost"),
+            &["http/1.1".to_owned()],
+            TlsVersion::V1_2,
+            Some(identity),
+            &KxPolicy::default(),
+        )
+        .expect("a matching client certificate and key build a client");
+
+        // A key from another pair must fail while loading, not at the first
+        // backend handshake.
+        let mismatched = ClientIdentity {
+            cert_chain_pem: MTLS_CLIENT,
+            key_pem: KEY,
+        };
+        let err = client_config_with_policy(
+            Some(MTLS_CA),
+            true,
+            Some("localhost"),
+            &[],
+            TlsVersion::V1_2,
+            Some(mismatched),
+            &KxPolicy::default(),
+        )
+        .expect_err("a mismatched client key must be rejected");
+        assert!(
+            err.to_string().contains("client certificate and key"),
+            "{err}"
+        );
+    }
+
+    #[cfg_attr(miri, ignore = "uses rustls/aws-lc-rs (FFI not emulatable by miri)")]
+    #[test]
+    fn require_pins_tls13_and_a_changed_kx_policy_cannot_be_adopted() {
+        use eqproxy_core::tls_policy::{KxGroupName, PqMode};
+
+        let required = KxPolicy::new(PqMode::Require, Some(vec![KxGroupName::X25519MlKem768]));
+        let versions = protocol_versions(TlsVersion::V1_2, None, &required)
+            .iter()
+            .map(|version| version.version)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            versions,
+            vec![rustls::ProtocolVersion::TLSv1_3],
+            "require must remove TLS 1.2 even when min_version = 1.2"
+        );
+        let live = server_config_with_policy(
+            CERT,
+            KEY,
+            &[],
+            None,
+            &["http/1.1".to_owned()],
+            TlsVersion::V1_2,
+            None,
+            &required,
+        )
+        .expect("require policy builds");
+
+        // An incoherent policy is refused by the runtime guard, not only by
+        // the configuration gate.
+        let incoherent = KxPolicy::new(
+            PqMode::Require,
+            Some(vec![KxGroupName::X25519MlKem768, KxGroupName::X25519]),
+        );
+        let err = server_config_with_policy(
+            CERT,
+            KEY,
+            &[],
+            None,
+            &[],
+            TlsVersion::V1_2,
+            None,
+            &incoherent,
+        )
+        .expect_err("require with a classical fallback must be refused");
+        assert!(err.to_string().contains("only the hybrid group"), "{err}");
+
+        // The policy is part of the non-certificate fingerprint: a renewal
+        // with a different policy is a full configuration replacement for new
+        // QUIC connections, not an in-place certificate adoption, while the
+        // same policy stays adoptable.
+        let same_policy_other_cert = server_config_with_sni_and_max(
+            BETA,
+            BETA_KEY,
+            &[],
+            None,
+            &["http/1.1".to_owned()],
+            TlsVersion::V1_2,
+            None,
+        )
+        .expect("default policy acceptor");
+        assert!(
+            !live.can_adopt_certificates(&same_policy_other_cert),
+            "require and prefer are different frozen policies"
+        );
+        let prefer_acceptor = server_config_with_sni_and_max(
+            CERT,
+            KEY,
+            &[],
+            None,
+            &["http/1.1".to_owned()],
+            TlsVersion::V1_2,
+            None,
+        )
+        .expect("prefer acceptor");
+        assert!(same_policy_other_cert.can_adopt_certificates(&prefer_acceptor));
+
+        // `off` removes the hybrid group from the effective list; `prefer`
+        // keeps the pinned default order with the hybrid first.
+        assert!(
+            !KxPolicy::new(PqMode::Off, None)
+                .effective_groups()
+                .iter()
+                .any(|group| group.is_hybrid())
+        );
+        assert_eq!(
+            KxPolicy::default().effective_groups().first(),
+            Some(&KxGroupName::X25519MlKem768)
         );
     }
 

@@ -3,8 +3,9 @@
 EQProxy imports the Caddyfile and Caddy's native JSON (`caddy adapt`) with
 `eqproxy config import --from caddy`. The report classifies every directive as
 converted, converted with a degradation, reviewed, or rejected. This page is the
-operator's short version: the four differences that change behaviour, how to
-verify them, and the migration loop.
+operator's short version: the four differences that change behaviour, the
+global block and placeholders (section 5), how to verify them, and the migration
+loop.
 
 Scope and refusals: [ADR-0056](adr/0056-caddy-importer-scope.md). The importer
 subset is exercised against a real Caddy container in
@@ -64,6 +65,45 @@ EQProxy does not implement ACME:
 What to do: put the final certificate and key in
 `[listener.<name>.tls]` yourself; `config validate` reads them. Test:
 `tls_forms_are_classified_without_copying_paths`.
+
+## 5. Global options and placeholders (C-12)
+
+The global block is classified option by option, never copied wholesale:
+
+| Caddy | Importer |
+|---|---|
+| `email …` | review (no ACME account in EQProxy) |
+| `admin off` | converted: no `[admin]` is emitted, so the API stays disabled |
+| `admin <addr>` / `admin { … }` | review; the address, origins and origin enforcement are not copied |
+| `auto_https off` | converted as an explicit decision: no certificate automation and no automatic redirects; the protocol does **not** change |
+| `auto_https on/disable_*` | review |
+| `servers { … }` | each option reviewed; `0rtt off` is converted (EQProxy never offers 0-RTT); `name` is informational; a duplicate `servers` block for the same listener is rejected like Caddy |
+
+**`auto_https off` is not "serve HTTP".** Caddy keeps a host site on HTTPS and
+only stops automating certificates/redirects; a port-only address (`:8080`) is
+plain HTTP. The importer emits 443 for a host site (TLS material is still the
+operator's, C-10) and never turns it into HTTP:80 because automatic HTTPS is
+off. Explicit `http://` stays plain.
+
+Placeholders are decided by measured behaviour, not by documentation. In
+Caddy v2.11.9 and EQProxy 0.10.1, with `Host: c12.example:PORT`:
+
+| Placeholder | Caddy examples | EQProxy template | Verdict |
+|---|---|---|---|
+| `{http.request.hostport}` | `c12.example:PORT` | `$host` | converted (`Location` and response headers) |
+| `{http.request.host}`, `{host}` | `c12.example` (no port) | `$host` includes the port | review |
+| `{http.request.uri.path}`, `{path}` | `/a/b` from `/a%2Fb` (decoded) | `$uri` keeps reserved escapes, rejects `%2F` | review |
+| `{http.request.uri}`, `{uri}` | raw `/a%2Fb?x=1` | `$request_uri` normalises escapes | review |
+| `{http.request.uri.query}`, `{query}` | raw query | no query variable | review |
+| `{http.error.status_code}`, `{err.status_code}` | e.g. `502` in `handle_errors` | no error context | review |
+
+If a site contains a **review** placeholder in a position that would be
+emitted, the site is not generated: the import exits `2`, the report keeps the
+placeholder row (location, context, original text, cause, impact, action) and
+the generated TOML contains no `{…}`. The importer never substitutes `$host`
+for a host-without-port or `$uri` for a decoded path; those are real semantic
+differences. See the [C-12 evidence](evidence/v0102-caddy-c12.md) and
+[ADR-0060](adr/0060-caddy-globals-and-placeholders.md).
 
 ## The migration loop
 

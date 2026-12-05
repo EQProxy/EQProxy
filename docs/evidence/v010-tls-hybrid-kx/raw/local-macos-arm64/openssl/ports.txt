@@ -1,0 +1,4 @@
+# The OpenSSL ingress matrix re-run used PORT=28643 and ORIGIN_PORT=28680
+# because 127.0.0.1:28443 was held by an unrelated process of another project
+# (`exyonq`, PID 41560, /Volumes/Lexar/Cursor/exyonq-github). That process was
+# not touched; the harness accepts PORT/ORIGIN_PORT to stay isolated.

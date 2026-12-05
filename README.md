@@ -68,11 +68,13 @@ Try it on a staging config and tell me what breaks:
 Typed per-listener routing rules (host/path/method/header/cookie/map/IP, first
 match wins) with four actions — `use_backend`, `split` (weighted canary,
 `weight = 0` rollback, hash pinning, mirroring), `redirect` and
-`direct_response`; TLS, mTLS and SNI; HTTP/2 termination and backend h2; HTTP/3
-over QUIC; gRPC; WebSocket and CONNECT; gzip/Brotli; a per-listener response
-cache; health checks; failover with `priority` ladders and backup pools; hot
-reload without a control plane; an admin API with roles and audit; opt-in
-metrics; and a server-rendered panel with no JavaScript.
+`direct_response`; TLS, mTLS on listeners and backends, and SNI; hybrid TLS key exchange
+(`X25519MLKEM768`) with a validated `off`/`prefer`/`require` policy; HTTP/2
+termination and backend h2; HTTP/3 over QUIC; gRPC; WebSocket and CONNECT;
+gzip/Brotli; a per-listener response cache; health checks; failover with
+`priority` ladders and backup pools; hot reload without a control plane; an
+admin API with roles and audit; opt-in metrics; and a server-rendered panel with
+no JavaScript.
 
 ## Install
 

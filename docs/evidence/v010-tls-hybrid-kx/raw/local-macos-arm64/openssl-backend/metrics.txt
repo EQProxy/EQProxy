@@ -1,0 +1,5 @@
+eqproxy_tls_handshakes_total{direction="egress",transport="tcp",tls_version="1.3",kx_group="X25519"} 1
+eqproxy_tls_handshakes_total{direction="egress",transport="tcp",tls_version="1.3",kx_group="X25519MLKEM768"} 1
+eqproxy_tls_handshakes_total{direction="egress",transport="tcp",tls_version="1.3",kx_group="X25519MLKEM768"} 1
+eqproxy_tls_handshakes_total{direction="egress",transport="tcp",tls_version="1.3",kx_group="X25519MLKEM768"} 1
+eqproxy_tls_handshakes_total{direction="egress",transport="tcp",tls_version="1.2",kx_group="X25519"} 1

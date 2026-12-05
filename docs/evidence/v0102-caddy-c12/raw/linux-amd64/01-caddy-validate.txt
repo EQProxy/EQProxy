@@ -1,0 +1,10 @@
+{"level":"info","ts":1796435235.8378031,"msg":"using config from file","file":"/tmp/tmp.NDGUvgJOjN/01-globals-placeholders.caddyfile"}
+{"level":"info","ts":1796435235.838736,"msg":"adapted config to JSON","adapter":"caddyfile"}
+{"level":"info","ts":1796435235.8391485,"logger":"http.auto_https","msg":"automatic HTTPS is completely disabled for server","server_name":"srv0"}
+{"level":"info","ts":1796435235.8391552,"logger":"http.auto_https","msg":"automatic HTTPS is completely disabled for server","server_name":"srv1"}
+{"level":"info","ts":1796435235.839157,"logger":"http.auto_https","msg":"automatic HTTPS is completely disabled for server","server_name":"srv2"}
+{"level":"info","ts":1796435235.8391585,"logger":"http.auto_https","msg":"automatic HTTPS is completely disabled for server","server_name":"srv3"}
+{"level":"info","ts":1796435235.8392277,"logger":"tls.cache.maintenance","msg":"started background certificate maintenance","cache":"0x1ee10a946f80"}
+{"level":"info","ts":1796435235.8393264,"logger":"http","msg":"servers shutting down with eternal grace period"}
+{"level":"info","ts":1796435235.8393672,"logger":"tls.cache.maintenance","msg":"stopped background certificate maintenance","cache":"0x1ee10a946f80"}
+Valid configuration

@@ -199,6 +199,26 @@ pub enum TlsVersion {
     V1_3,
 }
 
+/// Post-quantum key-exchange policy of a TLS endpoint (`tls.pqc`).
+///
+/// The hybrid group is `X25519MLKEM768` (X25519 + ML-KEM-768) and applies to
+/// TLS 1.3 only; `off` and `prefer` keep TLS 1.2 and its classical groups
+/// exactly as before. `require` pins the endpoint at TLS 1.3 and fails a peer
+/// without a common hybrid group instead of falling back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum PqcMode {
+    /// Classical groups only: the hybrid group is neither offered nor
+    /// accepted.
+    Off,
+    /// Prefer `X25519MLKEM768` and keep classical fallbacks (default: the
+    /// order the pinned rustls/aws-lc-rs build already uses).
+    #[default]
+    Prefer,
+    /// Only `X25519MLKEM768`, TLS 1.3 only: no silent downgrade.
+    Require,
+}
+
 /// One SNI certificate of a listener (B-I2/B-H10/B-E9; Envoy
 /// `filter_chains` per SNI, nginx multiple `ssl_certificate`): the
 /// listener serves it for the names it declares and the default
@@ -248,6 +268,19 @@ pub struct TlsServerConfig {
     /// Client CA PEM: present = mTLS (A15) — client certificates are
     /// required and verified against this bundle.
     pub client_ca: Option<String>,
+    /// Post-quantum key-exchange policy for TLS 1.3 (default `prefer`; `off`
+    /// removes the hybrid group, `require` accepts only it and pins TLS 1.3).
+    #[serde(default)]
+    pub pqc: PqcMode,
+    /// Explicit key-exchange groups, most preferred first (e.g.
+    /// `["X25519MLKEM768", "X25519"]`). Absent = the `pqc` mode default.
+    /// Accepted names: `X25519MLKEM768`, `X25519`, `secp256r1`, `secp384r1`
+    /// (case-insensitive; `P-256`/`prime256v1` and `P-384` are aliases). The
+    /// list must be coherent with `pqc`: no hybrid group under `off`, the
+    /// hybrid group plus a classical fallback under `prefer`, and only
+    /// `X25519MLKEM768` under `require`.
+    #[serde(default)]
+    pub groups: Option<Vec<String>>,
 }
 
 /// TLS to the backend (A12): verification on by default.
@@ -259,6 +292,14 @@ pub struct TlsClientConfig {
     pub verify: bool,
     /// Extra CA PEM to verify the backend (private CAs, tests).
     pub ca_file: Option<String>,
+    /// Client certificate chain PEM presented to the backend (mTLS egress,
+    /// leaf first). Requires `client_key`; absent = no client certificate.
+    /// Independent of `verify`: the backend is still verified when `verify`
+    /// is true.
+    pub client_cert: Option<String>,
+    /// PEM private key of `client_cert` (PKCS#8, PKCS#1 or SEC1). Requires
+    /// `client_cert`.
+    pub client_key: Option<String>,
     /// Name to verify/SNI; defaults to the host part of the address.
     pub server_name: Option<String>,
     /// ALPN protocols to offer in the handshake; empty = no ALPN. Listing
@@ -268,9 +309,23 @@ pub struct TlsClientConfig {
     /// never interprets ALPN.
     #[serde(default)]
     pub alpn: Vec<String>,
-    /// Minimum TLS version (default 1.2).
+    /// Minimum TLS version (default 1.2). With `pqc = "require"` the client
+    /// pins TLS 1.3 regardless, because the hybrid group does not exist in
+    /// TLS 1.2.
     #[serde(default)]
     pub min_version: TlsVersion,
+    /// Post-quantum key-exchange policy offered to backends (default
+    /// `prefer`). `prefer` only controls what `EQProxy` offers: the backend
+    /// still chooses the group, so it may answer classically. `require`
+    /// offers only `X25519MLKEM768` and pins TLS 1.3, so a backend without a
+    /// common hybrid group fails instead of downgrading.
+    #[serde(default)]
+    pub pqc: PqcMode,
+    /// Explicit key-exchange groups offered to backends, most preferred
+    /// first. Absent = the `pqc` mode default. Same accepted names and
+    /// coherence rules as the listener field `listener.*.tls.groups`.
+    #[serde(default)]
+    pub groups: Option<Vec<String>>,
 }
 
 /// A parsed server address: a literal `IP:PORT`, a `HOSTNAME:PORT`
@@ -443,8 +498,11 @@ pub struct HealthCheckConfig {
     /// Consecutive successes to mark a server up.
     #[serde(default = "default_rise")]
     pub rise: u32,
-    /// Check type (`"type"` key): `"tcp"` (connect only, default) or
-    /// `"http"` (B-H6: request + `expect` matching).
+    /// Check type (`"type"` key): `"tcp"` (connect only, default), `"http"`
+    /// (B-H6: request + `expect` matching) or `"https"` (the same HTTP check
+    /// over TLS, using this backend's `[backend.*.tls]`: CA, SNI, key-exchange
+    /// policy and client certificate when configured). `"https"` requires
+    /// `[backend.*.tls]` and an IP/hostname server (not a Unix socket).
     #[serde(rename = "type", default)]
     pub kind: HealthCheckKind,
     /// HTTP check: request path (default `/`).
@@ -476,6 +534,10 @@ pub enum HealthCheckKind {
     Tcp,
     /// HTTP request with `expect status`/`expect rstring` (B-H6).
     Http,
+    /// The same HTTP request over TLS, using the backend's TLS configuration
+    /// (verification, `ca_file`, `server_name`, key-exchange policy and the
+    /// optional client certificate).
+    Https,
 }
 
 /// HTTP health-check request method.

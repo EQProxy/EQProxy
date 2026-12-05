@@ -1,0 +1,18 @@
+== oracle -> netcup 159.195.138.135
+159.195.138.135 via 10.0.0.1 dev enp0s6 src 10.0.0.37 uid 1001 
+    cache 
+2: enp0s6: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 9000 qdisc mq state UP mode DEFAULT group default qlen 1000
+-- tracepath --
+ 1?: [LOCALHOST]                      pmtu 9000
+ 1:  140.91.234.238                                        0.303ms asymm  2 
+ 1:  140.91.235.24                                         0.285ms asymm  2 
+ 2:  140.91.234.228                                        0.177ms pmtu 1500
+ 2:  62.115.182.149                                        0.451ms 
+ 3:  62.115.182.148                                        0.654ms 
+ 4:  62.115.139.116                                        3.415ms asymm  6 
+ 5:  62.115.139.105                                      159.739ms asymm 17 
+-- ping DF --
+size=1200 ok
+size=1400 ok
+size=1472 ok
+size=1473 fail

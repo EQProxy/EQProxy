@@ -1,0 +1,9 @@
+--- eqproxy
+eqproxy 0.10.1
+525d0dbf7229921e665309fc6832420ce95b2bde6fe9686ac2d006e34159eec2  /root/eqproxy-c12/target/release/eqproxy
+--- host
+Linux 6.8.0-147-generic
+x86_64
+--- caddy
+v2.11.9 h1:bhZtcRKQOq0fuLvEgCdPYvUxXyGn9kzjG4lh2332DTE=
+a563843e11cbce39c557bd429ebb787d56f49d51d9bbb3292cd9b36b37a60cdf  /tmp/caddy

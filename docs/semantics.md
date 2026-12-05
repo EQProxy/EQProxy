@@ -99,9 +99,10 @@ not hidden behind the same word.
   concurrent QUIC connections. h3 `stream_buffer_bytes` defaults to 16 KiB.
 - **What it does NOT do.** There is no HTTP/3 towards backends: it is an
   experimental extension with no parity commitment (PARITY_MATRIX A5,
-  `Designed (scope)`). Changing ALPN, the mTLS `client_ca` or the version range
-  of a live QUIC endpoint requires a restart; only the certificate rotates
-  hot.
+  `Designed (scope)`). ALPN, the mTLS `client_ca`, the version range and the
+  key-exchange policy of a live QUIC endpoint do not require a restart: the
+  endpoint replaces its TLS configuration for new connections and the
+  established ones keep their handshake (ADR-0058).
 
 ## 5. TLS, SNI and mTLS
 
@@ -111,14 +112,27 @@ not hidden behind the same word.
   handshake. mTLS verifies the chain against `client_ca`. Towards the backend,
   certificate **and hostname** are verified by default (Mozilla roots +
   `ca_file`); `verify = false` is an explicit opt-out documented as dangerous.
+- **Hybrid key exchange.** `tls.pqc` and `tls.groups` select the TLS 1.3
+  key exchange on listeners (TCP and QUIC through the same configuration) and
+  towards backends: `off` (classical only), `prefer` (default: offer
+  `X25519MLKEM768` first, keep a classical fallback) or `require` (hybrid only,
+  TLS 1.3 only, explicit failure instead of downgrade). The negotiated version
+  and group are exported after the handshake on TCP and QUIC; the
+  configuration is never used as evidence. Only the group this build really
+  ships is accepted (ADR-0057).
 - **Limits.** `min_version`/`max_version` bound the range; a QUIC listener
   cannot go below 1.3. Certificate renewal is atomic and does not drop
   established connections (ADR-0025). The handshake falls under
-  `client_header_timeout`.
+  `client_header_timeout`. A live QUIC endpoint replaces the policy for new
+  connections without a restart (ADR-0058), and the QUIC session reports its
+  real group through the patched `quinn-proto` (ADR-0059).
 - **What it does NOT do.** Ciphers, OCSP stapling, DH parameters and the
   session cache are provider-managed: there is no operator knob
-  (ADR-0035/ADR-0046). Certificate expiry and `not_after` are not checked.
-  There is no mapping from mTLS client identity (subject/DN) to rules:
+  (ADR-0035/ADR-0046), with the key-exchange group as the single deliberate
+  exception (ADR-0057). Certificate authentication stays classical: hybrid key
+  exchange does not make RSA/ECDSA signatures post-quantum, no FIPS claim is
+  made, and 0-RTT is not enabled. Certificate expiry and `not_after` are not
+  checked. There is no mapping from mTLS client identity (subject/DN) to rules:
   accepting a certificate does not by itself authorize anything.
 
 ## 6. Rules, actions and native filters
@@ -284,7 +298,8 @@ not hidden behind the same word.
 - **What it does NOT do.** There is no persistence/drift of API writes, no
   durable audit sink, no per-user identity (only read/write roles) and no
   multi-instance desired/applied revision. A candidate the dataplane rejects
-  (bind, TLS frozen on QUIC) is `409`; neither parsing nor validation changes
+  (bind, an unusable candidate QUIC TLS configuration) is `409`; neither parsing
+nor validation changes
   the live generation. Token or endpoint changes are not hot.
 
 ## 14. WASM plugins

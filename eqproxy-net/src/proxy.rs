@@ -1401,8 +1401,12 @@ pub enum ProxyError {
     },
     #[error("listener \"{name}\": invalid QUIC configuration: {reason}")]
     QuicConfig { name: String, reason: String },
+    /// Historical refusal for a frozen QUIC TLS change. Kept for API
+    /// compatibility; the dataplane no longer returns it: a live QUIC
+    /// endpoint replaces its server configuration (new connections only) and
+    /// keeps serving the established ones.
     #[error(
-        "listener \"{name}\": changing ALPN, the client CA or the minimum TLS version of a live QUIC endpoint needs a process restart; the running config keeps serving"
+        "listener \"{name}\": changing ALPN, the client CA, the TLS version range or the key-exchange policy of a live QUIC endpoint needs a process restart"
     )]
     QuicTlsReload { name: String },
 }
@@ -1420,6 +1424,12 @@ enum KeptQuic {
     /// it consults per handshake — so renewal needs no rebind, no dropped
     /// connection and no window where handshakes are refused.
     Adopt,
+    /// The frozen TLS material changed (ALPN, mTLS CA, version range or
+    /// key-exchange policy): the endpoint is kept and its **server
+    /// configuration is replaced for new incoming connections**
+    /// (`quinn::Endpoint::set_server_config`). Established connections keep
+    /// the handshake they completed; no rebind, no dropped session.
+    Replace(Box<quinn::ServerConfig>),
 }
 
 /// What a hot swap prepared for one listener: a kept TCP socket (whose QUIC
@@ -1944,11 +1954,13 @@ impl BoundProxy {
                 prepared.push((cfg, PreparedSocket::Fresh { listener, quic }));
                 continue;
             };
-            // A live QUIC endpoint freezes its ALPN, mTLS verifier and TLS
-            // version, but it consults its certificate resolver on every
-            // handshake. A renewal (chains, keys, SNI names) is therefore
-            // adopted in place at commit; anything else still needs a
-            // restart, and the swap is refused before mutating (D7).
+            // A live QUIC endpoint consults its certificate resolver on every
+            // handshake, so a renewal (chains, keys, SNI names) is adopted in
+            // place at commit. Anything else that its TLS configuration
+            // freezes (ALPN, mTLS CA, version range, key-exchange policy) is
+            // replaced for **new** connections via
+            // `Endpoint::set_server_config`; established connections keep
+            // their handshake. Every fallible step happens before commit.
             let entry = &self.entries[index];
             let running = current_cfg(&entry.cfg);
             let quic = if !cfg.quic {
@@ -1967,9 +1979,22 @@ impl BoundProxy {
                 {
                     KeptQuic::Adopt
                 } else {
-                    return Err(ProxyError::QuicTlsReload {
-                        name: cfg.name.clone(),
-                    });
+                    let name = cfg.name.clone();
+                    let server_tls =
+                        cfg.server_tls
+                            .as_ref()
+                            .ok_or_else(|| ProxyError::QuicConfig {
+                                name: name.clone(),
+                                reason: "quic = true needs [listener.<name>.tls]".to_owned(),
+                            })?;
+                    let server =
+                        server_tls
+                            .quic_server_config(cfg.idle_timeout)
+                            .map_err(|err| ProxyError::QuicConfig {
+                                name,
+                                reason: err.to_string(),
+                            })?;
+                    KeptQuic::Replace(Box::new(server))
                 }
             } else {
                 KeptQuic::Start(open_quic(&cfg, entry.local)?)
@@ -2018,6 +2043,9 @@ impl BoundProxy {
                             }
                         }
                     }
+                    // The acceptor a replacement configuration captures, kept
+                    // before `cfg` moves into the shared slot.
+                    let served_tls = cfg.server_tls.clone();
                     // The endpoint reads the new config from the shared slot
                     // for every connection it accepts.
                     *entry
@@ -2043,6 +2071,18 @@ impl BoundProxy {
                         // The resolver now answers with the new material; the
                         // endpoint, its socket and its live connections stay.
                         KeptQuic::Adopt => {}
+                        KeptQuic::Replace(server) => {
+                            if let Some(live) = entry.quic.as_mut() {
+                                // New incoming connections use the new TLS
+                                // configuration; established connections keep
+                                // the handshake and keys they already have.
+                                live.endpoint.set_server_config(Some(*server));
+                                // Later certificate-only renewals must adopt
+                                // into the acceptor whose resolver this config
+                                // captured.
+                                live.server_tls = served_tls;
+                            }
+                        }
                     }
                     summary.kept += 1;
                 }
@@ -3315,6 +3355,9 @@ async fn dial_transport(
                 return Err(OutboundError::Connect);
             }
         };
+        // The group this proxy-to-backend handshake really negotiated; the
+        // backend made the final choice, so this is evidence, not policy.
+        tls::note_client_handshake(metrics, stream.get_ref().1);
         Ok(Transport::Tls(Box::new(stream)))
     } else {
         Ok(Transport::Plain(socket))
@@ -3490,6 +3533,14 @@ async fn handle_connection(
                 return;
             }
         };
+        // What the handshake really agreed: recorded from the live rustls
+        // connection (never inferred from the policy), so the metric says
+        // `X25519MLKEM768` only when that group was negotiated.
+        tls::note_server_handshake(
+            &metrics,
+            eqproxy_core::TlsTransport::Tcp,
+            stream.get_ref().1,
+        );
         // A TCP tunnel relays bytes: an `h2` ALPN hint there is the
         // client's choice for what the *backend* speaks, never a reason to
         // parse the stream here.

@@ -1,0 +1,22 @@
+schema_version = 1
+shutdown_grace = "1s"
+
+[listener.wan]
+listen = "0.0.0.0:30443"
+mode = "http"
+backend = "api"
+quic = true
+
+[listener.wan.tls]
+cert = "/tmp/eqproxy-ct/cert.pem"
+key = "/tmp/eqproxy-ct/key.pem"
+alpn = ["h2", "http/1.1"]
+pqc = "prefer"
+
+[backend.api]
+server = "127.0.0.1:30480"
+
+[admin]
+listen = "127.0.0.1:30462"
+token_file = "/tmp/eqproxy-ct/read.token"
+write_token_file = "/tmp/eqproxy-ct/write.token"

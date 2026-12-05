@@ -79,10 +79,18 @@ trap 'rm -rf "$TMP"' EXIT
 # Raw scan: no --baseline, so the strict checker sees every high occurrence.
 # Exit 1 is expected while the reviewed high false positives still exist; 0 is
 # possible after they are fixed; anything above 1 is an execution failure.
+# `vendor/` is third-party source (a pinned, one-field-patched crate, see
+# ADR-0059 and vendor/quinn-proto/EQPROXY-PATCH.md): its panics/unwraps are
+# upstream's code, not changes introduced by EQProxy, and the reviewed
+# baseline fingerprints cannot apply to an unmodified upstream tree. The
+# vendored diff itself is reviewed by hand. Excluding it is scope, not
+# suppression: first-party product code stays fully in scope.
+SCOPE_EXCLUDES="vendor/*,vendor/**"
+
 RAW_DIR="$TMP/raw"
 mkdir -p "$RAW_DIR"
 set +e
-"${AUDIT[@]}" scan "$ROOT" \
+"${AUDIT[@]}" scan "$ROOT" --exclude "$SCOPE_EXCLUDES" \
     --format json --out "$RAW_DIR" --no-gap-report >"$TMP/raw.log" 2>&1
 raw_status=$?
 set -e
@@ -112,7 +120,7 @@ set -e
 # checker above additionally catches duplicate occurrences. Run it even when
 # the checker fails so the failure has a report attached.
 set +e
-"${AUDIT[@]}" scan "$ROOT" \
+"${AUDIT[@]}" scan "$ROOT" --exclude "$SCOPE_EXCLUDES" \
     --format md --out "$REPORT_DIR" --fail-on high --baseline "$BASELINE"
 report_status=$?
 set -e

@@ -1,0 +1,2 @@
+import: /var/folders/7z/2dgl35v966d7hs3w_jbg8klr0000gn/T/tmp.TW20vQciVK/01-globals-placeholders.caddyfile (caddy) → docs/evidence/v0102-caddy-c12/raw/local-macos-arm64/01-eqproxy.toml: 7 converted, 0 degraded, 4 with notes, 2 rejected
+  the generated file is valid; 2 directive(s) have no EQProxy equivalent yet (see the report)

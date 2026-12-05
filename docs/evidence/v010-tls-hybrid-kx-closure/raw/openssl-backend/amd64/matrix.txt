@@ -1,0 +1,42 @@
+=== classical-backend ===
+backend: openssl s_server -groups X25519
+front policy: pqc = "prefer"
+front identity: none
+status=200 body_prefix=b'<HTML><BODY BGCOLOR="#ff'
+=== classical-backend-require ===
+backend: openssl s_server -groups X25519
+front policy: pqc = "require"
+front identity: none
+status=502
+=== classical-backend-off ===
+backend: openssl s_server -groups X25519
+front policy: pqc = "off"
+front identity: none
+status=200 body_prefix=b'<HTML><BODY BGCOLOR="#ff'
+=== mtls-with-identity ===
+backend: openssl s_server -Verify 1 -verify_return_error -CAfile /tmp/eqproxy-ct/mtls-ca.pem
+front policy: pqc = "prefer"
+front identity: client_cert = "/tmp/eqproxy-ct/mtls-client.pem"
+client_key = "/tmp/eqproxy-ct/mtls-client.key"
+status=200 body_prefix=b'<HTML><BODY BGCOLOR="#ff'
+=== mtls-without-identity ===
+backend: openssl s_server -Verify 1 -verify_return_error -CAfile /tmp/eqproxy-ct/mtls-ca.pem
+front policy: pqc = "prefer"
+front identity: none
+status=502
+=== mtls-wrong-identity ===
+backend: openssl s_server -Verify 1 -verify_return_error -CAfile /tmp/eqproxy-ct/mtls-ca.pem
+front policy: pqc = "prefer"
+front identity: client_cert = "/tmp/eqproxy-ct/cert.pem"
+client_key = "/tmp/eqproxy-ct/key.pem"
+status=502
+=== tls12-backend-prefer ===
+backend: openssl s_server -tls1_2
+front policy: pqc = "prefer"
+front identity: none
+status=200 body_prefix=b'<HTML><BODY BGCOLOR="#ff'
+=== tls12-backend-require ===
+backend: openssl s_server -tls1_2
+front policy: pqc = "require"
+front identity: none
+status=502

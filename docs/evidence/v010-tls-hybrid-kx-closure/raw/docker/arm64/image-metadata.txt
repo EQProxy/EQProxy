@@ -1,0 +1,1 @@
+id=sha256:4afe15ae3025a1263345b794467b060689af848d20f4f37934201dca322d26fc rev=4720c73a83239e42acb3ba99a8af6c22ad8e9fe22702ce29336f9f936817ec0a user=65532:65532 entrypoint=[/opt/eqproxy] cmd=[--help] health={"Interval":30000000000,"Retries":3,"StartPeriod":10000000000,"Test":["CMD","/opt/eqproxy","healthcheck"],"Timeout":5000000000}

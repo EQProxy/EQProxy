@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use super::{Conv, Counts, Severity, Source, toml_key, toml_string};
+use super::{Conv, Counts, PlaceholderVerdict, Severity, Source, toml_key, toml_string};
 
 /// Serialises the accumulated IR as `eqproxy.toml`.
 #[allow(clippy::too_many_lines)]
@@ -135,6 +135,15 @@ pub fn emit_toml(conv: &Conv) -> String {
         }
         if listener.maxconn != 1024 {
             let _ = writeln!(out, "maxconn = {}", listener.maxconn);
+        }
+        if let Some((status, content_type, body)) = &listener.default_response {
+            let _ = writeln!(
+                out,
+                "[listener.{}.default_response]\nstatus = {status}\ncontent_type = {}\nbody = {}",
+                toml_key(name),
+                toml_string(content_type),
+                toml_string(body)
+            );
         }
         for (field, value) in [
             ("connect_timeout", &listener.connect_timeout),
@@ -399,6 +408,59 @@ fn header_ops(ops: &[super::HeaderOp]) -> String {
 /// Renders the Markdown report. `input`/`output` are placeholders that
 /// [`super::report_with_paths`] replaces with the real names.
 #[allow(clippy::too_many_lines)]
+/// Renders the C-12 placeholder table, or an empty string when the source had
+/// no placeholders. Every row names the occurrence, where it is written, the
+/// original text and the verdict with its destination or cause.
+fn placeholder_table(conv: &Conv) -> String {
+    if conv.placeholders.is_empty() {
+        return String::new();
+    }
+    let mut out = String::new();
+    out.push_str("## Placeholders de Caddy (C-12)\n\n");
+    out.push_str(
+        "Una fila por ocurrencia. `traducido` solo aparece cuando la variable de \
+         plantilla de EQProxy rinde el mismo valor que Caddy en esa posición; \
+         `revisar` significa que no se ha aproximado: el sitio con esa ocurrencia \
+         no se emite y ningún placeholder queda crudo en el TOML.\n\n",
+    );
+    out.push_str("| placeholder | normalizado | ubicación | contexto | original | veredicto | destino / causa · impacto · acción |\n|---|---|---|---|---|---|---|\n");
+    for note in &conv.placeholders {
+        let verdict = match &note.verdict {
+            PlaceholderVerdict::Translated {
+                destination,
+                semantics,
+            } => format!(
+                "traducido → `{}` — {}",
+                single_line(destination),
+                single_line(semantics)
+            ),
+            PlaceholderVerdict::Review {
+                cause,
+                impact,
+                action,
+            } => format!(
+                "revisar — causa: {} · impacto: {} · acción: {}",
+                single_line(cause),
+                single_line(impact),
+                single_line(action)
+            ),
+        };
+        let _ = writeln!(
+            out,
+            "| `{}` | `{}` | {} | {} | `{}` | {} |",
+            single_line(&note.placeholder),
+            single_line(&note.normalized),
+            single_line(&note.location),
+            single_line(&note.context),
+            single_line(&note.original),
+            verdict
+        );
+    }
+    out.push('\n');
+    out
+}
+
+#[allow(clippy::too_many_lines)]
 pub fn render(source: Source, conv: &Conv, counts: Counts) -> String {
     let mut out = String::new();
     let _ = writeln!(
@@ -507,6 +569,7 @@ pub fn render(source: Source, conv: &Conv, counts: Counts) -> String {
         );
     }
 
+    out.push_str(&placeholder_table(conv));
     let _ = writeln!(out, "\n## Detalle de la clasificación\n");
     for (severity, title) in [
         (Severity::Rejected, "❌ no traducible"),
@@ -753,6 +816,8 @@ fn source_label(source: Source) -> &'static str {
         Source::Ingress => "ingress-nginx",
         Source::Envoy => "Envoy",
         Source::Caddy => "Caddy",
+        Source::Traefik => "Traefik",
+        Source::TraefikLabels => "Traefik Docker labels",
     }
 }
 

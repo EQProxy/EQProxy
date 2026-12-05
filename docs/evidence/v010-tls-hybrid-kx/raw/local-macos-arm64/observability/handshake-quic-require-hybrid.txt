@@ -1,0 +1,63 @@
+CONNECTED(00000003)
+---
+Certificate chain
+ 0 s:CN=localhost
+   i:CN=localhost
+   a:PKEY: RSA, 2048 (bit); sigalg: sha256WithRSAEncryption
+   v:NotBefore: Dec  4 21:48:26 2026 GMT; NotAfter: Dec  1 21:48:26 2036 GMT
+---
+Server certificate
+-----BEGIN CERTIFICATE-----
+MIIDJjCCAg6gAwIBAgIUaJFeUEaR5L5g84f41FKMgPQwYdkwDQYJKoZIhvcNAQEL
+BQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIwNDIxNDgyNloXDTM2MTIw
+MTIxNDgyNlowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEF
+AAOCAQ8AMIIBCgKCAQEAn9wqhKB0xGOkZcuY8qFAjPgBVC6kDoQzf6pipRzT476Z
+w3zADfLJsRnZ+dR6gnraKNKJcwd4gssuHH+G4STrPPos+7eZlRfPuUr7Hu33S93S
+LKwS/wnHsC4gkNe0SpSzXOmXLmb/eQGIn2EsDeG7oXcl0S9khVNl4PjKDZnKJN/r
+IGONPCOGo+TBn6v0rzZ9g5fp0FKC/a+qNVJw+MckGlvaJW/0QypXVR/t09XVAzGH
+QwNXUFKEdKdFttjq8tDwByE5fFbV0CFGuqLHDYKxD58k5+zxmwRGcdXniIoKhzU9
+CT6xm1b2xyZn88ttsmWryZF/om+j3/jIU2FHOx74UwIDAQABo3AwbjAdBgNVHQ4E
+FgQUDwkAFFRLgmEH+fuCJUOR7uQ9E/EwGgYDVR0RBBMwEYIJbG9jYWxob3N0hwR/
+AAABMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgWgMBMGA1UdJQQMMAoGCCsG
+AQUFBwMBMA0GCSqGSIb3DQEBCwUAA4IBAQBLUhdSiIwqdr5IQ1Vx+KbkTcU2Kg0C
+9lUuyOA3pAqMUtrYMiPNKfrXJnRErPrjldCIyTuFKPzHUox527678PHfAetiZfmn
+zTmsvtq8TpX+t2eEsQuPRuHAnmNsNI1gtQpTenKecHYR2XYPwxoBYaafIyLtuSmU
+EfQ/8erpGRLmhbBeOtP7yBwnEX2M2OOaFX7VrdJ0HFSSMna2CLNIozB+GRQYi5H9
+b8U3GuNWIuEhqLWdJgEPmE4tT0Ks+gtmLeFoAk6zMWlzxrEEw2fvErNyQCn9BYkO
+6/znnLFw+d02gUomZ3ytKsrlcmLJp20d31JfkvR3VTZFPTOhlwrfOwtj
+-----END CERTIFICATE-----
+subject=CN=localhost
+issuer=CN=localhost
+---
+No client certificate CA names sent
+Peer signing digest: SHA512
+Peer signature type: rsa_pss_rsae_sha512
+---
+SSL handshake has read 0 bytes and written 0 bytes
+Verification: OK
+Verified peername: localhost
+---
+New, TLSv1.3, Cipher is TLS_AES_256_GCM_SHA384
+Protocol: QUICv1
+Server public key is 2048 bit
+Secure Renegotiation IS NOT supported
+Compression: NONE
+Expansion: NONE
+ALPN protocol: h3
+SSL-Session:
+    Protocol  : TLSv1.3
+    Cipher    : TLS_AES_256_GCM_SHA384
+    Session-ID: 
+    Session-ID-ctx: 
+    Resumption PSK: 
+    PSK identity: None
+    PSK identity hint: None
+    SRP username: None
+    Start Time: 1796420907
+    Timeout   : 7200 (sec)
+    Verify return code: 0 (ok)
+    Extended master secret: no
+    Max Early Data: 0
+---
+ECH: NOT CONFIGURED: -103
+---

@@ -1,0 +1,5 @@
+CA_OK
+test cross_host_wan_hybrid_handshake_and_request ... BENCH wan tcp-tls13 group=X25519 samples=30 p50_us=320890.1 p95_us=333728.0 p99_us=343093.5 mean_us=319567.5 observed=X25519 version=TLSv1_3
+BENCH wan tcp-tls13 group=X25519MLKEM768 samples=30 p50_us=317346.0 p95_us=340296.2 p99_us=342633.7 mean_us=319231.7 observed=X25519MLKEM768 version=TLSv1_3
+BENCH wan request status=200 bytes=290
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 21.80s

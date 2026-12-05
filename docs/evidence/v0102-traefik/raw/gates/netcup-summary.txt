@@ -1,0 +1,7 @@
+FMT:0 CLIPPY:0 TEST:0 BUILD:0
+passed_sum 1024
+binary sha256 38125470895f5ba557138104e78459477591795e6a14cb36d2438408838dcfbc
+traefik amd64 b5d73027657c7bee8ed00ec5459312a76892fd0005d86d7bd1708a4a387ab089
+snapshot bbc1cbd792f3feb9062ded533c30e1d9e4e272785dc89147fa7bd76669ad88af (3972 files, includes Cargo.lock 5cdeafecbf6952629fe00b5a6c69d69f8992526892890c92ebde9fd06e84661f)
+veyra ACCEPTED .veyra/evidence/20261205T165250Z
+rust audit PASS report/rust-audit-20261205-175640.md

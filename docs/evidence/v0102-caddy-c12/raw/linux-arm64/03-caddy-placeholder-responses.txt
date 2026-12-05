@@ -1,0 +1,29 @@
+### {http.request.host}, {host}, {http.request.hostport}
+HTTP/1.1 200 OK
+Content-Type: text/plain; charset=utf-8
+Server: Caddy
+Date: Sat, 05 Dec 2026 01:47:34 GMT
+Content-Length: 41
+Connection: close
+
+c12.example|c12.example|c12.example:55251
+
+### {http.request.uri.path}, {path}, {http.request.uri} for /a%2Fb?x=1
+HTTP/1.1 200 OK
+Content-Type: text/plain; charset=utf-8
+Server: Caddy
+Date: Sat, 05 Dec 2026 01:47:34 GMT
+Content-Length: 20
+Connection: close
+
+/a/b|/a/b|/a%2Fb?x=1
+
+### {http.error.status_code} behind a refused upstream
+HTTP/1.1 502 Bad Gateway
+Content-Type: text/plain; charset=utf-8
+Server: Caddy
+Date: Sat, 05 Dec 2026 01:47:34 GMT
+Content-Length: 3
+Connection: close
+
+502

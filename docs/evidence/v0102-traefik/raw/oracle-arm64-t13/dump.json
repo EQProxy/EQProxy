@@ -1,0 +1,234 @@
+[
+    {
+        "Id": "4cb117423ab416eae6d87eeb15075fc94f22643e0d6a6f4f5cd2264e0b9ef8c6",
+        "Created": "2026-12-05T17:24:33.298432444Z",
+        "Path": "python",
+        "Args": [
+            "-m",
+            "http.server",
+            "18080"
+        ],
+        "State": {
+            "Status": "running",
+            "Running": true,
+            "Paused": false,
+            "Restarting": false,
+            "OOMKilled": false,
+            "Dead": false,
+            "Pid": 591508,
+            "ExitCode": 0,
+            "Error": "",
+            "StartedAt": "2026-12-05T17:24:33.37548788Z",
+            "FinishedAt": "0001-01-01T00:00:00Z"
+        },
+        "Image": "sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd",
+        "ResolvConfPath": "/var/lib/docker/containers/4cb117423ab416eae6d87eeb15075fc94f22643e0d6a6f4f5cd2264e0b9ef8c6/resolv.conf",
+        "HostnamePath": "/var/lib/docker/containers/4cb117423ab416eae6d87eeb15075fc94f22643e0d6a6f4f5cd2264e0b9ef8c6/hostname",
+        "HostsPath": "/var/lib/docker/containers/4cb117423ab416eae6d87eeb15075fc94f22643e0d6a6f4f5cd2264e0b9ef8c6/hosts",
+        "LogPath": "/var/lib/docker/containers/4cb117423ab416eae6d87eeb15075fc94f22643e0d6a6f4f5cd2264e0b9ef8c6/4cb117423ab416eae6d87eeb15075fc94f22643e0d6a6f4f5cd2264e0b9ef8c6-json.log",
+        "Name": "/eqproxy-xp",
+        "RestartCount": 0,
+        "Driver": "overlayfs",
+        "Platform": "linux",
+        "MountLabel": "",
+        "ProcessLabel": "",
+        "AppArmorProfile": "docker-default",
+        "ExecIDs": null,
+        "HostConfig": {
+            "Binds": null,
+            "ContainerIDFile": "",
+            "LogConfig": {
+                "Type": "json-file",
+                "Config": {}
+            },
+            "NetworkMode": "bridge",
+            "PortBindings": {
+                "18080/tcp": [
+                    {
+                        "HostIp": "127.0.0.1",
+                        "HostPort": ""
+                    }
+                ]
+            },
+            "RestartPolicy": {
+                "Name": "no",
+                "MaximumRetryCount": 0
+            },
+            "AutoRemove": false,
+            "VolumeDriver": "",
+            "VolumesFrom": null,
+            "ConsoleSize": [
+                0,
+                0
+            ],
+            "CapAdd": null,
+            "CapDrop": null,
+            "CgroupnsMode": "private",
+            "Dns": null,
+            "DnsOptions": [],
+            "DnsSearch": [],
+            "ExtraHosts": null,
+            "GroupAdd": null,
+            "IpcMode": "private",
+            "Cgroup": "",
+            "Links": null,
+            "OomScoreAdj": 0,
+            "PidMode": "",
+            "Privileged": false,
+            "PublishAllPorts": false,
+            "ReadonlyRootfs": false,
+            "SecurityOpt": null,
+            "UTSMode": "",
+            "UsernsMode": "",
+            "ShmSize": 67108864,
+            "Runtime": "runc",
+            "Isolation": "",
+            "CpuShares": 0,
+            "Memory": 0,
+            "NanoCpus": 0,
+            "CgroupParent": "",
+            "BlkioWeight": 0,
+            "BlkioWeightDevice": [],
+            "BlkioDeviceReadBps": [],
+            "BlkioDeviceWriteBps": [],
+            "BlkioDeviceReadIOps": [],
+            "BlkioDeviceWriteIOps": [],
+            "CpuPeriod": 0,
+            "CpuQuota": 0,
+            "CpuRealtimePeriod": 0,
+            "CpuRealtimeRuntime": 0,
+            "CpusetCpus": "",
+            "CpusetMems": "",
+            "Devices": [],
+            "DeviceCgroupRules": null,
+            "DeviceRequests": null,
+            "MemoryReservation": 0,
+            "MemorySwap": 0,
+            "MemorySwappiness": null,
+            "OomKillDisable": null,
+            "PidsLimit": null,
+            "Ulimits": [],
+            "CpuCount": 0,
+            "CpuPercent": 0,
+            "IOMaximumIOps": 0,
+            "IOMaximumBandwidth": 0,
+            "MaskedPaths": [
+                "/proc/acpi",
+                "/proc/asound",
+                "/proc/interrupts",
+                "/proc/kcore",
+                "/proc/keys",
+                "/proc/latency_stats",
+                "/proc/sched_debug",
+                "/proc/scsi",
+                "/proc/timer_list",
+                "/proc/timer_stats",
+                "/sys/devices/virtual/powercap",
+                "/sys/firmware"
+            ],
+            "ReadonlyPaths": [
+                "/proc/bus",
+                "/proc/fs",
+                "/proc/irq",
+                "/proc/sys",
+                "/proc/sysrq-trigger"
+            ]
+        },
+        "Storage": {
+            "RootFS": {
+                "Snapshot": {
+                    "Name": "overlayfs"
+                }
+            }
+        },
+        "Mounts": [],
+        "Config": {
+            "Hostname": "4cb117423ab4",
+            "Domainname": "",
+            "User": "",
+            "AttachStdin": false,
+            "AttachStdout": false,
+            "AttachStderr": false,
+            "ExposedPorts": {
+                "18080/tcp": {}
+            },
+            "Tty": false,
+            "OpenStdin": false,
+            "StdinOnce": false,
+            "Env": [
+                "PATH=/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                "LANG=C.UTF-8",
+                "PYTHON_VERSION=3.15.2",
+                "PYTHON_SHA256=8b5536d280142ecf6cdfe15d12a21ba1c65e300bbf7b28a8d0cdb849575797de"
+            ],
+            "Cmd": [
+                "python",
+                "-m",
+                "http.server",
+                "18080"
+            ],
+            "Image": "python:3-alpine",
+            "Volumes": null,
+            "WorkingDir": "/",
+            "Entrypoint": null,
+            "Labels": {
+                "traefik.enable": "true",
+                "traefik.http.routers.xp.middlewares": "strip@file",
+                "traefik.http.routers.xp.rule": "Host(`xp.example`) && PathPrefix(`/api`)",
+                "traefik.http.routers.xp.service": "xp",
+                "traefik.http.services.xp.loadbalancer.server.port": "18080"
+            }
+        },
+        "NetworkSettings": {
+            "SandboxID": "5006c1967d8188accc0f6266c59a7e96a9375265c47fb51c32ec14807763cf4b",
+            "SandboxKey": "/var/run/docker/netns/5006c1967d81",
+            "Ports": {
+                "18080/tcp": [
+                    {
+                        "HostIp": "127.0.0.1",
+                        "HostPort": "32810"
+                    }
+                ]
+            },
+            "Networks": {
+                "bridge": {
+                    "IPAMConfig": null,
+                    "Links": null,
+                    "Aliases": null,
+                    "DriverOpts": null,
+                    "GwPriority": 0,
+                    "NetworkID": "07685cde25a16b74f2002cf8e10350d3a415809b32a47a298f762f151b1c58a5",
+                    "EndpointID": "7b16c28b9289730457cfd790b76c474b03791e2377f1876088698a058c35c82f",
+                    "Gateway": "172.17.0.1",
+                    "IPAddress": "172.17.0.5",
+                    "MacAddress": "d6:c1:3b:f8:d0:fb",
+                    "IPPrefixLen": 16,
+                    "IPv6Gateway": "",
+                    "GlobalIPv6Address": "",
+                    "GlobalIPv6PrefixLen": 0,
+                    "DNSNames": null
+                }
+            }
+        },
+        "ImageManifestDescriptor": {
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "digest": "sha256:4e2ab0675612ba77cc94ed8d3522d1c7c1ec5c521bc4db61c6e3d00a011841f9",
+            "size": 1736,
+            "annotations": {
+                "com.docker.official-images.bashbrew.arch": "arm64v8",
+                "org.opencontainers.image.base.digest": "sha256:1829893486be257df5049ab3b7fc95afbd0fc09d89803cbc580bda1ba5386b29",
+                "org.opencontainers.image.base.name": "alpine:3.24",
+                "org.opencontainers.image.created": "2026-11-05T19:20:44Z",
+                "org.opencontainers.image.revision": "f4c67ece208dead594e43628d22e3c6027dd97ab",
+                "org.opencontainers.image.source": "https://github.com/docker-library/python.git#f4c67ece208dead594e43628d22e3c6027dd97ab:3.15/alpine3.24",
+                "org.opencontainers.image.url": "https://hub.docker.com/_/python",
+                "org.opencontainers.image.version": "3.15.2-alpine3.24"
+            },
+            "platform": {
+                "architecture": "arm64",
+                "os": "linux",
+                "variant": "v8"
+            }
+        }
+    }
+]

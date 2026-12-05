@@ -32,6 +32,24 @@ Last reviewed 2026-11-28 against the `release/v0.9.5` tree at `2ba60d6`, the
   responses it generates itself.
 - The `100 Continue` interim response carries no header fields.
 
+- **Hybrid key exchange ships one group.** The only hybrid group exposed is
+  `X25519MLKEM768`; `SecP256r1MLKEM768`, `SecP384r1MLKEM1024` and pure
+  `MLKEM768` are rejected by the gate rather than accepted and ignored.
+  Certificate authentication stays classical and no FIPS claim is made. The
+  negotiated group is observable on TCP and QUIC; QUIC reads it through a
+  locally vendored, one-field patch of `quinn-proto` 0.11.19
+  ([ADR-0059](docs/adr/0059-vendored-quinn-proto-negotiated-group.md)), which
+  must be removed when upstream exposes the value publicly. See
+  [ADR-0057](docs/adr/0057-tls-hybrid-key-exchange-policy.md).
+- **TLS operational scope of the hybrid slice.** Egress mTLS
+  (`client_cert`/`client_key`) and `type = "https"` health checks exist, but a
+  client identity rotates only through a reload/admin write (the in-place
+  certificate endpoint covers listener certificates, not the egress identity),
+  an HTTPS check cannot probe a Unix-domain socket, and the Docker image /
+  Docker Scout journey is not part of the verified evidence where the
+  environment forbids `docker`
+  ([ADR-0058](docs/adr/0058-live-quic-replacement-egress-mtls-and-https-health.md)).
+
 ## Experimental or unproven
 
 - **HTTP/3** is experimental but **maintained**: browsers and `curl` over h3

@@ -1,0 +1,2 @@
+import: /tmp/tmp.U25iGlz08p/refused.caddyfile (caddy) → /tmp/c12-arm64/03-eqproxy-refused.toml: 2 converted, 0 degraded, 1 with notes, 1 rejected
+  the generated file is valid; 1 directive(s) have no EQProxy equivalent yet (see the report)

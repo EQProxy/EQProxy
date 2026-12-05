@@ -51,6 +51,18 @@ quinn = { version = "0.11", default-features = false, features = [
 ] }
 rustls = "0.23"
 rustls-pki-types = "1"
+# Key-exchange E2E: the same pinned rustls/quinn the dataplane uses, with a
+# restricted `CryptoProvider`, so a real client can offer only
+# X25519MLKEM768 or only X25519 and the negotiated group is observed on the
+# connection instead of inferred. `tokio-rustls`, `h2`, `h3` and `h3-quinn`
+# are already in the workspace lock (the dataplane uses them): no new crate
+# enters the dependency graph.
+tokio-rustls = "0.26"
+http = "1"
+bytes = "1"
+h2 = "0.4"
+h3 = "0.0.8"
+h3-quinn = "0.0.10"
 # The compression E2E decodes what the real binary wrote on the wire.
 flate2 = "1"
 brotli = "9"

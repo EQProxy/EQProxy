@@ -34,6 +34,7 @@ mod nginx;
 mod report;
 #[cfg(test)]
 mod security;
+mod traefik;
 mod yaml;
 
 pub use report::{emit_toml, report_with_paths};
@@ -50,6 +51,8 @@ pub enum Source {
     Ingress,
     Envoy,
     Caddy,
+    Traefik,
+    TraefikLabels,
 }
 
 /// Options for [`convert_with_options`].
@@ -62,6 +65,13 @@ pub enum Source {
 pub struct ImportOptions<'a> {
     /// Base directory for relative nginx `include` paths.
     pub include_root: Option<&'a Path>,
+    /// Traefik static configuration (YAML/TOML/JSON) with `entryPoints`.
+    /// Only meaningful for the two Traefik sources.
+    pub traefik_static: Option<&'a str>,
+    /// Docker inspect dump supplied together with a dynamic file.
+    pub traefik_docker: Option<&'a str>,
+    /// Dynamic file supplied together with a label dump.
+    pub traefik_file: Option<&'a str>,
 }
 
 impl Source {
@@ -74,6 +84,8 @@ impl Source {
             "ingress" | "ingress-nginx" => Some(Self::Ingress),
             "envoy" => Some(Self::Envoy),
             "caddy" | "caddyfile" => Some(Self::Caddy),
+            "traefik" | "traefik-yaml" | "traefik-toml" => Some(Self::Traefik),
+            "traefik-labels" | "traefik-docker" => Some(Self::TraefikLabels),
             _ => None,
         }
     }
@@ -87,6 +99,8 @@ impl Source {
             Self::Ingress => "ingress",
             Self::Envoy => "envoy",
             Self::Caddy => "caddy",
+            Self::Traefik => "traefik",
+            Self::TraefikLabels => "traefik-labels",
         }
     }
 
@@ -103,6 +117,23 @@ impl Source {
         }
         if lower.contains("kind: ingress") || lower.contains("ingress.kubernetes.io/") {
             return Self::Ingress;
+        }
+        // Traefik: dynamic file keys, label keys or a docker inspect dump.
+        // A Kubernetes manifest is caught above by `kind: ingress`; Traefik
+        // CRDs are explicitly out of scope (ADR-0044), so they keep the
+        // Ingress/Envoy detection they already had.
+        if lower.contains("traefik.http.")
+            || lower.contains("\"routers\"")
+            || lower.contains("\"middlewares\"")
+            || lower.contains("http.routers.")
+            || (lower.contains("http:") && lower.contains("routers:"))
+            || (lower.contains("entrypoints:") && lower.contains("routers:"))
+        {
+            return if lower.contains("traefik.http.") {
+                Self::TraefikLabels
+            } else {
+                Self::Traefik
+            };
         }
         // Caddy's native JSON (`caddy adapt` output) and the Caddyfile markers.
         let trimmed = text.trim_start();
@@ -236,6 +267,52 @@ pub struct Note {
     pub context: String,
     /// What happened, in operator language.
     pub message: String,
+}
+
+/// One Caddy `{placeholder}` occurrence found while walking a source file.
+///
+/// Placeholders are reported apart from [`Note`] because they are resolved at
+/// request time, not converted into a configuration field: a value can contain
+/// several of them, and the report needs one row per occurrence with its own
+/// verdict, location and cause. They do not change [`Counts`], which counts
+/// directives.
+#[derive(Debug, Clone)]
+pub struct PlaceholderNote {
+    /// The placeholder exactly as written in the source, braces included.
+    pub placeholder: String,
+    /// Canonical Caddy name after resolving aliases (`{host}` →
+    /// `{http.request.host}`), braces excluded.
+    pub normalized: String,
+    /// Enclosing argument and directive, verbatim.
+    pub original: String,
+    /// Source location (`línea L:C`) of the placeholder.
+    pub location: String,
+    /// Block/context it appears in (`global options > servers`, `site … > redir`).
+    pub context: String,
+    /// What the importer does with this occurrence.
+    pub verdict: PlaceholderVerdict,
+}
+
+/// Verdict for one [`PlaceholderNote`].
+#[derive(Debug, Clone)]
+pub enum PlaceholderVerdict {
+    /// The placeholder survives into a real template variable.
+    Translated {
+        /// `EQProxy` template variable it becomes (`$host`, `$request_uri`, …).
+        destination: String,
+        /// Why the substitution preserves the source semantics.
+        semantics: String,
+    },
+    /// No equivalent (or no template support at this position): the value is
+    /// never emitted and the site is not converted.
+    Review {
+        /// Why the source value cannot be represented.
+        cause: String,
+        /// What would change if it were approximated.
+        impact: String,
+        /// What the operator should do.
+        action: String,
+    },
 }
 
 /// Counts of the ternary classification printed in the report header.
@@ -484,6 +561,9 @@ struct Listener {
     cache: bool,
     proxy_receive: bool,
     rules: Vec<Rule>,
+    /// Local fallback for unmatched requests (Traefik has no catch-all
+    /// backend and answers 404); `(status, content_type, body)`.
+    default_response: Option<(u16, String, String)>,
     error_pages: Vec<ErrorPageIr>,
 }
 
@@ -527,6 +607,8 @@ pub struct Conv {
     backends: BTreeMap<String, Backend>,
     maps: BTreeMap<String, MapIr>,
     notes: Vec<Note>,
+    /// Caddy placeholder occurrences, one row per occurrence in the report.
+    pub(crate) placeholders: Vec<PlaceholderNote>,
     /// Source units walked (directives, lines, nodes). Compared with the
     /// number of units that produced a classification.
     walked: usize,
@@ -535,6 +617,10 @@ pub struct Conv {
 impl Conv {
     fn new() -> Self {
         Self::default()
+    }
+
+    fn add_placeholder(&mut self, note: PlaceholderNote) {
+        self.placeholders.push(note);
     }
 
     /// Records one classification.
@@ -1082,6 +1168,7 @@ pub fn convert_with_degraded(
 ///
 ///Returns `ImportError` naming the directive and the reason when the source
 ///cannot be read or converted.
+#[allow(clippy::too_many_lines)]
 pub fn convert_with_options_and_degraded(
     source: Source,
     text: &str,
@@ -1099,6 +1186,20 @@ pub fn convert_with_options_and_degraded(
             "--include-root only applies to nginx configurations".to_owned(),
         ));
     }
+    if (options.traefik_docker.is_some() || options.traefik_file.is_some())
+        && !matches!(source, Source::Traefik | Source::TraefikLabels)
+    {
+        return Err(ImportError::new(
+            "--labels/--file only apply to Traefik configurations".to_owned(),
+        ));
+    }
+    if options.traefik_static.is_some()
+        && !matches!(source, Source::Traefik | Source::TraefikLabels)
+    {
+        return Err(ImportError::new(
+            "--static only applies to Traefik configurations".to_owned(),
+        ));
+    }
     let mut conv = Conv::new();
     match source {
         Source::Nginx => nginx::convert(&mut conv, text, options.include_root)?,
@@ -1106,10 +1207,21 @@ pub fn convert_with_options_and_degraded(
         Source::Ingress => ingress::convert(&mut conv, text)?,
         Source::Envoy => envoy::convert(&mut conv, text)?,
         Source::Caddy => caddy::convert(&mut conv, text)?,
+        Source::Traefik | Source::TraefikLabels => traefik::convert(
+            &mut conv,
+            text,
+            options.traefik_static,
+            source == Source::TraefikLabels,
+            if source == Source::TraefikLabels {
+                options.traefik_file
+            } else {
+                options.traefik_docker
+            },
+        )?,
     }
     if conv.listeners.is_empty() {
         return Err(ImportError::new(
-            "the source configuration produced no listener: nothing to write. Check that the file declares a proxy_section/listen (nginx), frontend or listen (HAProxy), an Ingress rule or an Envoy listener with a route"
+            "the source configuration produced no listener: nothing to write. Check that the file declares a proxy_section/listen (nginx), frontend or listen (HAProxy), an Ingress rule, an Envoy listener with a route or Traefik entryPoints with routers"
                 .to_owned(),
         ));
     }
@@ -1124,6 +1236,13 @@ pub fn convert_with_options_and_degraded(
         .collect();
     conv.maps.retain(|name, _| used_maps.contains(name));
     let toml = emit_toml(&conv);
+    if source == Source::Caddy
+        && let Some(name) = caddy::raw_placeholder_in(&toml)
+    {
+        return Err(ImportError::new(format!(
+            "internal: a raw Caddy placeholder `{{{name}}}` reached the generated TOML; refusing to write a file the runtime cannot resolve"
+        )));
+    }
     let file = Path::new("<import>");
     let config = crate::parse_str(&toml, file).map_err(|err| {
         ImportError::new(format!(

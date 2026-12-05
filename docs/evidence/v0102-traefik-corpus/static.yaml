@@ -1,0 +1,12 @@
+entryPoints:
+  web:
+    address: ":18080"
+    http:
+      middlewares: [def]
+  websecure:
+    address: ":18443"
+    http:
+      tls: {}
+providers:
+  file:
+    filename: /etc/traefik/dynamic.yaml

@@ -1,0 +1,9 @@
+--- eqproxy
+eqproxy 0.10.1
+dc705f413a5d57793ecd56fc57dee473fc52ca6eaca17289298614cd65f62f6f  /home/ubuntu/eqproxy-c12/target/release/eqproxy
+--- host
+Linux 7.0.0-1013-oracle
+aarch64
+--- caddy
+v2.11.9 h1:bhZtcRKQOq0fuLvEgCdPYvUxXyGn9kzjG4lh2332DTE=
+762d7763ed8e303d50bf11fb0274627266907ea8c170720d7d9a6fd0b9bf5c65  /tmp/caddy

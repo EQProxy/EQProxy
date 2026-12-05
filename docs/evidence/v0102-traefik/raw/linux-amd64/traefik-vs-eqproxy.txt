@@ -1,0 +1,43 @@
+### architecture: linux-amd64
+### traefik: Version:      3.8.0
+### eqproxy: eqproxy 0.10.1
+
+## /api/x (stripPrefix + two headers + default header)
+--- traefik
+HTTP/1.1 404 Not Found
+Content-Type: text/plain; charset=utf-8
+X-Content-Type-Options: nosniff
+Date: Sat, 05 Dec 2026 13:09:26 GMT
+Content-Length: 19
+Connection: close
+
+404 page not found
+
+--- eqproxy
+HTTP/1.1 200 OK
+Server: EQProxy
+Content-Length: 18
+X-One: one
+X-Two: two
+
+A:/x|X-Default=yes
+## /other (priority fallback)
+--- traefik
+HTTP/1.1 404 Not Found
+Content-Type: text/plain; charset=utf-8
+X-Content-Type-Options: nosniff
+Date: Sat, 05 Dec 2026 13:09:26 GMT
+Content-Length: 19
+Connection: close
+
+404 page not found
+
+--- eqproxy
+HTTP/1.1 200 OK
+Server: EQProxy
+Content-Length: 22
+
+B:/other|X-Default=yes
+## 12 requests to /w (weighted 3:1)
+traefik A=9 B=3
+eqproxy A=9 B=3

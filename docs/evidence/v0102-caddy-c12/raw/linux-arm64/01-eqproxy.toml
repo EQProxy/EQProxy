@@ -1,0 +1,19 @@
+# Generado por `eqproxy config import`.
+# Revise el informe de conversión antes de usarlo en producción.
+schema_version = 1
+
+[backend.caddy_127_0_0_1_9000]
+server = "127.0.0.1:9000"
+
+[listener.caddy_0_0_0_0_18081]
+listen = "0.0.0.0:18081"
+mode = "http"
+
+[listener.caddy_0_0_0_0_18081.redirect]
+status = 302
+location = "https://$host/x"
+
+[listener.caddy_example_test_18080]
+listen = "0.0.0.0:18080"
+mode = "http"
+backend = "caddy_127_0_0_1_9000"

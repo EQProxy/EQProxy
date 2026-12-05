@@ -1,0 +1,61 @@
+diff -ru /Users/toni/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/quinn-proto-0.11.19/src/crypto/rustls.rs vendor/quinn-proto/src/crypto/rustls.rs
+--- /Users/toni/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/quinn-proto-0.11.19/src/crypto/rustls.rs	2006-07-24 03:21:28
++++ vendor/quinn-proto/src/crypto/rustls.rs	2026-12-04 21:59:28
+@@ -6,7 +6,6 @@
+ #[cfg(feature = "ring")]
+ use ring::aead;
+ pub use rustls::Error;
+-#[cfg(feature = "__rustls-post-quantum-test")]
+ use rustls::NamedGroup;
+ use rustls::{
+     self, CipherSuite,
+@@ -67,12 +66,10 @@
+                 Connection::Client(_) => None,
+                 Connection::Server(ref session) => session.server_name().map(|x| x.into()),
+             },
+-            #[cfg(feature = "__rustls-post-quantum-test")]
+             negotiated_key_exchange_group: self
+                 .inner
+                 .negotiated_key_exchange_group()
+-                .expect("key exchange group is negotiated")
+-                .name(),
++                .map(|group| group.name()),
+         }))
+     }
+ 
+@@ -265,9 +262,12 @@
+     ///
+     /// Always `None` for outgoing connections
+     pub server_name: Option<String>,
+-    /// The key exchange group negotiated with the peer
+-    #[cfg(feature = "__rustls-post-quantum-test")]
+-    pub negotiated_key_exchange_group: NamedGroup,
++    /// The key exchange group negotiated with the peer.
++    ///
++    /// `None` while the handshake has not settled the group, and for a resumed
++    /// TLS 1.2 session where no new key exchange happens. EQProxy maps `None`
++    /// to its explicit `unknown` metric label.
++    pub negotiated_key_exchange_group: Option<NamedGroup>,
+ }
+ 
+ /// A QUIC-compatible TLS client configuration
+diff -ru /Users/toni/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/quinn-proto-0.11.19/src/transport_parameters.rs vendor/quinn-proto/src/transport_parameters.rs
+--- /Users/toni/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/quinn-proto-0.11.19/src/transport_parameters.rs	2006-07-24 03:21:28
++++ vendor/quinn-proto/src/transport_parameters.rs	2026-12-04 22:32:51
+@@ -392,7 +392,15 @@
+                                     }
+                                 })*,
+                                 _ => {
+-                                    unimplemented!("Missing implementation of write for transport parameter with code {id:?}");
++                                    // EQProxy vendor patch: the upstream
++                                    // placeholder aborts with the same message
++                                    // through `unimplemented!`; an explicit
++                                    // panic keeps the identical behaviour
++                                    // (this arm is unreachable while the enum
++                                    // and the macro list agree) without
++                                    // shipping a placeholder in a vendored
++                                    // dependency. No wire behaviour changes.
++                                    panic!("Missing implementation of write for transport parameter with code {id:?}");
+                                 }
+                             }
+                         }

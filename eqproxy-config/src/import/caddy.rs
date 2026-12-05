@@ -306,6 +306,9 @@ fn lex_word(
 struct Directive {
     name: String,
     args: Vec<String>,
+    /// `(line, column)` of each argument token, parallel to `args`; used by the
+    /// placeholder report to point at the occurrence, not just the directive.
+    arg_positions: Vec<(usize, usize)>,
     block: Option<Vec<Directive>>,
     line: usize,
     column: usize,
@@ -447,11 +450,13 @@ impl Parser {
                 return Err(err(line, column, "expected a directive name"));
             }
             let mut args = Vec::new();
+            let mut arg_positions = Vec::new();
             let mut block = None;
             loop {
                 match self.peek().map(|token| token.kind) {
                     Some(Kind::Word) => {
                         if let Some(token) = self.bump() {
+                            arg_positions.push((token.line, token.column));
                             args.push(token.text);
                         }
                     }
@@ -467,6 +472,7 @@ impl Parser {
             directives.push(Directive {
                 name: name.text,
                 args,
+                arg_positions,
                 block,
                 line,
                 column,
@@ -483,29 +489,452 @@ impl Parser {
 }
 
 // ---------------------------------------------------------------------------
+// Placeholders (C-12)
+// ---------------------------------------------------------------------------
+
+/// Where an argument is rendered, which decides whether `EQProxy` has a
+/// request-time template at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TemplateContext {
+    /// No template expansion: the value is emitted literally.
+    None,
+    /// A `Location` header; `EQProxy` renders `$host`, `$uri`, `$request_uri`.
+    Location,
+    /// A response header; `EQProxy` renders `$remote_addr`, `$host`, `$scheme`.
+    Header,
+    /// An entry of a Caddy `map`, emitted as a literal rule value.
+    MapValue,
+}
+
+impl TemplateContext {
+    fn supports(self, variable: &str) -> bool {
+        match variable {
+            "$host" => matches!(self, Self::Location | Self::Header),
+            "$uri" | "$request_uri" => self == Self::Location,
+            _ => false,
+        }
+    }
+}
+
+/// Canonical Caddy placeholder name, resolving the documented aliases.
+///
+/// Only names Caddy itself documents are canonicalised; a name that is not in
+/// this list is reported as unknown instead of guessed.
+fn canonical_placeholder(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "host" | "http.request.host" => "http.request.host",
+        "hostport" | "http.request.hostport" => "http.request.hostport",
+        "path" | "http.request.uri.path" => "http.request.uri.path",
+        "uri" | "http.request.uri" => "http.request.uri",
+        "query" | "http.request.uri.query" => "http.request.uri.query",
+        "err.status_code" | "http.error.status_code" => "http.error.status_code",
+        _ => return None,
+    })
+}
+
+/// A placeholder whose verdict is `review`: the site is not emitted.
+fn review_verdict(canonical: &str, context: TemplateContext) -> super::PlaceholderVerdict {
+    use super::PlaceholderVerdict;
+    let (cause, impact, action) = match canonical {
+        "http.request.host" => (
+            "Caddy elimina el puerto: {http.request.host} es el host sin puerto (y sin corchetes en IPv6). EQProxy solo expone $host, que es el Host recibido con puerto (comprobado con Caddy 2.11.9 y EQProxy 0.10.1)",
+            "una cabecera o Location generada incluiría el puerto que Caddy no incluye, y la comparación con el host sería distinta",
+            "usa {http.request.hostport} si quieres el host con puerto; si el puerto nunca llega en Host, revisa el valor y escribe $host explícitamente",
+        ),
+        "http.request.uri.path" => (
+            "Caddy decodifica los escapes de porcentaje en {http.request.uri.path} (%2F→/, %20→espacio); EQProxy $uri solo normaliza caracteres no reservados y rechaza %2F como ambiguo",
+            "un redirect o una cabecera podría apuntar a un path distinto al que Caddy habría generado",
+            "revisa la regla; si el path no lleva escapes, $uri coincide, pero el importador no puede demostrarlo para cada petición",
+        ),
+        "http.request.uri" => (
+            "Caddy entrega el target sin decodificar en {http.request.uri}; EQProxy $request_uri decodifica los caracteres no reservados y rechaza %2F",
+            "la URI reconstruida puede diferir de la original para peticiones con escapes",
+            "revisa la regla y evita depender de escapes; el importador no lo aproxima",
+        ),
+        "http.request.uri.query" => (
+            "EQProxy no expone la query como variable de plantilla",
+            "la query no puede reproducirse en una cabecera o Location",
+            "reescribe la regla sin query, o implementa la lógica en el backend",
+        ),
+        "http.error.status_code" => (
+            "EQProxy no tiene un contexto de manejo de errores equivalente a handle_errors; error_pages selecciona códigos estáticos, no el estado en tiempo de ejecución",
+            "el cuerpo/cabecera de error no puede generarse con ese código",
+            "mantén el manejo de errores en Caddy o configura error_pages con códigos fijos",
+        ),
+        _ => (
+            "variable de Caddy sin equivalente conocido en EQProxy",
+            "el valor no puede representarse sin inventar semántica",
+            "sustitúyelo por un literal o implementa el caso en EQProxy antes de migrar",
+        ),
+    };
+    let cause = if context == TemplateContext::MapValue {
+        format!("{cause}; además, un valor de map se emite como literal y no admite plantillas")
+    } else {
+        cause.to_owned()
+    };
+    PlaceholderVerdict::Review {
+        cause,
+        impact: impact.to_owned(),
+        action: action.to_owned(),
+    }
+}
+
+/// Verdict for one placeholder occurrence, given where it is written.
+fn placeholder_verdict(
+    canonical: Option<&str>,
+    context: TemplateContext,
+) -> super::PlaceholderVerdict {
+    use super::PlaceholderVerdict;
+    match canonical {
+        // The one exact equivalent: Caddy's hostport is the Host header with
+        // its port, which is exactly EQProxy's $host in both supported
+        // template positions.
+        Some("http.request.hostport") if context.supports("$host") => {
+            PlaceholderVerdict::Translated {
+                destination: "$host".to_owned(),
+                semantics: "Caddy 2.11.9 {http.request.hostport} y EQProxy $host rinden el Host recibido con puerto, conservando mayúsculas y corchetes IPv6 (medido en ambos)".to_owned(),
+            }
+        }
+        Some("http.request.hostport") => review_verdict("http.request.hostport", context),
+        Some(canonical) => review_verdict(canonical, context),
+        None => PlaceholderVerdict::Review {
+            cause: "variable desconocida: no es un nombre de Caddy 2.11.9 ni una variable de un map de este sitio".to_owned(),
+            impact: "no puede traducirse ni comprobarse".to_owned(),
+            action: "corrige el nombre o define un map en el sitio; el importador no lo adivina".to_owned(),
+        },
+    }
+}
+
+fn is_review(verdict: &super::PlaceholderVerdict) -> bool {
+    matches!(verdict, super::PlaceholderVerdict::Review { .. })
+}
+
+/// One `{…}` occurrence with its byte range inside the argument.
+fn placeholder_occurrences(raw: &str) -> Vec<(usize, usize, String)> {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] != b'{' {
+            index += 1;
+            continue;
+        }
+        let Some(relative_end) = raw[index + 1..].find('}') else {
+            break;
+        };
+        let end = index + 1 + relative_end;
+        let name = &raw[index + 1..end];
+        if name.is_empty()
+            || name
+                .chars()
+                .any(|c| c.is_whitespace() || c == '{' || c == '}')
+        {
+            index += 1;
+            continue;
+        }
+        out.push((index, end + 1, name.to_owned()));
+        index = end + 1;
+    }
+    out
+}
+
+/// `(line, column)` of `offset` inside an argument that starts at
+/// `(line, column)`; arguments do not normally span lines, but a quoted
+/// argument may.
+fn offset_position(start: (usize, usize), raw: &str, offset: usize) -> (usize, usize) {
+    let prefix = &raw[..offset];
+    let newlines = prefix.bytes().filter(|&b| b == b'\n').count();
+    if newlines == 0 {
+        (start.0, start.1 + prefix.chars().count())
+    } else {
+        let line = start.0 + newlines;
+        let column = prefix
+            .rsplit('\n')
+            .next()
+            .map_or(1, |tail| tail.chars().count() + 1);
+        (line, column)
+    }
+}
+
+/// Template context of the argument at `index` of one Caddy directive.
+fn template_context(directive: &Directive, index: usize) -> TemplateContext {
+    match directive.name.as_str() {
+        "redir" => {
+            let args = &directive.args;
+            let start = usize::from(
+                args.first()
+                    .is_some_and(|arg| arg.starts_with('@') || arg.starts_with('/'))
+                    && args.len() > 1,
+            );
+            if index == start {
+                TemplateContext::Location
+            } else {
+                TemplateContext::None
+            }
+        }
+        "header" => {
+            let args = &directive.args;
+            let start = usize::from(
+                args.first()
+                    .is_some_and(|arg| arg.starts_with('@') || arg.starts_with('/')),
+            );
+            if index == start + 1 {
+                TemplateContext::Header
+            } else {
+                TemplateContext::None
+            }
+        }
+        _ => TemplateContext::None,
+    }
+}
+
+/// Placeholder names declared by the site's `map` directives; they are map
+/// outputs (C-09), not Caddy runtime placeholders.
+fn map_variable_names(site: &Site) -> std::collections::BTreeSet<String> {
+    let mut names = std::collections::BTreeSet::new();
+    for directive in &site.directives {
+        if directive.name != "map" {
+            continue;
+        }
+        for destination in directive.args.iter().skip(1) {
+            if let Some(name) = destination
+                .strip_prefix('{')
+                .and_then(|value| value.strip_suffix('}'))
+            {
+                names.insert(name.to_owned());
+            }
+        }
+    }
+    names
+}
+
+/// Walks one directive tree recording every placeholder occurrence.
+///
+/// Returns `true` when the subtree contains a placeholder the importer cannot
+/// represent; the caller then refuses to emit the site instead of guessing.
+fn scan_placeholders(
+    conv: &mut Conv,
+    directive: &Directive,
+    context: &str,
+    path: &str,
+    map_names: &std::collections::BTreeSet<String>,
+    global: bool,
+    override_context: Option<TemplateContext>,
+) -> bool {
+    let mut review = false;
+    let text = format!("{} {}", directive.name, directive.args.join(" "))
+        .trim_end()
+        .to_owned();
+    // `map` source and destination arguments are C-09 variables, not runtime
+    // placeholders; its block values are scanned below.
+    if directive.name == "map" {
+        if let Some(block) = &directive.block {
+            for child in block {
+                review |= scan_placeholders(
+                    conv,
+                    child,
+                    context,
+                    &format!("{path} > map"),
+                    map_names,
+                    global,
+                    Some(TemplateContext::MapValue),
+                );
+            }
+        }
+        return review;
+    }
+    for (index, argument) in directive.args.iter().enumerate() {
+        if argument.starts_with('@') && !argument.contains('{') {
+            continue;
+        }
+        let kind = override_context.unwrap_or_else(|| {
+            if global {
+                TemplateContext::None
+            } else {
+                template_context(directive, index)
+            }
+        });
+        for (start, end, name) in placeholder_occurrences(argument) {
+            if map_names.contains(&name) {
+                continue;
+            }
+            let canonical = canonical_placeholder(&name);
+            let verdict = placeholder_verdict(canonical, kind);
+            // A value with no template position is not emitted by this
+            // directive (the importer rejects it for another reason), so it
+            // is reported but does not by itself suppress the site.
+            review |= !matches!(kind, TemplateContext::None) && is_review(&verdict);
+            let position = directive
+                .arg_positions
+                .get(index)
+                .copied()
+                .unwrap_or((directive.line, directive.column));
+            let (line, column) = offset_position(position, argument, start);
+            conv.add_placeholder(super::PlaceholderNote {
+                placeholder: argument[start..end].to_owned(),
+                normalized: canonical.unwrap_or(name.as_str()).to_owned(),
+                original: text.clone(),
+                location: format!("línea {line}:{column}"),
+                context: format!("{context} > {path}"),
+                verdict,
+            });
+        }
+    }
+    if let Some(block) = &directive.block {
+        for child in block {
+            review |= scan_placeholders(
+                conv,
+                child,
+                context,
+                &format!("{} > {}", path, directive.name),
+                map_names,
+                global,
+                override_context,
+            );
+        }
+    }
+    review
+}
+
+/// Scans the whole AST once, before conversion, so the report lists every
+/// placeholder even inside directives the importer later rejects.
+fn scan_ast(conv: &mut Conv, ast: &Ast) -> Vec<bool> {
+    for directive in &ast.global {
+        let context = format!(
+            "global options (línea {}:{})",
+            directive.line, directive.column
+        );
+        scan_placeholders(
+            conv,
+            directive,
+            &context,
+            &directive.name,
+            &std::collections::BTreeSet::new(),
+            true,
+            None,
+        );
+    }
+    let mut blocked = Vec::with_capacity(ast.sites.len());
+    for site in &ast.sites {
+        let context = format!(
+            "site {} (línea {}:{})",
+            site.addresses.join(" "),
+            site.line,
+            site.column
+        );
+        let maps = map_variable_names(site);
+        let mut review = false;
+        for directive in &site.directives {
+            review |= scan_placeholders(
+                conv,
+                directive,
+                &context,
+                &directive.name,
+                &maps,
+                false,
+                None,
+            );
+        }
+        blocked.push(review);
+    }
+    blocked
+}
+
+/// Translator used while emitting a value. It only accepts occurrences whose
+/// verdict is `translated`; the pre-scan has already refused any site with a
+/// `review` occurrence, so an error here is an internal inconsistency.
+fn translate_placeholders(raw: &str, context: TemplateContext) -> Result<String, String> {
+    let mut out = String::with_capacity(raw.len());
+    let mut last = 0;
+    for (start, end, name) in placeholder_occurrences(raw) {
+        out.push_str(&raw[last..start]);
+        match canonical_placeholder(&name) {
+            Some("http.request.hostport") if context.supports("$host") => out.push_str("$host"),
+            None => out.push_str(&raw[start..end]),
+            _ => {
+                return Err(format!(
+                    "el placeholder `{}` no tiene equivalente exacto en esta posición; la directiva no se emite",
+                    &raw[start..end]
+                ));
+            }
+        }
+        last = end;
+    }
+    out.push_str(&raw[last..]);
+    Ok(out)
+}
+
+/// Defence in depth: names that a raw Caddy placeholder would use if one
+/// escaped the translator. Kept narrow so TOML regexes (`[0-9]{2}`) do not
+/// trip it.
+fn looks_like_caddy_placeholder(name: &str) -> bool {
+    canonical_placeholder(name).is_some()
+        || name.starts_with("http.")
+        || name.starts_with("err.")
+        || name.starts_with("tls.")
+        || name.starts_with("file.")
+        || name.starts_with("env.")
+        || name.starts_with("system.")
+        || name.starts_with("client_ip")
+}
+
+/// Returns the first raw Caddy placeholder left in `toml`, if any.
+pub(super) fn raw_placeholder_in(toml: &str) -> Option<String> {
+    placeholder_occurrences(toml)
+        .into_iter()
+        .map(|(_, _, name)| name)
+        .find(|name| looks_like_caddy_placeholder(name))
+}
+
+// ---------------------------------------------------------------------------
 // Conversion
 // ---------------------------------------------------------------------------
 
 /// Converts a Caddyfile into the shared IR.
 pub(super) fn convert(conv: &mut Conv, text: &str) -> Result<(), ImportError> {
-    if text.trim_start().starts_with('{') {
+    // A Caddyfile global options block also starts with `{`; only a JSON
+    // object (`{"…` or `{ "…`) is the native JSON dialect. Distinguishing them
+    // here keeps a global block from being parsed as JSON (C-12).
+    let trimmed = text.trim_start();
+    let json_object = trimmed
+        .strip_prefix('{')
+        .is_some_and(|rest| rest.trim_start().starts_with('"'));
+    if trimmed.starts_with('{') && json_object {
         return caddy_json::convert(conv, text);
     }
     let ast = Parser::new(lex(text)?).parse()?;
-    let mut auto_https_off = false;
+    // C-12: every placeholder is classified once, before conversion, so the
+    // report names it even when the enclosing directive is rejected.
+    let blocked_sites = scan_ast(conv, &ast);
+    let mut servers_seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for directive in &ast.global {
-        classify_global(conv, directive, &mut auto_https_off)?;
+        classify_global(conv, directive, &mut servers_seen)?;
     }
-    for site in &ast.sites {
-        convert_site(conv, site, auto_https_off)?;
+    for (site, blocked) in ast.sites.iter().zip(blocked_sites) {
+        if blocked {
+            conv.gap(
+                1,
+                site.addresses.join(" "),
+                &format!(
+                    "site {} (línea {}:{})",
+                    site.addresses.join(" "),
+                    site.line,
+                    site.column
+                ),
+                "sitio no emitido: contiene al menos un placeholder de Caddy que EQProxy no puede representar con la misma semántica (ver tabla de placeholders); no se aproxima ni se deja el placeholder crudo en el TOML",
+            );
+            continue;
+        }
+        convert_site(conv, site)?;
     }
     Ok(())
 }
 
+#[allow(clippy::too_many_lines)]
 fn classify_global(
     conv: &mut Conv,
     directive: &Directive,
-    auto_https_off: &mut bool,
+    servers_seen: &mut std::collections::BTreeSet<String>,
 ) -> Result<(), ImportError> {
     let context = format!(
         "global options (línea {}:{})",
@@ -513,48 +942,85 @@ fn classify_global(
     );
     let before = conv.notes.len();
     let body = directive.args.join(" ");
+    let original = format!("{} {body}", directive.name).trim_end().to_owned();
     match directive.name.as_str() {
         "auto_https" => match directive.args.first().map(String::as_str) {
-            Some("off") => {
-                *auto_https_off = true;
+            Some("off") if directive.args.len() == 1 => {
                 conv.done(
                     1,
-                    format!("auto_https {body}"),
+                    original,
                     &context,
-                    "sitios sin esquema se emiten en claro (el operador gestiona TLS)",
+                    "decisión explícita: auto_https off desactiva la emisión automática de certificados y la redirección HTTP→HTTPS de Caddy. EQProxy tampoco emite certificados ni redirecciones automáticas, así que el resultado coincide; NO convierte a HTTP los sitios con nombre de host: un https:// o un tls explícito siguen siendo intención TLS y se revisan con C-10",
                 );
             }
-            Some(
-                value @ ("on" | "disable_redirects" | "disable_certs" | "ignore_loaded_certs"),
-            ) => {
+            Some("on") if directive.args.len() == 1 => {
                 conv.review(
                     1,
-                    format!("auto_https {value}"),
+                    original,
                     &context,
-                    "Caddy gestiona TLS automático; EQProxy no emite certificados (ADR-0044, C-10) — el sitio se emite en claro",
+                    "Caddy emitiría certificados y redirecciones automáticas; EQProxy no emite certificados (ADR-0044, C-10): el operador aporta cert/key y redirecciones explícitas",
+                );
+            }
+            Some(mode @ ("disable_redirects" | "disable_certs" | "ignore_loaded_certs"))
+                if directive.args.len() == 1 =>
+            {
+                conv.review(
+                    1,
+                    original,
+                    &context,
+                    match mode {
+                        "disable_redirects" => {
+                            "desactiva solo la redirección HTTP→HTTPS automática de Caddy; EQProxy no crea redirecciones automáticas, pero tampoco puede reproducir el resto de la política de auto_https: revísala"
+                        }
+                        "disable_certs" => {
+                            "desactiva solo la emisión automática de certificados; EQProxy no emite certificados, pero el sitio necesita cert/key explícitos: revísalo"
+                        }
+                        _ => {
+                            "Caddy automatizaría certificados aunque existan certificados cargados a mano; EQProxy no automatiza, así que la opción no tiene equivalente"
+                        }
+                    },
                 );
             }
             _ => {
                 conv.reject(
                     1,
-                    format!("auto_https {body}"),
+                    original,
                     &context,
-                    "valor de auto_https no reconocido; Caddy lo rechazaría igualmente",
+                    "sintaxis de auto_https no reconocida: Caddy 2.11.9 acepta off, on, disable_redirects, disable_certs o ignore_loaded_certs",
                 );
             }
         },
-        "email" | "admin" | "servers" | "storage" => {
+        "email" => {
+            if directive.block.is_some() {
+                conv.reject(
+                    1,
+                    original,
+                    &context,
+                    "email toma un único argumento; un bloque no es sintaxis de Caddy",
+                );
+            } else {
+                conv.review(
+                    1,
+                    original,
+                    &context,
+                    "Caddy usa email para la cuenta ACME; EQProxy no tiene ACME ni cuenta de certificados (ADR-0044, C-10). No se emite: gestiona los certificados fuera del TOML",
+                );
+            }
+        }
+        "admin" => classify_admin(conv, directive, &context, &original),
+        "servers" => classify_servers(conv, directive, &context, servers_seen)?,
+        "storage" => {
             conv.review(
                 1,
-                format!("{} {body}", directive.name),
+                original,
                 &context,
-                "opción global de Caddy sin equivalente en el esquema v1: revísala y decide el valor operativo fuera del TOML",
+                "almacenamiento de certificados/estado de Caddy; EQProxy no emite certificados y su estado lo gestiona el operador (C-10)",
             );
         }
         "debug" => {
             conv.info(
                 1,
-                "debug",
+                original,
                 &context,
                 "flag de depuración de Caddy; no afecta al TOML",
             );
@@ -562,7 +1028,7 @@ fn classify_global(
         "http_port" | "https_port" => {
             conv.review(
                 1,
-                format!("{} {body}", directive.name),
+                original,
                 &context,
                 "puerto por defecto de Caddy: decláralo explícitamente en cada dirección de sitio",
             );
@@ -570,17 +1036,262 @@ fn classify_global(
         other => {
             conv.reject(
                 1,
-                format!("{other} {body}").trim_end().to_owned(),
+                original,
                 &context,
                 format!(
-                    "opción global de Caddy fuera del alcance del importador (ADR-0056), línea {}:{}",
-                    directive.line,
-                    directive.column
+                    "opción global «{other}» fuera del alcance del importador (ADR-0056); Caddy 2.11.9 la rechazaría si no existiera"
                 ),
             );
         }
     }
     conv.touch(&directive.name, &context, before)?;
+    Ok(())
+}
+
+/// `admin` global option: `off`, an address, or a block.
+///
+/// Only `admin off` is translated: `EQProxy` does not emit an `[admin]` section,
+/// so the admin API is disabled in both configurations. Enabling Caddy's
+/// admin endpoint (an address or a block with origins/listen) is not copied:
+/// `EQProxy`'s admin plane has different routes, authentication and default
+/// lifecycle, so the operator must decide it explicitly.
+#[allow(clippy::too_many_lines)]
+fn classify_admin(conv: &mut Conv, directive: &Directive, context: &str, original: &str) {
+    if directive.block.is_none() && directive.args.as_slice() == ["off"] {
+        conv.done(
+            1,
+            original,
+            context,
+            "decisión explícita: admin off queda satisfecho porque el TOML generado no emite [admin]; la API de administración de EQProxy permanece deshabilitada. No se copia ninguna dirección ni origen",
+        );
+        return;
+    }
+    if directive.block.is_some() {
+        let Some(block) = &directive.block else {
+            return;
+        };
+        if !directive.args.is_empty() {
+            conv.review(
+                1,
+                original,
+                context,
+                "admin con dirección y bloque: la dirección/orígenes de Caddy no se aplican a la API de EQProxy (distinta autenticación y rutas); revísalo",
+            );
+        }
+        classify_nested_global_block(conv, block, &format!("{context} > admin"));
+        return;
+    }
+    match directive.args.as_slice() {
+        [address] if !address.is_empty() => {
+            conv.review(
+                1,
+                original,
+                context,
+                format!(
+                    "Caddy expondría la API de administración en `{address}`; EQProxy no copia esa dirección ni activa [admin] desde aquí (la API local tiene token, rutas y ciclo de vida propios). Si la necesitas, configúrala explícitamente en el TOML"
+                ),
+            );
+        }
+        _ => {
+            conv.reject(
+                1,
+                original.to_owned(),
+                context,
+                "sintaxis de admin no reconocida: Caddy 2.11.9 acepta off, una dirección o un bloque",
+            );
+        }
+    }
+}
+
+/// Every directive nested inside a global option block is classified (never
+/// dropped silently), with its own line/column context and the original text.
+fn classify_nested_global_block(conv: &mut Conv, block: &[Directive], context: &str) {
+    for child in block {
+        conv.review(
+            1,
+            format!("{} {}", child.name, child.args.join(" "))
+                .trim_end()
+                .to_owned(),
+            context,
+            "subopción anidada de una opción global de Caddy: se conserva en el informe y no se aplica a ningún listener de EQProxy",
+        );
+        if let Some(children) = &child.block {
+            classify_nested_global_block(conv, children, &format!("{context} > {}", child.name));
+        }
+    }
+}
+
+/// `servers` global option: options scoped to Caddy listeners.
+///
+/// `EQProxy` derives each listener from a site address; it has no global
+/// "server" object, so these options are classified one by one and never
+/// copied across listeners. `0rtt off` is the single exact equivalence:
+/// `EQProxy` does not offer 0-RTT on QUIC at all, so the declared state holds.
+fn classify_servers(
+    conv: &mut Conv,
+    directive: &Directive,
+    context: &str,
+    servers_seen: &mut std::collections::BTreeSet<String>,
+) -> Result<(), ImportError> {
+    let Some(block) = &directive.block else {
+        conv.reject(
+            1,
+            format!("servers {}", directive.args.join(" "))
+                .trim_end()
+                .to_owned(),
+            context,
+            "servers necesita un bloque con las opciones del listener",
+        );
+        return Ok(());
+    };
+    if directive.args.len() > 1 {
+        conv.reject(
+            1,
+            format!("servers {}", directive.args.join(" "))
+                .trim_end()
+                .to_owned(),
+            context,
+            "servers acepta como mucho una dirección de listener antes del bloque",
+        );
+        return Ok(());
+    }
+    let listener = directive.args.first().cloned().unwrap_or_default();
+    if !servers_seen.insert(listener.clone()) {
+        let shown = if listener.is_empty() {
+            "sin dirección (todos los listeners)".to_owned()
+        } else {
+            format!("para `{listener}`")
+        };
+        conv.reject(
+            1,
+            format!("servers {listener} {{ … }}").trim_end().to_owned(),
+            context,
+            format!(
+                "Caddy 2.11.9 rechaza dos bloques servers {shown}: la configuración duplicada no se puede traducir"
+            ),
+        );
+    }
+    let scope = directive.args.first().map_or_else(
+        || "todos los listeners de Caddy".to_owned(),
+        |address| format!("listener `{address}` de Caddy"),
+    );
+    for child in block {
+        classify_server_option(conv, child, context, &scope)?;
+    }
+    if block.is_empty() {
+        conv.reject(
+            1,
+            "servers { }".to_owned(),
+            context,
+            "bloque servers vacío: no declara ninguna opción",
+        );
+    }
+    Ok(())
+}
+
+fn classify_server_option(
+    conv: &mut Conv,
+    directive: &Directive,
+    context: &str,
+    scope: &str,
+) -> Result<(), ImportError> {
+    let nested = format!("{context} > servers ({scope})");
+    let original = format!("{} {}", directive.name, directive.args.join(" "))
+        .trim_end()
+        .to_owned();
+    let before = conv.notes.len();
+    match directive.name.as_str() {
+        "name" => {
+            conv.info(
+                1,
+                original.clone(),
+                &nested,
+                "nombre interno del servidor de Caddy; EQProxy nombra sus listeners desde la dirección del sitio: no se copia",
+            );
+        }
+        "listen" => {
+            conv.review(
+                1,
+                original.clone(),
+                &nested,
+                "la dirección de escucha de Caddy no se aplica a EQProxy: cada listener de EQProxy se deriva de la dirección del sitio; no se reescribe otro listener",
+            );
+        }
+        "protocols" => {
+            conv.review(
+                1,
+                original.clone(),
+                &nested,
+                "protocolos HTTP de Caddy (h1/h2/h3) son globales por listener; EQProxy negocia ALPN por listener según su configuración TLS/QUIC. No se copia a todos los listeners: declara el protocolo en cada listener de EQProxy",
+            );
+        }
+        "0rtt" if directive.args.as_slice() == ["off"] => {
+            conv.done(
+                1,
+                original.clone(),
+                &nested,
+                "decisión explícita: EQProxy no ofrece 0-RTT en QUIC (documentado y probado en el cierre TLS), así que 0rtt off queda satisfecho sin campo en el TOML",
+            );
+        }
+        "0rtt" => {
+            conv.review(
+                1,
+                original.clone(),
+                &nested,
+                "EQProxy no ofrece 0-RTT en QUIC; si Caddy lo activaba, esa capacidad se pierde. Revísalo antes de migrar",
+            );
+        }
+        "strict_sni_host" => {
+            conv.review(
+                1,
+                original.clone(),
+                &nested,
+                "Caddy puede exigir que el Host coincida con el SNI; EQProxy no expone esa comprobación global en esta versión. Revísalo si usas autenticación de cliente",
+            );
+        }
+        "max_header_size" => {
+            conv.review(
+                1,
+                original.clone(),
+                &nested,
+                "el límite de cabeceras de Caddy no es idéntico a listener.*.limits.max_head_bytes de EQProxy (que incluye la línea de petición y otros topes): no se aproxima sin revisar el valor operativo",
+            );
+        }
+        "trusted_proxies"
+        | "trusted_proxies_strict"
+        | "trusted_proxies_unix"
+        | "client_ip_headers" => {
+            conv.review(
+                1,
+                original.clone(),
+                &nested,
+                "la confianza en proxies de Caddy no tiene un campo equivalente en el esquema v1; EQProxy usa forwarded_headers por listener. Revísalo y decide el modo explícitamente",
+            );
+        }
+        "timeouts" | "keepalive_interval" | "keepalive_idle" | "listener_wrappers"
+        | "log_credentials" | "metrics" | "trace" | "enable_full_duplex" | "expected_headers" => {
+            conv.review(
+                1,
+                original.clone(),
+                &nested,
+                "opción global de servidor de Caddy sin equivalente exacto en el esquema v1 de EQProxy; no se aplica a ningún listener y queda para revisión del operador",
+            );
+        }
+        other => {
+            conv.reject(
+                1,
+                original.clone(),
+                &nested,
+                format!(
+                    "opción `{other}` de servers fuera del alcance del importador; Caddy 2.11.9 no la reconoce en esta versión"
+                ),
+            );
+        }
+    }
+    if let Some(block) = &directive.block {
+        classify_nested_global_block(conv, block, &format!("{nested} > {}", directive.name));
+    }
+    conv.touch(&directive.name, &nested, before)?;
     Ok(())
 }
 
@@ -1353,7 +2064,7 @@ fn warn_ambiguous_order(conv: &mut Conv, plans: &[RulePlan], context: &str) {
 }
 
 #[allow(clippy::too_many_lines)]
-fn convert_site(conv: &mut Conv, site: &Site, auto_https_off: bool) -> Result<(), ImportError> {
+fn convert_site(conv: &mut Conv, site: &Site) -> Result<(), ImportError> {
     let context = format!(
         "site {} (línea {}:{})",
         site.addresses.join(" "),
@@ -1370,7 +2081,7 @@ fn convert_site(conv: &mut Conv, site: &Site, auto_https_off: bool) -> Result<()
         return Ok(());
     }
     let address = &site.addresses[0];
-    let Some(listen) = parse_listen(conv, address, &context, auto_https_off) else {
+    let Some(listen) = parse_listen(conv, address, &context) else {
         return Ok(());
     };
 
@@ -1722,23 +2433,7 @@ fn map_placeholder<'a>(
 /// Caddy placeholders with an `EQProxy` template equivalent. Anything else is
 /// refused instead of leaking a raw `{…}` into the `Location` header.
 fn translate_location(raw: &str) -> Result<String, String> {
-    let mut location = raw.to_owned();
-    for (from, to) in [
-        ("{http.request.uri.path}", "$uri"),
-        ("{http.request.uri}", "$request_uri"),
-        ("{http.request.host}", "$host"),
-        ("{uri}", "$request_uri"),
-        ("{path}", "$uri"),
-        ("{host}", "$host"),
-    ] {
-        location = location.replace(from, to);
-    }
-    if location.contains('{') {
-        return Err(format!(
-            "el placeholder de Caddy en `{raw}` no tiene equivalente en la plantilla de EQProxy ($host, $uri, $request_uri) (C-08)"
-        ));
-    }
-    Ok(location)
+    translate_placeholders(raw, TemplateContext::Location)
 }
 
 #[derive(Debug, Clone)]
@@ -1818,14 +2513,23 @@ fn collect_header(
         *blocked = true;
         return Ok(());
     };
+    let value = match translate_placeholders(value, TemplateContext::Header) {
+        Ok(value) => value,
+        Err(reason) => {
+            conv.reject(1, format!("header {field} {value}"), context, reason);
+            *blocked = true;
+            return Ok(());
+        }
+    };
+    let directive_text = format!("header {field} {value}");
     pending.push(HeaderPlan {
         matcher,
         name: field.clone(),
-        value: value.clone(),
+        value,
     });
     conv.done(
         1,
-        format!("header {field} {value}"),
+        directive_text,
         context,
         "cabecera de respuesta pendiente de expandir sobre el reverse_proxy catch-all",
     );
@@ -2351,6 +3055,7 @@ fn convert_proxy_entry(
     let proxy = Directive {
         name: directive.name.clone(),
         args,
+        arg_positions: directive.arg_positions.clone(),
         block: directive.block.clone(),
         line: directive.line,
         column: directive.column,
@@ -2555,12 +3260,7 @@ struct ListenSpec {
     name_hint: String,
 }
 
-fn parse_listen(
-    conv: &mut Conv,
-    raw: &str,
-    context: &str,
-    auto_https_off: bool,
-) -> Option<ListenSpec> {
+fn parse_listen(conv: &mut Conv, raw: &str, context: &str) -> Option<ListenSpec> {
     let before = conv.notes.len();
     let (scheme, rest) = if let Some(rest) = raw.strip_prefix("http://") {
         (Some("http"), rest)
@@ -2571,55 +3271,64 @@ fn parse_listen(
     } else {
         (None, raw)
     };
-    let (host, port) = if let Some(port) = rest.strip_prefix(':') {
-        if port.chars().all(|ch| ch.is_ascii_digit()) && !port.is_empty() {
-            ("0.0.0.0", Some(port.to_owned()))
-        } else {
-            (rest, None)
-        }
+    // Caddy 2.11.9: a site address with a host defaults to HTTPS even when
+    // auto_https is off; only a port-only address (`:8080`) is plain HTTP.
+    // Verified with `caddy adapt` (see docs/evidence/v0102-caddy-c12.md).
+    let (host, port, port_only) = if let Some(port) = rest
+        .strip_prefix(':')
+        .filter(|port| !port.is_empty() && port.chars().all(|ch| ch.is_ascii_digit()))
+    {
+        (String::new(), Some(port.to_owned()), true)
     } else if let Some((host, port)) = rest.rsplit_once(':') {
-        if port.chars().all(|ch| ch.is_ascii_digit()) && !port.is_empty() {
-            (host, Some(port.to_owned()))
+        if !port.is_empty() && port.chars().all(|ch| ch.is_ascii_digit()) {
+            (host.to_owned(), Some(port.to_owned()), false)
         } else {
-            (rest, None)
+            (rest.to_owned(), None, false)
         }
     } else {
-        (rest, None)
+        (rest.to_owned(), None, false)
     };
-    let Some(port) = port else {
-        if scheme == Some("http") || auto_https_off {
-            conv.done(
+    let tls_intent = scheme == Some("https") || (scheme.is_none() && !host.is_empty());
+    let port = match (port, scheme) {
+        (Some(port), _) => port,
+        (None, Some("http")) => "80".to_owned(),
+        (None, _) if tls_intent => "443".to_owned(),
+        (None, _) => {
+            conv.reject(
                 1,
                 raw.to_owned(),
                 context,
-                "sitio en claro sin puerto: se usa 80",
+                "dirección de sitio sin host ni puerto: no hay listener que EQProxy pueda derivar",
             );
-            return Some(ListenSpec {
-                addr: format!("{host}:80"),
-                name_hint: format!("{host}_80"),
-            });
+            return None;
         }
-        conv.reject(
-            1,
-            raw.to_owned(),
-            context,
-            "un sitio sin esquema ni puerto depende de auto_https (certificados automáticos, fuera del alcance): declara http:// o un puerto (C-10)",
-        );
-        return None;
     };
-    if scheme == Some("https") {
+    if tls_intent {
         conv.review(
             1,
             raw.to_owned(),
             context,
-            "Caddy servía HTTPS en este sitio; el listener se emite en claro y el operador aporta cert/key (C-10)",
+            format!(
+                "Caddy sirve este sitio por HTTPS (auto_https solo automatiza certificados/redirecciones, no cambia el protocolo); el listener de EQProxy se emite en claro en el puerto {port} y el operador aporta cert/key con su configuración TLS (C-10)"
+            ),
         );
     } else {
-        conv.done(1, raw.to_owned(), context, "dirección de escucha");
+        conv.done(
+            1,
+            raw.to_owned(),
+            context,
+            if port_only {
+                "dirección de escucha solo-puerto: Caddy la sirve en claro"
+            } else {
+                "dirección de escucha en claro"
+            },
+        );
     }
     conv.touch(raw, context, before).ok()?;
-    let listen_host = if host.parse::<std::net::IpAddr>().is_ok() {
-        host.to_owned()
+    let listen_host = if host.is_empty() {
+        "0.0.0.0".to_owned()
+    } else if host.parse::<std::net::IpAddr>().is_ok() {
+        host.clone()
     } else {
         conv.review(
             1,
@@ -2631,9 +3340,14 @@ fn parse_listen(
         );
         "0.0.0.0".to_owned()
     };
+    let name_host = if host.is_empty() {
+        "0_0_0_0"
+    } else {
+        host.as_str()
+    };
     Some(ListenSpec {
         addr: format!("{listen_host}:{port}"),
-        name_hint: format!("{host}_{port}"),
+        name_hint: format!("{name_host}_{port}"),
     })
 }
 
@@ -3261,7 +3975,7 @@ mod tests {
     #[test]
     fn numeric_map_in_a_redir_becomes_one_rule_per_value() {
         let outcome = convert_text(
-            ":8081 {\n map {host} {code} {\n  example.com 301\n  default 302\n }\n redir https://example.com{uri} {code}\n reverse_proxy 127.0.0.1:9000\n}\n",
+            ":8081 {\n map {host} {code} {\n  example.com 301\n  default 302\n }\n redir https://example.com/x {code}\n reverse_proxy 127.0.0.1:9000\n}\n",
         )
         .expect("convert");
         assert!(
@@ -3285,13 +3999,13 @@ mod tests {
     #[test]
     fn map_in_a_redir_location_is_expanded_per_entry() {
         let outcome = convert_text(
-            ":8082 {\n map {host} {dest} {\n  a.example https://a.example\n  b.example https://b.example\n  default https://fallback.example\n }\n redir {dest}{uri}\n reverse_proxy 127.0.0.1:9000\n}\n",
+            ":8082 {\n map {host} {dest} {\n  a.example https://a.example\n  b.example https://b.example\n  default https://fallback.example\n }\n redir {dest}/x\n reverse_proxy 127.0.0.1:9000\n}\n",
         )
         .expect("convert");
         for expected in [
-            "https://a.example$request_uri",
-            "https://b.example$request_uri",
-            "https://fallback.example$request_uri",
+            "https://a.example/x",
+            "https://b.example/x",
+            "https://fallback.example/x",
         ] {
             assert!(
                 outcome.toml.contains(expected),
@@ -3368,7 +4082,8 @@ mod tests {
         assert!(outcome.toml.contains("path = \"/old\""), "{}", outcome.toml);
 
         let catch_all =
-            convert_text(":8081 {\n redir https://example.com{uri}\n}\n").expect("convert");
+            convert_text(":8081 {\n redir https://example.com{http.request.hostport}/x\n}\n")
+                .expect("convert");
         assert!(
             catch_all.toml.contains("status = 302"),
             "{}",
@@ -3377,7 +4092,7 @@ mod tests {
         assert!(
             catch_all
                 .toml
-                .contains("location = \"https://example.com$request_uri\""),
+                .contains("location = \"https://example.com$host/x\""),
             "{}",
             catch_all.toml
         );
@@ -3681,5 +4396,168 @@ mod tests {
             Source::Caddy
         );
         assert_eq!(Source::parse("caddyfile"), Some(Source::Caddy));
+    }
+    #[test]
+    fn c12_global_options_are_classified_without_inventing_fields() {
+        let outcome = convert_text(
+            "{\n email ops@example.com\n admin off\n auto_https off\n servers {\n  name srv0\n  protocols h1 h2\n  0rtt off\n }\n}\nhttp://a.example {\n reverse_proxy 127.0.0.1:9000\n}\n",
+        )
+        .expect("convert");
+        // Nothing from the Caddy global block becomes a TOML field.
+        for forbidden in ["email", "auto_https", "servers", "[admin]"] {
+            assert!(
+                !outcome.toml.contains(forbidden),
+                "`{forbidden}` must not leak into the TOML: {}",
+                outcome.toml
+            );
+        }
+        assert!(
+            outcome.report.contains("decisión explícita"),
+            "{}",
+            outcome.report
+        );
+        assert!(outcome.report.contains("admin off"), "{}", outcome.report);
+        assert!(outcome.report.contains("0rtt off"), "{}", outcome.report);
+        assert!(outcome.report.contains("protocols"), "{}", outcome.report);
+        assert!(outcome.report.contains("email"), "{}", outcome.report);
+        assert!(outcome.counts.converted >= 1, "{}", outcome.report);
+        assert!(outcome.counts.review >= 3, "{}", outcome.report);
+    }
+
+    #[test]
+    fn c12_auto_https_off_never_turns_a_host_site_into_plain_http() {
+        // Caddy 2.11.9 still serves a host site over HTTPS with auto_https off;
+        // emitting HTTP:80 here would silently change the protocol.
+        let outcome = convert_text(
+            "{\n auto_https off\n}\nexample.com {\n reverse_proxy 127.0.0.1:9000\n}\n",
+        )
+        .expect("the site is emitted as HTTPS intent with a review");
+        assert!(
+            outcome.toml.contains("listen = \"0.0.0.0:443\""),
+            "a host site is HTTPS (443), never HTTP:80: {}",
+            outcome.toml
+        );
+        assert!(
+            !outcome.toml.contains("0.0.0.0:80"),
+            "auto_https off must not turn the site into HTTP:80: {}",
+            outcome.toml
+        );
+        assert!(outcome.report.contains("HTTPS"), "{}", outcome.report);
+        assert!(outcome.counts.review >= 1, "{}", outcome.report);
+        // Explicit http:// remains plain, and the off decision is recorded.
+        let outcome = convert_text(
+            "{\n auto_https off\n}\nhttp://plain.example {\n reverse_proxy 127.0.0.1:9000\n}\n",
+        )
+        .expect("convert");
+        assert!(outcome.toml.contains("listen = \"0.0.0.0:80\""));
+        assert!(
+            outcome.report.contains("auto_https off"),
+            "{}",
+            outcome.report
+        );
+    }
+
+    #[test]
+    fn c12_redirect_translates_only_the_exact_hostport_placeholder() {
+        let outcome = convert_text(":8080 {\n redir https://{http.request.hostport}/x\n}\n")
+            .expect("convert");
+        assert!(
+            outcome.toml.contains("location = \"https://$host/x\""),
+            "{}",
+            outcome.toml
+        );
+        assert!(!outcome.toml.contains("{http.request"), "{}", outcome.toml);
+        assert!(outcome.report.contains("traducido"), "{}", outcome.report);
+        assert!(
+            outcome.report.contains("http.request.hostport"),
+            "{}",
+            outcome.report
+        );
+    }
+
+    #[test]
+    fn c12_untranslatable_placeholders_skip_the_site_and_are_reported() {
+        let outcome = convert_text(
+            ":8080 {\n header X-Host {http.request.host}\n reverse_proxy 127.0.0.1:9000\n}\n:8081 {\n reverse_proxy 127.0.0.1:9000\n}\n",
+        )
+        .expect("the second site is still convertible");
+        assert!(
+            !outcome.toml.contains("X-Host") && !outcome.toml.contains("{http.request"),
+            "{}",
+            outcome.toml
+        );
+        assert_eq!(outcome.counts.rejected, 1, "{}", outcome.report);
+        assert!(outcome.report.contains("revisar"), "{}", outcome.report);
+        assert!(
+            outcome.report.contains("http.request.host"),
+            "{}",
+            outcome.report
+        );
+        assert!(outcome.report.contains("Location") || outcome.report.contains("puerto"));
+        assert!(
+            outcome.report.contains("sitio no emitido"),
+            "{}",
+            outcome.report
+        );
+    }
+
+    #[test]
+    fn c12_placeholders_are_normalized_and_never_leak_into_the_toml() {
+        let outcome = convert_text(
+            ":8080 {\n header X-Path {path}\n reverse_proxy 127.0.0.1:9000\n}\n:8081 {\n redir https://x{http.request.uri.path}\n}\n:8082 {\n reverse_proxy 127.0.0.1:9000\n}\n:8083 {\n handle_errors {\n  respond \"{http.error.status_code}\"\n }\n}\n:8084 {\n header X-Unknown {foo}\n reverse_proxy 127.0.0.1:9000\n}\n",
+        )
+        .expect("one site remains convertible");
+        for needle in [
+            "http.request.uri.path",
+            "http.error.status_code",
+            "desconocid",
+            "revisar",
+        ] {
+            assert!(
+                outcome.report.contains(needle),
+                "missing {needle}: {}",
+                outcome.report
+            );
+        }
+        assert!(!outcome.toml.contains("{http."), "{}", outcome.toml);
+        assert!(!outcome.toml.contains("{path}"), "{}", outcome.toml);
+        assert!(!outcome.toml.contains("{foo}"), "{}", outcome.toml);
+        assert!(outcome.counts.rejected >= 4, "{}", outcome.report);
+    }
+
+    #[test]
+    fn c12_duplicate_servers_blocks_are_reported_like_caddy() {
+        let outcome = convert_text(
+            "{\n servers {\n  protocols h1\n }\n servers {\n  protocols h2\n }\n}\nhttp://a.example {\n reverse_proxy 127.0.0.1:9000\n}\n",
+        )
+        .expect("convert");
+        assert!(
+            outcome.report.contains("rechaza dos bloques servers"),
+            "{}",
+            outcome.report
+        );
+        assert!(outcome.counts.rejected >= 1, "{}", outcome.report);
+    }
+
+    #[test]
+    fn c12_map_values_with_placeholders_are_reviewed_not_emitted() {
+        let outcome = convert_text(
+            ":8080 {\n map {host} {v} {\n  a.example \"{http.request.host}\"\n }\n header X-V {v}\n reverse_proxy 127.0.0.1:9000\n}\n:8081 {\n reverse_proxy 127.0.0.1:9000\n}\n",
+        )
+        .expect("one site remains convertible");
+        assert!(!outcome.toml.contains("X-V"), "{}", outcome.toml);
+        assert!(!outcome.toml.contains("{http.request"), "{}", outcome.toml);
+        assert!(outcome.report.contains("map"), "{}", outcome.report);
+        assert!(outcome.counts.rejected >= 1, "{}", outcome.report);
+    }
+
+    #[test]
+    fn c12_raw_placeholder_guard_catches_leaks_only() {
+        assert_eq!(
+            raw_placeholder_in("location = \"https://{http.request.host}/x\"").as_deref(),
+            Some("http.request.host")
+        );
+        assert_eq!(raw_placeholder_in("location = \"https://$host/x\""), None);
+        assert_eq!(raw_placeholder_in("path_regex = \"^/[0-9]{2}$\""), None);
     }
 }

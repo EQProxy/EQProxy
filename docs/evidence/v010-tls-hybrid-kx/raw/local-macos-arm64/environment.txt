@@ -1,0 +1,7 @@
+# local build/evidence host (NOT performance evidence: shared machine)
+# date_utc: 2026-12-04T21:38:12Z
+# host: Darwin 25.5.0 arm64
+# rustc: rustc 1.100.0 (0ef1bc386 2026-11-09)
+# openssl: OpenSSL 4.1.0 23 Oct 2026 (Library: OpenSSL 4.1.0 23 Oct 2026)
+# release_binary_sha256: d35fb0c70b5fd7285715661ded002be18bc1eb009e3e1865447b69a46bd17dc1
+# cargo_lock_quinn_proto: version = "0.11.19"

@@ -1,0 +1,57 @@
+=== prefer (default) ===
+Connecting to 127.0.0.1
+depth=0 CN=localhost
+verify return:1
+DONE
+prefer-hybrid-only                 result=ok   protocol=TLSv1.3  group=X25519MLKEM768 
+Connecting to 127.0.0.1
+depth=0 CN=localhost
+verify return:1
+DONE
+prefer-hybrid-and-x25519           result=ok   protocol=TLSv1.3  group=X25519MLKEM768 
+Connecting to 127.0.0.1
+depth=0 CN=localhost
+verify return:1
+DONE
+prefer-x25519-only                 result=ok   protocol=TLSv1.3  group=not-printed    
+Connecting to 127.0.0.1
+depth=0 CN=localhost
+verify return:1
+DONE
+prefer-tls12                       result=ok   protocol=TLSv1.2  group=not-printed    
+Connecting to 127.0.0.1
+depth=0 CN=localhost
+verify return:1
+DONE
+prefer-h2-alpn                     result=ok   protocol=TLSv1.3  group=X25519MLKEM768 
+=== require ===
+Connecting to 127.0.0.1
+depth=0 CN=localhost
+verify return:1
+DONE
+require-hybrid-only                result=ok   protocol=TLSv1.3  group=X25519MLKEM768 
+Connecting to 127.0.0.1
+809E86EE01000000:error:0A000410:SSL routines:ssl3_read_bytes:tls alert handshake failure:ssl/record/rec_layer_s3.c:910:SSL alert number 40
+require-x25519-only                result=fail protocol=TLSv1.3  group=not-printed    
+Connecting to 127.0.0.1
+809E86EE01000000:error:0A00042E:SSL routines:ssl3_read_bytes:tlsv1 alert protocol version:ssl/record/rec_layer_s3.c:910:SSL alert number 70
+require-tls12                      result=fail protocol=TLSv1.2  group=not-printed    
+=== off ===
+Connecting to 127.0.0.1
+809E86EE01000000:error:0A000410:SSL routines:ssl3_read_bytes:tls alert handshake failure:ssl/record/rec_layer_s3.c:910:SSL alert number 40
+off-hybrid-only                    result=fail protocol=TLSv1.3  group=not-printed    
+Connecting to 127.0.0.1
+depth=0 CN=localhost
+verify return:1
+DONE
+off-hybrid-and-x25519              result=ok   protocol=TLSv1.3  group=not-printed    
+Connecting to 127.0.0.1
+depth=0 CN=localhost
+verify return:1
+DONE
+off-x25519-only                    result=ok   protocol=TLSv1.3  group=not-printed    
+=== quic (HTTP/3 ALPN; OpenSSL does not print the QUIC group) ===
+quic-hybrid-only                   result=ok   protocol=QUICv1   alpn=h3
+quic-x25519-only                   result=ok   protocol=QUICv1   alpn=h3
+quic-require-x25519-only           result=fail protocol=QUICv1   alpn=none
+quic-off-hybrid-only               result=fail protocol=QUICv1   alpn=none

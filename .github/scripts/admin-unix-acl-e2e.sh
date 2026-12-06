@@ -49,18 +49,20 @@ acl_uid=${ACL_UID:-2001}
 
 token="9c2f5a7e1b4d8c6f0a3e5b7d9f1c4a6e"
 bin=${EQPROXY_BIN:-/opt/eqproxy}
-sock=/srv/eqproxy/admin.sock
-config=/etc/eqproxy/eqproxy.toml
-log=/var/log/eqproxy.log
+# Never touch a real service install under /etc/eqproxy or /srv/eqproxy on a
+# shared native build host: this journey owns a private temporary tree.
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+sock=$work/admin.sock
+config=$work/eqproxy.toml
+log=$work/eqproxy.log
 
 # The socket lives on the container's overlayfs: Docker's tmpfs mounts on this
 # kernel are created without ACL support (setfacl: Operation not supported),
 # while overlayfs carries system.posix_acl_access.
-mkdir -p /srv/eqproxy /etc/eqproxy
-rm -f /srv/eqproxy/*
-rm -f /etc/eqproxy/*
-chown 1000:2000 /srv/eqproxy
-chmod 0755 /srv/eqproxy /etc/eqproxy
+mkdir -p "$work"
+chown 1000:2000 "$work"
+chmod 0755 "$work"
 
 write_config() { # acl list
     cat >"$config" <<EOF
@@ -73,7 +75,7 @@ backend = "api"
 [backend.api]
 server = "127.0.0.1:38081"
 [admin]
-unix_socket = "/srv/eqproxy/admin.sock"
+unix_socket = "$sock"
 token = "$token"
 unix_socket_mode = "0660"
 unix_socket_gid = 2000

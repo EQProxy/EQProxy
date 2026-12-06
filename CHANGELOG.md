@@ -3,7 +3,7 @@
 Language: **English**. Format follows "Keep a Changelog" (Added / Changed /
 Fixed); versions are `vMAJOR.MINOR.PATCH` git tags.
 
-## [v0.10.2] — 2026-12-05
+## [v0.10.2] — 2026-12-06
 
 ### Security
 

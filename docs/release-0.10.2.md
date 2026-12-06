@@ -144,7 +144,25 @@ tag, GitHub Release or image publish. Oracle persistent storage is tight
 (5.9 GB free after the image build); the release pipeline should pre-flight
 that margin.
 
-## 8. Publication checklist (not executed)
+## 8. Publication record (executed 2026-12-06)
+
+- Commit: `3fc17b5`; signed tag: `v0.10.2` (object `a1f840b`).
+- GitHub Release: <https://github.com/EQProxy/EQProxy/releases/tag/v0.10.2>,
+  published 2026-12-06T00:44:00Z, 10 assets (binaries, source tarball,
+  `SHA256SUMS.txt`, SBOMs, Scout reports). Release workflow run
+  `47587909323` completed **success**.
+- Published image index (GHCR and Docker Hub, identical):
+  `sha256:d329338ede6aaa066bd583b63a8b7d95078aaa8e25a2be25f7191a803bc871a0`;
+  amd64 manifest `sha256:c2cdfccf…`, arm64 manifest `sha256:7f866577…`;
+  Scout 0 critical / 0 high / 0 medium / 0 low on both.
+- Published binaries: amd64 `4ed22dd1f5395aef7542560a94336fffcc3334639fd9894c3f1e5f64e06e92ba`,
+  arm64 `ab4d1b72e0607e2791884ae4101190bf2149217074f24add55f4945124674175`;
+  `SHA256SUMS.txt` verified after download.
+- Fixes required by the workflow: cargo-vet exemptions for wasmtime 50.0.4
+  (`be640ae`), SBOM sanitization of `vendor/` paths (`62332ce`), ACL E2E
+  isolated from host service paths (`3fc17b5`).
+
+## 9. Publication checklist
 
 ## 7. Publication checklist (not executed)
 

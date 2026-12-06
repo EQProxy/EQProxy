@@ -80,6 +80,38 @@ gzip/Brotli; a per-listener response cache; health checks; failover with
 admin API with roles and audit; opt-in metrics; and a server-rendered panel with
 no JavaScript.
 
+## HTTPS, and why there is no ACME switch
+
+EQProxy terminates TLS, but it **does not implement ACME/Let's Encrypt**: no
+configuration field requests or renews a certificate. A minimal HTTPS listener
+that uses certificate files managed by an external client is:
+
+```toml
+schema_version = 1
+[listener.https]
+listen = "0.0.0.0:443"
+mode = "http"
+backend = "app"
+[listener.https.tls]
+cert = "/etc/letsencrypt/live/example.com/fullchain.pem"
+key  = "/etc/letsencrypt/live/example.com/privkey.pem"
+[backend.app]
+server = "127.0.0.1:9000"
+```
+
+Automatic issuance and renewal stay with an ACME client. One common setup:
+
+```bash
+certbot certonly --standalone -d example.com       # HTTP-01 needs port 80, or use DNS-01
+certbot renew --deploy-hook "kill -HUP $(pidof eqproxy)"
+```
+
+EQProxy does not answer the ACME HTTP-01 challenge itself. Renewal is in place:
+`SIGHUP` re-reads the certificate files and new handshakes see the new material
+without closing the listener; with an admin plane, `POST
+/api/v1/certificates/reload` reports the live certificate. Automatic ACME is
+listed as out of scope in [KNOWN_GAPS.md](KNOWN_GAPS.md).
+
 ## Install
 
 Binaries and checksums live on the

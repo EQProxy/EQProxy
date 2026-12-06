@@ -6,10 +6,10 @@ EQProxy — the reverse proxy and load balancer that imports your HAProxy and ng
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](LICENSE-MIT)
 ![Status](https://img.shields.io/badge/status-pre--1.0-orange)
 
-**70/70 migration checks** against HAProxy 3.4.6, nginx, ingress-nginx and
-static Envoy 1.34.2 · **31/31** differential cases · **the full workspace
-suite** green — 931 tests, 0 failed, 3 declared `#[ignore]` harnesses —
-and a single static Linux binary (musl).
+**Six config importers** — HAProxy, nginx, ingress-nginx, Envoy, Caddy and
+Traefik — with the 70/70 migration matrix for the four original sources and
+separate Caddy/Traefik differentials · **1024 tests passed, 0 failed** on
+native Linux amd64 and arm64 · a single static Linux binary (musl).
 
 ```bash
 # 1. Translate the config you already have. The summary and the report name
@@ -34,9 +34,11 @@ explains each one), and **1** when nothing was written.
 
 ## Why you'd try this
 
-**You keep your config.** `config import` reads nginx, HAProxy, ingress-nginx
-and Envoy, classifies every directive as converted / to-review / rejected, and
-writes a report. A silent half-translation is worse than a refusal, so the
+**You keep your config.** `config import` reads nginx, HAProxy,
+ingress-nginx, Envoy, Caddy and Traefik, classifies every directive as
+converted / to-review / degraded / rejected, and writes a report. Envoy is
+detected but not fully converted; Caddy and Traefik carry the limits named in
+their migration guides. A silent half-translation is worse than a refusal, so the
 converter refuses what it cannot map and says so.
 
 **The translation is proven, not claimed.** A Rust harness starts the four
@@ -54,12 +56,14 @@ JSON Schema for editor completion; `doctor` and the
 
 ## Status
 
-**v0.10.1 · pre-1.0 · not production-ready.** At the tag the suite is green —
-917 tests on macOS arm64 and 918 on Linux amd64 and arm64, 0 failed, 3 declared
-`#[ignore]`/resource harnesses, 42 result blocks — and the current `main` tree
-measures 931 passed, 0 failed, 3 ignored (macOS arm64, 2026-11-29), across real
-HTTP/1.1, HTTP/2 and HTTP/3 dataplanes, but no users outside the author yet. The
-published artifact is `v0.10.1` ([release record](docs/release-0.10.1.md)).
+**v0.10.2 · pre-1.0 · not production-ready.** The published tag passed
+`cargo test --workspace --no-fail-fast` with **1024 passed, 0 failed** on
+native Netcup/amd64 and Oracle/arm64 (nextest: 1024 passed, 8 declared skips),
+across real HTTP/1.1, HTTP/2 and HTTP/3 dataplanes; there are still no users
+outside the author. The published artifact is `v0.10.2`
+([release record](docs/release-0.10.2.md)) with image index
+`sha256:d329338e…` and Scout 0 critical / 0 high / 0 medium / 0 low on both
+architectures.
 Try it on a staging config and tell me what breaks:
 [KNOWN_GAPS.md](KNOWN_GAPS.md) · [open an issue](https://github.com/EQProxy/EQProxy/issues).
 
@@ -143,8 +147,9 @@ meaningful when the container is started with `run --config …`.
 | [Documentation index](docs/README.md) | Current release, reference pages and dated release records |
 | [Public deployment](docs/public-deployment.md) | TLS, admin socket and the safe default-404 demo |
 | [Caddy migration](docs/caddy-migration.md) | What changes, the migration loop and the differential |
-| [Migration matrix](docs/migration/README.md) | 70/70: four real source configs and their translation |
-| [Differential corpus](docs/differential-corpus.md) | 31/31 against HAProxy, nginx, ingress-nginx, Envoy |
+| [Traefik migration](docs/traefik-migration.md) | Rules, priorities, middlewares, labels and `@file`/`@docker` references |
+| [Migration matrix](docs/migration/README.md) | 70/70 for the four original sources (HAProxy, nginx, ingress-nginx, Envoy) |
+| [Differential corpus](docs/differential-corpus.md) | 31/31 against the four original sources; Caddy/Traefik have separate evidence |
 | [SPEC.md](SPEC.md) · [THREAT_MODEL.md](THREAT_MODEL.md) | Goals, architecture, non-protections |
 | [docs/semantics.md](docs/semantics.md) | Per-feature semantics, limits and what EQProxy does **not** do |
 | [ADRs](docs/adr/) | One file per design decision |
@@ -159,9 +164,13 @@ evidence behind each number — is in
 [docs/parity-and-evidence.md](docs/parity-and-evidence.md). The headline gates:
 
 - **Migration:** 70/70 checks (14 cases × 5 implementations) against HAProxy
-  3.4.6, operator nginx, ingress-nginx and static Envoy 1.34.2.
-- **Differential:** 31/31 cases, all four columns asserted, with one
-  documented HAProxy exclusion on the duplicate `Content-Length` case.
+  3.4.6, operator nginx, ingress-nginx and static Envoy 1.34.2; the six
+  importers also include Caddy and Traefik, each with its own corpus and
+  differential.
+- **Differential:** 31/31 cases for the four original sources, with one
+  documented HAProxy exclusion on the duplicate `Content-Length` case; Caddy
+  (8/9, rewrite-by-prefix declared) and Traefik (v3.8.0, both architectures)
+  are recorded separately.
 - **Scope:** all 120 reference rows classified E1 (differential), E2
   (documented difference) or E3 (ADR) in
   [docs/parity-matrix.md](docs/parity-matrix.md).

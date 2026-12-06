@@ -5,41 +5,35 @@ Language: **English**.
 Minimal-observability TCP/HTTP reverse proxy, written in safe Rust
 (`#![forbid(unsafe_code)]`).
 
-## Status — v0.10.1 «the EXT-M closure and native releases»
+## Status — v0.10.2 «importadores Caddy y Traefik»
 
-Current version: **v0.10.1** (2026-11-28), released and published the same
-day: annotated, SSH-signed tag over `2ba60d6`, release run
-[46171116793](https://github.com/EQProxy/EQProxy/actions/runs/46171116793)
-green, the scanned image index `sha256:bade2ce4…` served identically by GHCR
-and Docker Hub behind `:0.10.1` and `:latest`, 0 critical / 0 high on both
-architectures, checksums 9/9 ([release record](docs/release-0.10.1.md)). It
-closes the `EXT-M` groups of the external audit of 2026-11-10 — cache/HIT
-headers, h1 hop-by-hop, SNI/Host, duplicated and non-UTF-8 headers, WASM
-isolation, the process stream budget, the rate-limiter and cache budgets,
-header bounds and the per-server importer semantics — the post-tag
-`convert_duration` overflow, and turns the supply chain (`cargo deny`/`cargo
-vet`, SHA-pinned actions, signed provenance) and the migration matrix into CI
-gates. Every published artifact is now compiled on its own architecture: amd64
-on `netcup-bench`, arm64 on `oracle-quasar`, no QEMU anywhere. It followed
-v0.10.0 — the six `EXT-H` fixes, M-01, P0-8, N-2 and P1-9, with the version
-step to 0.10.0 rather than a 0.9.6 patch because of one major-class semver
-change — and v0.9.5: cache, framing and trailer fixes: AUD-01…ADV-02 and the bounded
-trailers on h1, h2 and h3 — and v0.9.4, which normalized one URI and Host
-before rules and forwarding, fixed HTTP/1.0 framing and closed the CONNECT,
-upgrade-negotiation and proxy-credential residuals; v0.9.3 moved the published
-images to `ghcr.io/eqproxy/eqproxy`. On top of v0.8.5, it is a
-TCP/HTTP proxy — HTTP/1.1, HTTP/2
-and HTTP/3 — with TLS termination and verified backend TLS, typed routing rules
-per listener, weighted round-robin/leastconn/slow start, active health checks,
-bounded queues and safe retries, hot config and certificate reload under
-traffic, a bearer-gated administration plane, an opt-in server-rendered panel,
-a per-listener HTTP cache, WASM plugins and the official configuration
-converter (`eqproxy config import`). This file is a short pointer, not the
-feature list: see [README.md](README.md) for what ships and [SPEC.md](SPEC.md)
-for the specified behaviour. The audit notes at the bottom are historical
-(v0.5).
+Current version: **v0.10.2** (2026-12-06), published: signed tag over commit
+`3fc17b5`, release run
+[47587909323](https://github.com/EQProxy/EQProxy/actions/runs/47587909323)
+green, the scanned image index `sha256:d329338e…` served identically by GHCR
+and Docker Hub behind `:0.10.2` and `:latest`, **0 critical / 0 high / 0
+medium / 0 low** on both architectures, checksums 9/9
+([release record](docs/release-0.10.2.md)). It completes the Caddy
+(`C-01…C-14`) and Traefik (`T-01…T-13`) importers, including Docker labels,
+`@file`/`@docker` namespaces, real health/sticky E2E on both native
+architectures and the seven-source CLI matrix, and carries the hybrid-TLS
+work already in the tree. The final gates measured **1024 tests passed, 0
+failed** on Netcup/amd64 and Oracle/arm64. Every published artifact is
+compiled on its own architecture: amd64 on `netcup-bench`, arm64 on
+`oracle-quasar`, no QEMU anywhere. It follows v0.10.1 (EXT-M closure and
+native releases), v0.10.0 (EXT-H fixes), v0.9.5 (cache/framing/trailer fixes)
+and v0.9.4.
 
-Docs language: from v0.3.0, documentation is published in English only.
+On top of v0.8.5 it is a TCP/HTTP proxy — HTTP/1.1, HTTP/2 and HTTP/3 — with
+TLS termination and verified backend TLS, typed routing rules per listener,
+weighted round-robin/leastconn/slow start, active health checks, bounded
+queues and safe retries, hot config and certificate reload under traffic, a
+bearer-gated administration plane, an opt-in server-rendered panel, a
+per-listener HTTP cache, WASM plugins and the official configuration
+converter (`eqproxy config import`, six sources). This file is a short
+pointer, not the feature list: see [README.md](README.md) for what ships and
+[SPEC.md](SPEC.md) for the specified behaviour. The audit notes at the bottom
+are historical (v0.5).
 
 ## Build
 
@@ -75,7 +69,7 @@ Multi-architecture (linux/amd64, linux/arm64) at `ghcr.io/eqproxy/eqproxy` and
 `exyonq/eqproxy`, with the same index digest in both:
 
 ```bash
-docker run --rm ghcr.io/eqproxy/eqproxy:0.10.1 --help
+docker run --rm ghcr.io/eqproxy/eqproxy:0.10.2 --help
 ```
 
 ## Audit limitations (v0.5 audit; applicability policy in ADR-0030)

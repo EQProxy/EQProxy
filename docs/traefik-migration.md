@@ -6,7 +6,7 @@ file; `--from traefik-labels` reads one `docker inspect` dump instead of a live
 provider. The report classifies every router, service, middleware and static
 option; the generated TOML is validated by EQProxy before it is written.
 
-Reference version: **Traefik v3.8.0**. Behaviour below was measured with that
+Reference version: **Traefik v3.8.0**, imported by EQProxy 0.10.2. Behaviour below was measured with that
 binary, the real EQProxy binary and real HTTP backends; the raw runs are in
 [the T-13 evidence](evidence/v0102-traefik.md).
 
@@ -73,9 +73,10 @@ EQProxy field are reviewed.
 
 ## 6. Weights, health and Docker labels
 
-`loadBalancer.servers[].weight` becomes weighted round-robin; the E2E checks
-3:1 with 12 requests (9/3 for EQProxy's deterministic weighted RR; Traefik's
-weighted random is compared by proportion, not exact sequence).
+`loadBalancer.servers[].weight` becomes weighted round-robin; the v0.10.2 E2E
+sends 400 requests at 3:1 on native amd64 and arm64 and measures **300/100 on
+both Traefik and EQProxy**. Traefik's weighted random is compared by
+proportion, not by exact sequence.
 `healthCheck` path/interval/timeout becomes the backend HTTP check.
 `weighted.services` (a different Traefik structure) is reviewed, not confused
 with server weights.

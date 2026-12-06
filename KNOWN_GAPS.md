@@ -2,13 +2,12 @@
 
 Language: **English**.
 
-**What this page answers:** what the published v0.10.1 does not do, or does not
+**What this page answers:** what the published v0.10.2 does not do, or does not
 prove yet, so a trial on a staging config starts from an honest list. It is not
 a roadmap; the reasons and the rejected alternatives are in the linked ADRs.
-Last reviewed 2026-11-28 against the `release/v0.9.5` tree at `2ba60d6`, the
-`v0.10.1` tag target ([release record](docs/release-0.10.1.md)); the previous
-`v0.10.0` was cut from `bdf88bb` on 2026-11-17
-([record](docs/release-0.10.0.md)).
+Last reviewed 2026-12-06 against commit `3fc17b5`, the `v0.10.2` tag target
+([release record](docs/release-0.10.2.md)); `v0.10.1` was cut from `2ba60d6`
+and `v0.10.0` from `bdf88bb`.
 
 ## Out of scope by decision
 
@@ -66,7 +65,7 @@ Last reviewed 2026-11-28 against the `release/v0.9.5` tree at `2ba60d6`, the
   `0.10.8`.** `eqproxy config import` replaces it; the script is
   maintainer-local (`ROADMAP EQPROXY/`, in `.git/info/exclude`) and is not part
   of any release artifact.
-- **The `convert_duration` overflow is fixed in the published v0.10.1.** The
+- **The `convert_duration` overflow is fixed in v0.10.1.** The
   `config_import` fuzz target found it after `v0.10.0` was published: `1e400`
   saturates one part to `u64::MAX` and the next part wraps (a wrong duration in
   a release build, an abort when overflow checks are on). The accumulator now
@@ -74,7 +73,7 @@ Last reviewed 2026-11-28 against the `release/v0.9.5` tree at `2ba60d6`, the
   the directive to the existing «duración no reconocida» review; the regression
   `a_duration_that_cannot_fit_is_reviewed_not_wrapped` and the fuzz-artifact
   reproduction are release gates ([record](docs/release-0.10.1.md)).
-- **HTTP/3 is not covered by the SNI/Host rule of v0.10.1.** The QUIC path is
+- **HTTP/3 is not covered by the SNI/Host rule (still not applied to HTTP/3).** The QUIC path is
   experimental and maintained; it does not compare the handshake name with
   `Host` yet ([ADR-0053](docs/adr/0053-sni-and-host-must-match.md),
   [ADR-0055](docs/adr/0055-http3-and-wasm-stay.md)).
@@ -82,19 +81,26 @@ Last reviewed 2026-11-28 against the `release/v0.9.5` tree at `2ba60d6`, the
   ABI v1, deny-by-default capabilities and a per-invocation `Store`; since
   ADR-0054 the guest runs on the blocking pool, not on the async worker.
   There is no retirement version.
-- **A request field value that is not UTF-8 is a `400` in v0.10.1**
+- **A request field value that is not UTF-8 is a `400`**
   (EXT-M-05): the rule engine stores text and the forwarded bytes must match
   the decision. Upstream response bytes keep their exact bytes.
-- **No users outside the author yet.** v0.10.1 is not declared production
+- **No users outside the author yet.** v0.10.2 is not declared production
   ready; the Phase 9 gate is pending.
-- **The v0.10.1 release is Linux-only:** no Darwin binary is published, so macOS
+- **The v0.10.2 release is Linux-only:** no Darwin binary is published, so macOS
   users build from source. The macOS binaries verified locally during
   preparation were never shipped.
 
 ## Limits of the evidence
 
-- The migration matrix is **14 declared cases × 5 implementations = 70/70**,
-  not a proof for arbitrary configurations
+- **Importer scope is not compatibility.** Envoy is detected and imported but
+  not fully converted; Caddy and Traefik directives listed as `revisar` /
+  `rechazado` in ADR-0056/ADR-0061 (for example Traefik `retry`,
+  `circuitBreaker`, `errors`, `replacePath*`, `compress`, `passHostHeader=false`
+  and certificate files, or Caddy static-file serving) have no automatic
+  equivalent.
+- The migration matrix is **14 declared cases × 5 implementations = 70/70** for
+  the four original sources, not a proof for arbitrary configurations; Caddy
+  and Traefik have their own corpora and differentials
   ([method and limits](docs/migration/README.md)).
 - The differential corpus covers declared shared semantics; a green corpus is
   the absence of a counterexample, not equivalence

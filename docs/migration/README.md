@@ -1,22 +1,23 @@
 # Migration matrix — real source configs vs the EQProxy translation
 
-To translate your own file, use the built-in converter (v0.8.5):
+To translate your own file, use the built-in converter:
 
 ```bash
 eqproxy config import --input haproxy.cfg --output eqproxy.toml --report report.md
 ```
 
-It reads nginx, HAProxy, ingress-nginx and Envoy (detected, or `--from`),
-classifies every directive as converted / to-review / degraded / rejected, and
-validates the result with the product's own parser. Exit `0` clean, `2` valid
-with refused or degraded directives named in the summary and the report, `1`
-nothing written. What the matrix
-below proves is a different, stronger claim: that the four hand-written
-translations route traffic identically. See
-[docs/evidence/v085-config-import.md](../evidence/v085-config-import.md).
+It reads nginx, HAProxy, ingress-nginx, Envoy, Caddy and Traefik (detected, or
+`--from`), classifies every directive as converted / to-review / degraded /
+rejected, and validates the result with the product's own parser. Exit `0`
+clean, `2` valid with refused or degraded directives named in the summary and
+the report, `1` nothing written. What the matrix below proves is a different,
+stronger claim: that the four hand-written translations from the v0.8.5 work
+route traffic identically. Caddy and Traefik were added in v0.10.2 with their
+own corpora and differentials
+([Caddy](../evidence/v0102-caddy-slice.md), [Traefik](../evidence/v0102-traefik.md)).
 
 Gate criterion of v0.6 («migración demostrada»): the **same demo deployment**
-expressed in the four source formats EQProxy migrates, plus its translation to
+expressed in the four source formats that work migrated, plus its translation to
 EQProxy, routing **case by case exactly the same**.
 
 The harness is a Rust integration test:

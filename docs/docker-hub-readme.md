@@ -6,8 +6,9 @@
 
 # EQProxy
 
-**Reverse proxy and load balancer that imports HAProxy/nginx/ingress-nginx/Envoy
-configs. 70/70 routing-equivalence checks.** It is written in Rust and
+**Reverse proxy and load balancer that imports HAProxy, nginx, ingress-nginx,
+Envoy, Caddy and Traefik configs, with 70/70 routing-equivalence checks for the
+four original sources and separate Caddy/Traefik differentials.** It is written in Rust and
 terminates HTTP/2 (ALPN `h2` over TLS, or h2c with the connection preface on a
 plaintext listener) and HTTP/1.1 with strict framing (including interim 1xx
 and `Expect: 100-continue`), and speaks HTTP/2 to a backend that negotiates

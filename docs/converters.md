@@ -1,7 +1,7 @@
 # Cómo leer el informe de `config import`
 
 `eqproxy config import` escribe el `eqproxy.toml` y un informe Markdown con una
-línea por directiva leída del origen: nada se descarta en silencio. La cabecera
+línea por directiva leída del origen: nada se descarta en silencio. Desde v0.10.2 acepta seis fuentes — nginx, HAProxy, ingress-nginx, Envoy, Caddy y Traefik —; Envoy se detecta pero no se convierte por completo, y Caddy/Traefik tienen sus límites en sus guías y ADR-0056/ADR-0061. La cabecera
 reparte esas líneas en cuatro columnas.
 
 | columna | severidad | significa |

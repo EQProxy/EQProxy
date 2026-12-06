@@ -40,14 +40,17 @@ covered by importers; parity does not mean every directive is executable.
 
 Snapshot of the validated **code and configuration** tree (tracked +
 untracked, `docs/` excluded so the manifest is not self-referential; new files
-included): `25d60074b22b13d77f06e447c6ce47109420e7976877932f6ec3a2a17664f76c`
-(1251 files). `Cargo.lock`
+included): `818cd15d94354c7b0a6fca7809ed43335bb8ad4e41d1d81288cf20a4805f8fd3`
+(1251 files; recomputed at the final tag `3fc17b5`, after the release-workflow fixes). `Cargo.lock`
 `7651bc42888b1eecce5720d25721b953886c3543a80b7f9cc01d85b28641f85a`.
 The release binaries and images were built from this content (test-only
 `e2e_tls_hybrid` changes do not enter the release binary).
-Release binaries at 0.10.2: amd64 `a211b2ed1084a891dd7adc6fb2e04911946e4003ffb27b785fc75bdd584953a1`,
-arm64 `67e55512c3a846735241456bae3d26ed1fe9b4d6c2f5a76852f0ca932cd83739`
-(also copied under `docs/evidence/v0102-release/raw/`).
+Published binaries at 0.10.2: amd64
+`4ed22dd1f5395aef7542560a94336fffcc3334639fd9894c3f1e5f64e06e92ba`, arm64
+`ab4d1b72e0607e2791884ae4101190bf2149217074f24add55f4945124674175`
+(the local pre-tag gate binaries were `ba78a8bf…`/`ac529e77…`; the release
+workflow rebuilt from the same commit and its artifacts are the published
+ones).
 Traefik v3.8.0 reference: amd64 `b5d73027657c7bee8ed00ec5459312a76892fd0005d86d7bd1708a4a387ab089`,
 arm64 `60d5656067406c8eae58b8802c4b35f3be0755e86fc49338c2bb79175736a29f`.
 
@@ -133,16 +136,15 @@ The image binary is built with `rust:1.100-alpine`/musl and statically linked,
 so its SHA-256 differs from the glibc release binaries built on the hosts
 (`ba78a8bf…`/`ac529e77…`); this is expected and not a reproducibility claim.
 Scout SARIF: `docs/evidence/v0102-release/images/scout-{amd64,arm64}.sarif`.
-No local image was pushed or turned into a registry digest.
+The workflow later built, scanned and promoted the same source to the published index recorded in §8. The local image IDs remain only as the pre-promotion build evidence.
 
 ## 7. Verdict
 
-**LISTA PARA REVISIÓN DE PUBLICACIÓN.** Final code, tests, both native gates,
-Veyra/Rust Audit and both native images with a clean Scout scan are recorded.
-Publication itself is **not authorized and not executed**: no commit, push,
-tag, GitHub Release or image publish. Oracle persistent storage is tight
-(5.9 GB free after the image build); the release pipeline should pre-flight
-that margin.
+**PUBLICADA.** Final code, tests, both native gates, Veyra/Rust Audit and both
+native images with a clean Scout scan were recorded before the tag; the
+publication executed on 2026-12-06 is recorded in §8. Oracle persistent storage
+was tight (5.9 GB free after the local image build); the release pipeline
+pre-flighted it and completed successfully.
 
 ## 8. Publication record (executed 2026-12-06)
 
@@ -162,17 +164,14 @@ that margin.
   (`be640ae`), SBOM sanitization of `vendor/` paths (`62332ce`), ACL E2E
   isolated from host service paths (`3fc17b5`).
 
-## 9. Publication checklist
+## 9. Publication checklist (executed)
 
-## 7. Publication checklist (not executed)
-
-Not done, requires explicit owner authorization:
-
-1. Build/publish native amd64 and arm64 images from this tree, run Docker
-   Scout (0 critical/0 high) and verify the image binary; not run here.
-2. Commit the 54-path tree, push `main`, create the signed `v0.10.2` tag.
-3. Run `release.yml` (it checks the version pin, release notes, tarballs,
-   provenance and images) and publish binaries/`SHA256SUMS.txt`.
-4. Decide on the QUIC residual risk (§4) and authorize or defer.
-5. Free Oracle space only after the owner approves the paths above, or add
-   storage.
+1. Native amd64/arm64 images built, run, scanned with Docker Scout (0C/0H/0M/0L)
+   and promoted by digest in the release workflow.
+2. Tree committed (`3fc17b5`), `main` pushed and signed tag `v0.10.2` created.
+3. `release.yml` run `47587909323` checked version/notes/tarball/provenance,
+   published the ten assets and the GitHub Release.
+4. The HTTP/3 flake was traced to the test origin and fixed; the risk was not
+   accepted unexamined.
+5. Oracle space was cleaned/reclaimed with owner authorization; the release
+   pipeline completed natively on both hosts.

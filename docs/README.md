@@ -1,7 +1,7 @@
 # EQProxy documentation
 
-**Current release: v0.10.1** (2026-11-28) —
-[release record](release-0.10.1.md) ·
+**Current release: v0.10.2** (2026-12-06) —
+[release record](release-0.10.2.md) ·
 [production verdict](production-verdict.md) ·
 [CHANGELOG](../CHANGELOG.md).
 
@@ -21,12 +21,13 @@ install. The current artifact is the one linked above and in the root
 | [semantics.md](semantics.md) | Per-feature semantics, limits and what EQProxy does **not** do |
 | [parity-matrix.md](parity-matrix.md) | 120 reference rows: 11 E1 · 88 E2 · 21 E3 |
 | [differential-corpus.md](differential-corpus.md) | Executable corpus of shared semantics |
-| [migration/README.md](migration/README.md) | Migration matrix for real source configs |
+| [migration/README.md](migration/README.md) | Migration matrix for the four original sources; Caddy/Traefik guides linked alongside |
 | [converters.md](converters.md) | How to read the `config import` report |
 | [equivalences.md](equivalences.md) | Native filters and their EQProxy mapping |
 | [production-verdict.md](production-verdict.md) | Executed vs. still unproven for the current release |
 | [public-deployment.md](public-deployment.md) | Public IP checklist and the safe default-404 demo |
 | [caddy-migration.md](caddy-migration.md) | From Caddy to EQProxy: the four differences and the migration loop |
+| [traefik-migration.md](traefik-migration.md) | From Traefik to EQProxy: rules, priorities, middlewares, labels and `@file`/`@docker` |
 | [rust-audit-runbook.md](rust-audit-runbook.md) | Static-audit gate procedure |
 | [adr/](adr/) | One design decision per file |
 | [evidence/](evidence/) | The raw runs behind every number |
@@ -37,7 +38,8 @@ Newest first. Each page is kept as published; later releases do not rewrite it.
 
 | Version | Date | Record |
 |---|---|---|
-| **v0.10.1** | 2026-11-28 | [release-0.10.1.md](release-0.10.1.md) — **current** |
+| **v0.10.2** | 2026-12-06 | [release-0.10.2.md](release-0.10.2.md) — **current** |
+| v0.10.1 | 2026-11-28 | [release-0.10.1.md](release-0.10.1.md) |
 | v0.10.0 | 2026-11-16 | [release-0.10.0.md](release-0.10.0.md) |
 | v0.9.5 | 2026-11-11 | [release-0.9.5.md](release-0.9.5.md) |
 | v0.9.4 | 2026-11-08 | [release-0.9.4.md](release-0.9.4.md) · [runbook](release-0.9.4-runbook.md) |
@@ -46,5 +48,5 @@ Newest first. Each page is kept as published; later releases do not rewrite it.
 | v0.8.5 | 2026-10-31 | [release-0.8.5.md](release-0.8.5.md) |
 
 The short, user-facing notes of the current release are in
-[release-notes/v0.10.1.md](release-notes/v0.10.1.md); the full record is
+[release-notes/v0.10.2.md](release-notes/v0.10.2.md); the full record is
 [CHANGELOG.md](../CHANGELOG.md).

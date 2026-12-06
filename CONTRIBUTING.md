@@ -1,7 +1,7 @@
 # Contributing to EQProxy
 
-EQProxy is a reverse proxy and load balancer in Rust. It is pre-1.0: v0.10.1 is
-the latest published release (2026-11-28). Issues and pull requests are
+EQProxy is a reverse proxy and load balancer in Rust. It is pre-1.0: v0.10.2 is
+the latest published release (2026-12-06). Issues and pull requests are
 welcome; for a change that touches behaviour, configuration or the wire
 protocol, open an issue first so the scope can be agreed before code is
 written.
@@ -177,55 +177,50 @@ git log origin/main..HEAD --format=%b | grep -iE '^co-authored-by:'
 
 ## Releases
 
-### Latest published release — v0.10.1
+### Latest published release — v0.10.2
 
-`v0.10.1` was published `2026-11-28T17:59:20Z` from the annotated, SSH-signed
-tag `v0.10.1` over commit `2ba60d6`. The tag run
-[46171116793](https://github.com/EQProxy/EQProxy/actions/runs/46171116793)
+`v0.10.2` was published `2026-12-06T00:44:00Z` from the annotated, SSH-signed
+tag `v0.10.2` over commit `3fc17b5`. The tag run
+[47587909323](https://github.com/EQProxy/EQProxy/actions/runs/47587909323)
 finished `success`. Its `release` job produced the ten assets — two Linux
 binaries, the source tarball, four CycloneDX SBOMs, the two Scout reports and
 `SHA256SUMS.txt` — and its image job compiled the amd64 half on `netcup-bench`
 and the arm64 half on `oracle-quasar` (native, no QEMU), scanned both
-architectures with Docker Scout (`0C 0H` on each), promoted the index
-`sha256:bade2ce48bd4ca99bb5bd618856c819810a06996d8f3b747633b72d078a571f6`
-to `:0.10.1` and `:latest` on GHCR and Docker Hub, and re-pulled and replayed
+architectures with Docker Scout (`0C 0H 0M 0L` on each), promoted the index
+`sha256:d329338ede6aaa066bd583b63a8b7d95078aaa8e25a2be25f7191a803bc871a0`
+to `:0.10.2` and `:latest` on GHCR and Docker Hub, and re-pulled and replayed
 the published image on both hosts.
 
 | Release asset | SHA-256 |
 |---|---|
-| `eqproxy-linux-amd64` | `a428c0395e3c396dccb22bcc6127691c6e47d4b4807834ec0037d0dd9bc64ee7` |
-| `eqproxy-linux-arm64` | `d6fd06e65b7950a0c4b30ca2b1d130000361f110e62e4cf312395794b21e44ef` |
-| `eqproxy-0.10.1-src.tar.gz` | `adfb5ca301d53d61bc421fe4f2a222aad172a16f769f006331a9d83204fd0c96` |
-| `eqproxy-core.cdx.json` | `105695045425cbac30de65723c784a116ff6e26a4cc22d9b7a0541b389207a50` |
-| `eqproxy-config.cdx.json` | `01709988e7d72eb44b9e138f715046928dbc8785189aac8761eed4552bc11b6d` |
-| `eqproxy-net.cdx.json` | `05b59581dc6fe105dac9f75cb99701602e349c51e4e4b576801760d0fb2f1f35` |
-| `eqproxy-cli.cdx.json` | `f75a39a71c43d1025cb93286190afcb077ba1640e703f40d0dfc91845653fbd4` |
-| `SCOUT-0.10.1-linux-amd64.md` | `d9123ff7473b7bb5810b8f92e4eee3194fa644f9bceeefe90c1b60d839e3ed4b` |
-| `SCOUT-0.10.1-linux-arm64.md` | `98270c4bcd98fe34cacda2e41eae13aa841edb785fecab0db751beb9ff5d0359` |
+| `eqproxy-linux-amd64` | `4ed22dd1f5395aef7542560a94336fffcc3334639fd9894c3f1e5f64e06e92ba` |
+| `eqproxy-linux-arm64` | `ab4d1b72e0607e2791884ae4101190bf2149217074f24add55f4945124674175` |
+| `eqproxy-0.10.2-src.tar.gz` | `7bb586cb99cac6be595288713a3fab52ef02e17b41f33ec60db852f014476169` |
+| `eqproxy-core.cdx.json` | `53915b5e53c6d4871b2e8ee191bc3fe9009e3eced1a5ce97ddbee359f8702930` |
+| `eqproxy-config.cdx.json` | `70845accfb45a846f1fb0e738a89f2bada3a21699dda14fe1594e2864d3d76f3` |
+| `eqproxy-net.cdx.json` | `31cd634bf3d6d780931cd449357360faf20c13965a70fa0d9a9d55910537b0d2` |
+| `eqproxy-cli.cdx.json` | `a221d60e25e554555decc244a9ae9423ae28f2d907cad2bfa51f24568cd4512f` |
+| `SCOUT-0.10.2-linux-amd64.md` | `6c33b35d1c684b0842b21d6d36142fa44b7ed7540009c7f512e39573aa547eaf` |
+| `SCOUT-0.10.2-linux-arm64.md` | `6b0fda3d1b423acad09461c289fce86dcde1effe9c29e7ed64378b2ac0a06d96` |
 
 Those nine lines are exactly what `SHA256SUMS.txt` checks in this release —
-`shasum -a 256 -c SHA256SUMS.txt` reads `9/9 OK` from this checkout — and the
-checksum file itself, being an attached asset, is not listed in it. From
+`sha256sum -c SHA256SUMS.txt` reads `9/9 OK` after downloading every asset — and
+the checksum file itself, being an attached asset, is not listed in it. From
 v0.10.0 the file covers every attached asset: the `release` job assembles a
 flat `dist/` (both binaries, the source tarball, one SBOM per workspace member
 and both Scout reports) and its checksum step refuses to continue unless
-`SHA256SUMS.txt` holds one line per published asset —
-`SHA256SUMS.txt covers 9 of 10 published assets` is the failure a stray or
-unhashed file produces. A missing crate SBOM or a missing architecture report
-fails the release before it is created, so a single `sha256sum -c` verifies the
-whole download. The two Linux lines keep their original form at the top of the
-file, which is why the v0.6.x instructions still work unchanged.
+`SHA256SUMS.txt` holds one line per published asset.
 
 Both registries serve one OCI index, promoted by digest after the Scout scan:
-`sha256:bade2ce48bd4ca99bb5bd618856c819810a06996d8f3b747633b72d078a571f6`
-for `ghcr.io/eqproxy/eqproxy:0.10.1`, `ghcr.io/eqproxy/eqproxy:latest`,
-`exyonq/eqproxy:0.10.1` and `exyonq/eqproxy:latest`. Its platform manifests are
-`sha256:e347f828…` (`linux/amd64`) and `sha256:1e18052a…` (`linux/arm64`),
-each reported **0 critical / 0 high** by Docker Scout. Both halves are compiled
-on their own host — amd64 on `netcup-bench`, arm64 on `oracle-quasar`, no QEMU —
-and the release workflow re-pulled the published tags and replayed the journeys
-(`--version`, configuration and live proxied traffic) natively on each host
-before finishing `success`. There is no Darwin asset: the release is Linux-only.
+`sha256:d329338ede6aaa066bd583b63a8b7d95078aaa8e25a2be25f7191a803bc871a0`
+for `ghcr.io/eqproxy/eqproxy:0.10.2`, `ghcr.io/eqproxy/eqproxy:latest`,
+`exyonq/eqproxy:0.10.2` and `exyonq/eqproxy:latest`. Its platform manifests are
+`sha256:c2cdfccf…` (`linux/amd64`) and `sha256:7f866577…` (`linux/arm64`),
+each reported **0 critical / 0 high / 0 medium / 0 low** by Docker Scout. Both
+halves are compiled on their own host — amd64 on `netcup-bench`, arm64 on
+`oracle-quasar`, no QEMU — and the release workflow re-pulled the published
+tags and replayed the journeys natively on each host before finishing
+`success`. There is no Darwin asset: the release is Linux-only.
 
 Only a `v*` tag publishes. The release workflow needs two repository secrets
 (Settings → Secrets and variables → Actions); neither belongs in the tree:

@@ -86,7 +86,7 @@ operator's, C-10) and never turns it into HTTP:80 because automatic HTTPS is
 off. Explicit `http://` stays plain.
 
 Placeholders are decided by measured behaviour, not by documentation. In
-Caddy v2.11.9 and EQProxy 0.10.1, with `Host: c12.example:PORT`:
+Caddy v2.11.9 and the EQProxy importer measured for C-12 on the 0.10.1 tree; the importer ships in 0.10.2, with `Host: c12.example:PORT`:
 
 | Placeholder | Caddy examples | EQProxy template | Verdict |
 |---|---|---|---|

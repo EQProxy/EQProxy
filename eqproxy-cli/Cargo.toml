@@ -36,6 +36,15 @@ tokio = { workspace = true }
 eqproxy-core = { path = "../eqproxy-core", version = "0.10.1" }
 eqproxy-config = { path = "../eqproxy-config", version = "0.10.1" }
 eqproxy-net = { path = "../eqproxy-net", version = "0.10.1" }
+weirdnet-tls = { version = "0.3.0", default-features = false, features = ["aws-lc-rs"] }
+hyper = { version = "1.13.0", features = ["client", "http1"] }
+hyper-util = { version = "0.1.21", features = ["client-legacy", "http1", "tokio"] }
+http-body-util = "0.1.5"
+hyper-rustls = { version = "0.27.10", features = ["http1", "aws-lc-rs", "native-tokio"] }
+serde_json.workspace = true
+base64.workspace = true
+serde = { workspace = true, features = ["derive"] }
+x509-parser = "0.18.1"
 
 [lints]
 workspace = true

@@ -54,7 +54,9 @@ servers). Test: `dynamic_upstream_and_matchers_are_refused`.
 ## 4. TLS is yours, not automatic
 
 Caddy obtains and renews certificates (`tls`, `tls internal`, `on_demand`).
-EQProxy does not implement ACME:
+EQProxy has integrated ACME, but the Caddy importer does **not** translate
+these directives into `[acme]`: certificate automation is an explicit
+operator decision, never inferred from a foreign config.
 
 | Caddy | Importer |
 |---|---|
@@ -72,7 +74,7 @@ The global block is classified option by option, never copied wholesale:
 
 | Caddy | Importer |
 |---|---|
-| `email …` | review (no ACME account in EQProxy) |
+| `email …` | review; the ACME account email is configured under `[acme]` |
 | `admin off` | converted: no `[admin]` is emitted, so the API stays disabled |
 | `admin <addr>` / `admin { … }` | review; the address, origins and origin enforcement are not copied |
 | `auto_https off` | converted as an explicit decision: no certificate automation and no automatic redirects; the protocol does **not** change |

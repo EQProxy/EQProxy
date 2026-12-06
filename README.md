@@ -80,37 +80,61 @@ gzip/Brotli; a per-listener response cache; health checks; failover with
 admin API with roles and audit; opt-in metrics; and a server-rendered panel with
 no JavaScript.
 
-## HTTPS, and why there is no ACME switch
+## HTTPS and ACME
 
-EQProxy terminates TLS, but it **does not implement ACME/Let's Encrypt**: no
-configuration field requests or renews a certificate. A minimal HTTPS listener
-that uses certificate files managed by an external client is:
+An HTTPS listener can either read certificate files or ask the integrated ACME
+manager for a certificate. HTTP-01 is answered by EQProxy's own HTTP listener,
+so no external client is needed:
 
 ```toml
-schema_version = 1
+[acme]
+directory = "https://acme-staging-v02.api.letsencrypt.org/directory"
+contact = ["ops@example.com"]
+accept_terms = true
+storage = "/var/lib/eqproxy/acme"
+
+[acme.sets.main]
+names = ["example.com", "www.example.com"]
+challenge = "http-01"
+
+[listener.http]
+listen = "0.0.0.0:80"
+mode = "http"
+backend = "app"
+
 [listener.https]
 listen = "0.0.0.0:443"
 mode = "http"
 backend = "app"
+
 [listener.https.tls]
-cert = "/etc/letsencrypt/live/example.com/fullchain.pem"
-key  = "/etc/letsencrypt/live/example.com/privkey.pem"
+acme = "main"
+alpn = ["h2", "http/1.1"]
+
 [backend.app]
 server = "127.0.0.1:9000"
 ```
 
-Automatic issuance and renewal stay with an ACME client. One common setup:
+The same set can use `challenge = "tls-alpn-01"` (answered on the TLS listener
+itself) or `challenge = "dns-01"` with a Cloudflare, acme-dns or hook
+publisher; wildcards require DNS-01. The manager persists the account and
+certificate under `storage`, renews from ARI (or two thirds of the lifetime),
+and rotates in place: new TCP, QUIC, HTTP/2 and HTTP/3 handshakes see the new
+chain while established connections continue. Before the first certificate is
+issued, the listener serves a self-signed bootstrap certificate; clients that
+verify certificates fail until the order completes. `SIGUSR1` asks for an
+immediate renewal (the CA may refuse one that is too recent).
 
-```bash
-certbot certonly --standalone -d example.com       # HTTP-01 needs port 80, or use DNS-01
-certbot renew --deploy-hook "kill -HUP $(pidof eqproxy)"
+Certificate files remain a first-class option:
+
+```toml
+[listener.https.tls]
+cert = "/etc/letsencrypt/live/example.com/fullchain.pem"
+key  = "/etc/letsencrypt/live/example.com/privkey.pem"
 ```
 
-EQProxy does not answer the ACME HTTP-01 challenge itself. Renewal is in place:
-`SIGHUP` re-reads the certificate files and new handshakes see the new material
-without closing the listener; with an admin plane, `POST
-/api/v1/certificates/reload` reports the live certificate. Automatic ACME is
-listed as out of scope in [KNOWN_GAPS.md](KNOWN_GAPS.md).
+`cert`/`key` and `acme` are mutually exclusive on one listener. Full
+configuration, providers and failure behaviour: [docs/acme.md](docs/acme.md).
 
 ## Install
 

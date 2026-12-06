@@ -28,6 +28,7 @@ install. The current artifact is the one linked above and in the root
 | [public-deployment.md](public-deployment.md) | Public IP checklist and the safe default-404 demo |
 | [caddy-migration.md](caddy-migration.md) | From Caddy to EQProxy: the four differences and the migration loop |
 | [traefik-migration.md](traefik-migration.md) | From Traefik to EQProxy: rules, priorities, middlewares, labels and `@file`/`@docker` |
+| [acme.md](acme.md) | Integrated ACME: HTTP-01, TLS-ALPN-01, DNS-01 providers, persistence and hot renewal |
 | [rust-audit-runbook.md](rust-audit-runbook.md) | Static-audit gate procedure |
 | [adr/](adr/) | One design decision per file |
 | [evidence/](evidence/) | The raw runs behind every number |

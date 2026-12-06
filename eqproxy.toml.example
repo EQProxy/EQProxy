@@ -1,5 +1,5 @@
 #:schema ./eqproxy.schema.json
-# Example EQProxy configuration (v0.8).
+# Example EQProxy configuration (v0.10.2).
 #
 # Validation errors: file, line, field, cause and a fix example.
 #
@@ -495,3 +495,36 @@ server = "127.0.0.1:9000"
 # The groups list follows the same names and rules as [listener.*.tls].groups.
 #pqc = "prefer"
 #groups = ["X25519MLKEM768", "X25519", "secp256r1", "secp384r1"]
+
+# Integrated ACME (RFC 8555). Absent = listeners use cert/key files only.
+# The CA directory is mandatory: staging and production are never implicit.
+#[acme]
+#directory = "https://acme-staging-v02.api.letsencrypt.org/directory"
+#contact = ["ops@example.com"]
+#accept_terms = true              # explicit; the client never agrees for you
+#storage = "/var/lib/eqproxy/acme"
+# EAB, only for CAs that require it (HMAC key file is base64/base64url, 0600):
+#eab_kid = "kid"
+#eab_hmac_key_file = "/etc/eqproxy/eab.key"
+
+# One certificate set; names are SANs of the same order. A listener references
+# it with `[listener.<name>.tls] acme = "main"` instead of cert/key.
+#[acme.sets.main]
+#names = ["example.com", "www.example.com"]
+#challenge = "http-01"            # "tls-alpn-01" or "dns-01" (wildcards)
+#profile = "shortlived"           # optional, when the CA offers it
+#ari = true                      # ACME Renewal Information (RFC 9773)
+
+# DNS-01 provider: hook (default), cloudflare or acme-dns.
+#[acme.sets.main.dns]
+#provider = "cloudflare"
+#zone_id = "<cloudflare zone id>"
+#token_file = "/etc/eqproxy/cloudflare.token"   # 0600, Zone.DNS Edit
+# For acme-dns: registration JSON from POST https://auth.acme-dns.io/register
+# and one CNAME _acme-challenge.<name> -> <fulldomain>.
+#provider = "acme-dns"
+#credentials_file = "/etc/eqproxy/acme-dns.json"
+# Hook interface (WEIRDNET_TLS_ACTION/DOMAIN/NAME/TXT):
+#provider = "hook"
+#command = "/usr/local/bin/acme-dns-hook"
+#wait = "30s"

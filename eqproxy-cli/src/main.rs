@@ -13,6 +13,10 @@
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+mod acme;
+mod acme_cloudflare;
+mod acme_dns;
+mod acme_multi;
 #[cfg(feature = "profile")]
 mod profile;
 
@@ -378,6 +382,7 @@ struct Prepared {
 /// Process resources created only for a serving generation.
 struct ServePrepared {
     metrics: Arc<Metrics>,
+    acme: Option<Arc<crate::acme::AcmeRuntime>>,
     modes: Arc<eqproxy_net::ServerModes>,
     live_backends: Vec<Arc<ResolvedBackend>>,
     access: Option<Arc<eqproxy_net::AccessLog>>,
@@ -391,6 +396,7 @@ struct ServePrepared {
 /// owns the decisions that follow: semantic errors, resolution, the
 /// zero-listener rule and the admin plane. `Check` never opens the access
 /// log (ADR-0020); warnings are printed only after every check passes.
+#[allow(clippy::too_many_lines)]
 async fn gate(
     config: Config,
     result: CheckResult,
@@ -446,16 +452,30 @@ async fn gate(
             };
             let access = access_handle.as_ref().map(|handle| Arc::clone(&handle.log));
             let modes = Arc::new(eqproxy_net::ServerModes::new());
-            let (listeners, live_backends) =
-                match resolve_with(&config, base, &modes, access.as_ref(), &metrics) {
-                    Ok(resolved) => resolved,
-                    Err(msg) => {
-                        eprintln!("error: inconsistent configuration after validation: {msg}");
-                        return Err(1);
-                    }
-                };
+            let acme = match crate::acme::AcmeRuntime::build(&config, base).await {
+                Ok(runtime) => runtime.map(Arc::new),
+                Err(msg) => {
+                    eprintln!("error: ACME: {msg}");
+                    return Err(1);
+                }
+            };
+            let (listeners, live_backends) = match resolve_with(
+                &config,
+                base,
+                &modes,
+                access.as_ref(),
+                &metrics,
+                acme.as_deref(),
+            ) {
+                Ok(resolved) => resolved,
+                Err(msg) => {
+                    eprintln!("error: inconsistent configuration after validation: {msg}");
+                    return Err(1);
+                }
+            };
             serve = Some(ServePrepared {
                 metrics,
+                acme,
                 modes,
                 live_backends,
                 access,
@@ -2765,6 +2785,9 @@ struct ConfigApplier {
     topology: Arc<RwLock<AdminTopology>>,
     reloads: tokio::sync::mpsc::Sender<SwapRequest>,
     metrics: Arc<Metrics>,
+    /// Integrated ACME managers; the candidate reload keeps the same runtime
+    /// so an issued certificate is never replaced by a bootstrap one.
+    acme: Option<Arc<crate::acme::AcmeRuntime>>,
     /// Access-log sink fixed at startup (ADR-0020): every generation keeps
     /// writing to the same destination, even when the file edits the section.
     access: Option<Arc<eqproxy_net::AccessLog>>,
@@ -2908,6 +2931,7 @@ impl ConfigApplier {
             &self.modes,
             self.access.as_ref(),
             &self.metrics,
+            self.acme.as_deref(),
         ) {
             Ok(resolved) => resolved,
             Err(message) => {
@@ -3123,6 +3147,7 @@ fn resolve(config: &Config, base_dir: &Path) -> Result<Vec<ResolvedListener>, St
         &Arc::new(eqproxy_net::ServerModes::new()),
         None,
         &Arc::new(Metrics::default()),
+        None,
     )
     .map(|(listeners, _)| listeners)
 }
@@ -3130,13 +3155,14 @@ fn resolve(config: &Config, base_dir: &Path) -> Result<Vec<ResolvedListener>, St
 /// [`resolve`] with a shared administration-state registry (ADR-0018): the
 /// same registry is handed to every balancer and to the admin plane, and the
 /// resolved backends come back for the admin's live view.
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, clippy::similar_names)]
 fn resolve_with(
     config: &Config,
     base_dir: &Path,
     modes: &Arc<eqproxy_net::ServerModes>,
     access: Option<&Arc<eqproxy_net::AccessLog>>,
     metrics: &Arc<Metrics>,
+    acme: Option<&crate::acme::AcmeRuntime>,
 ) -> Result<
     (
         Vec<ResolvedListener>,
@@ -3689,59 +3715,131 @@ fn resolve_with(
                 resolved = resolved.with_error_pages(pages);
             }
             if let Some(server_tls) = &listener.tls {
-                let cert = read_pem(
-                    base_dir,
-                    &format!("listener.{name}.tls.cert"),
-                    &server_tls.cert,
-                )?;
-                let key = read_pem(
-                    base_dir,
-                    &format!("listener.{name}.tls.key"),
-                    &server_tls.key,
-                )?;
                 // mTLS (A15): optional client CA = mutual TLS enforced.
                 let client_ca = server_tls
                     .client_ca
                     .as_deref()
                     .map(|ca| read_pem(base_dir, &format!("listener.{name}.tls.client_ca"), ca))
                     .transpose()?;
-                // SNI certificates (B-I2/B-H10/B-E9): each entry carries its
-                // own chain and key; the pair above stays the default.
-                let mut sni = Vec::with_capacity(server_tls.certs.len());
-                for (index, entry) in server_tls.certs.iter().enumerate() {
-                    let cert_pem = read_pem(
-                        base_dir,
-                        &format!("listener.{name}.tls.certs[{index}].cert"),
-                        &entry.cert,
-                    )?;
-                    let key_pem = read_pem(
-                        base_dir,
-                        &format!("listener.{name}.tls.certs[{index}].key"),
-                        &entry.key,
-                    )?;
-                    sni.push(tls::SniCertPem {
-                        names: entry.names.clone(),
-                        cert_chain_pem: cert_pem,
-                        key_pem,
-                    });
-                }
                 let kx = kx_policy(
                     server_tls.pqc,
                     server_tls.groups.as_deref(),
                     &format!("listener.{name}.tls"),
                 )?;
-                let acceptor = tls::server_config_with_policy(
-                    &cert,
-                    &key,
-                    &sni,
-                    client_ca.as_deref(),
-                    &server_tls.alpn,
-                    tls_version(server_tls.min_version),
-                    server_tls.max_version.map(tls_version),
-                    &kx,
-                )
-                .map_err(|e| format!("listener.{name}.tls: {e}"))?;
+                let acceptor = if let Some(reference) = &server_tls.acme {
+                    let sets = reference.sets();
+                    let first = *sets
+                        .first()
+                        .ok_or_else(|| format!("listener.{name}.tls.acme: empty set list"))?;
+                    let set_cfg = config
+                        .acme
+                        .as_ref()
+                        .and_then(|acme| acme.sets.get(first))
+                        .ok_or_else(|| format!("listener.{name}.tls.acme: unknown set {first}"))?;
+                    let (resolver, leaf) = if let Some(runtime) = acme {
+                        let resolver: Arc<dyn weirdnet_tls::rustls::server::ResolvesServerCert> =
+                            if sets.len() == 1 {
+                                runtime.resolver(first).map(|r| {
+                                    r as Arc<dyn weirdnet_tls::rustls::server::ResolvesServerCert>
+                                })
+                            } else {
+                                runtime.multi_resolver(&sets)
+                            }
+                            .ok_or_else(|| {
+                                format!(
+                                    "listener.{name}.tls.acme: ACME manager for {first} is missing"
+                                )
+                            })?;
+                        let leaf = if sets.len() == 1 {
+                            runtime.leaf_fingerprint(first)
+                        } else {
+                            runtime.multi_leaf_fingerprint(&sets)
+                        }
+                        .ok_or_else(|| {
+                            format!("listener.{name}.tls.acme: no leaf reporter for {first}")
+                        })?;
+                        (resolver, leaf)
+                    } else {
+                        // `validate`/`explain` never starts a listener: a
+                        // throwaway self-signed resolver keeps resolution
+                        // offline and is never served.
+                        let resolver: Arc<dyn weirdnet_tls::rustls::server::ResolvesServerCert> =
+                            Arc::new(
+                                weirdnet_tls::Resolver::with_self_signed(&set_cfg.names)
+                                    .map_err(|e| {
+                                        format!("listener.{name}.tls.acme bootstrap: {e}")
+                                    })?,
+                            );
+                        let leaf: Arc<dyn Fn() -> String + Send + Sync> =
+                            Arc::new(|| "sha256:bootstrap".to_owned());
+                        (resolver, leaf)
+                    };
+                    let mut alpn = server_tls.alpn.clone();
+                    if set_cfg.challenge == eqproxy_config::schema::AcmeChallenge::TlsAlpn01
+                        && !alpn.iter().any(|proto| proto == "acme-tls/1")
+                    {
+                        alpn.push("acme-tls/1".to_owned());
+                    }
+                    tls::server_config_with_resolver(
+                        resolver,
+                        leaf,
+                        client_ca.as_deref(),
+                        &alpn,
+                        tls_version(server_tls.min_version),
+                        server_tls.max_version.map(tls_version),
+                        &kx,
+                        format!("{name}:{}", sets.join(",")).as_bytes(),
+                    )
+                    .map_err(|e| format!("listener.{name}.tls.acme: {e}"))?
+                } else {
+                    let cert = read_pem(
+                        base_dir,
+                        &format!("listener.{name}.tls.cert"),
+                        &server_tls.cert,
+                    )?;
+                    let key = read_pem(
+                        base_dir,
+                        &format!("listener.{name}.tls.key"),
+                        &server_tls.key,
+                    )?;
+                    // SNI certificates (B-I2/B-H10/B-E9): each entry carries its
+                    // own chain and key; the pair above stays the default.
+                    let mut sni = Vec::with_capacity(server_tls.certs.len());
+                    for (index, entry) in server_tls.certs.iter().enumerate() {
+                        let cert_pem = read_pem(
+                            base_dir,
+                            &format!("listener.{name}.tls.certs[{index}].cert"),
+                            &entry.cert,
+                        )?;
+                        let key_pem = read_pem(
+                            base_dir,
+                            &format!("listener.{name}.tls.certs[{index}].key"),
+                            &entry.key,
+                        )?;
+                        sni.push(tls::SniCertPem {
+                            names: entry.names.clone(),
+                            cert_chain_pem: cert_pem,
+                            key_pem,
+                        });
+                    }
+                    tls::server_config_with_policy(
+                        &cert,
+                        &key,
+                        &sni,
+                        client_ca.as_deref(),
+                        &server_tls.alpn,
+                        tls_version(server_tls.min_version),
+                        server_tls.max_version.map(tls_version),
+                        &kx,
+                    )
+                    .map_err(|e| format!("listener.{name}.tls: {e}"))?
+                };
                 resolved = resolved.with_server_tls(acceptor);
+            }
+            if listener.mode == eqproxy_config::schema::ListenerMode::Http
+                && let Some(board) = acme.and_then(crate::acme::AcmeRuntime::board)
+            {
+                resolved = resolved.with_acme_http01(board);
             }
             // HTTP/3 (B-H2): the UDP endpoint is opened by the dataplane on
             // the same address; validation already required TLS and http.
@@ -3943,6 +4041,7 @@ async fn run(path: PathBuf, metrics_interval: String) -> u8 {
     };
     let ServePrepared {
         metrics,
+        acme,
         modes,
         live_backends,
         access,
@@ -4051,6 +4150,23 @@ async fn run(path: PathBuf, metrics_interval: String) -> u8 {
     for (name, addr) in bound.local_addrs() {
         eprintln!("INFO listener {name} listening on {addr}");
     }
+    if let Some(runtime) = &acme {
+        runtime.spawn();
+        #[cfg(unix)]
+        {
+            let runtime = Arc::clone(runtime);
+            if let Ok(mut usr1) =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::user_defined1())
+            {
+                tokio::spawn(async move {
+                    while usr1.recv().await.is_some() {
+                        eprintln!("INFO ACME: SIGUSR1 received; asking for an immediate renewal");
+                        runtime.trigger_renewal();
+                    }
+                });
+            }
+        }
+    }
     // What the acceptors are serving now: the baseline a renewal reports
     // against (D7), read from the dataplane and never from the config files.
     let certificates: BTreeMap<String, String> = bound
@@ -4121,6 +4237,7 @@ async fn run(path: PathBuf, metrics_interval: String) -> u8 {
             topology: Arc::clone(&topology),
             reloads: reload_tx,
             metrics: Arc::clone(&metrics),
+            acme: acme.clone(),
             access: access.clone(),
             admin_unix: admin
                 .as_ref()
@@ -4204,6 +4321,7 @@ mod tests {
             },
         );
         let config = Config {
+            acme: None,
             schema_version: 1,
             listener: BTreeMap::new(),
             backend,

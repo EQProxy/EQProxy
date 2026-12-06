@@ -951,6 +951,10 @@ pub struct ResolvedListener {
     pub max_stream_duration: Duration,
     /// TLS termination at this listener (A11). `None` = plain TCP.
     pub server_tls: Option<tls::ServerTls>,
+    /// HTTP-01 token board of the integrated ACME manager. It answers only
+    /// `/.well-known/acme-challenge/<token>`; all other requests route as
+    /// usual.
+    pub acme_http01: Option<Arc<weirdnet_tls::Http01Board>>,
     /// HTTP/3 over QUIC on the same address (UDP), when `quic = true`
     /// (B-H2). Needs [`server_tls`](Self::server_tls): QUIC is TLS 1.3.
     pub quic: bool,
@@ -986,6 +990,13 @@ pub struct ResolvedListener {
 impl ResolvedListener {
     /// Builds a listener with a single-server backend (compat 0.1.0).
     /// Use [`Self::with_backend`] for balancing/TLS/PROXY and
+    /// Attaches the ACME HTTP-01 board to this listener.
+    #[must_use]
+    pub fn with_acme_http01(mut self, board: Arc<weirdnet_tls::Http01Board>) -> Self {
+        self.acme_http01 = Some(board);
+        self
+    }
+
     /// [`Self::with_server_tls`] for TLS termination.
     #[allow(clippy::too_many_arguments)]
     #[must_use]
@@ -1111,6 +1122,7 @@ impl ResolvedListener {
             server_header_timeout,
             max_stream_duration: Duration::ZERO,
             server_tls: None,
+            acme_http01: None,
             quic: false,
             proxy_receive: None,
             forwarded_headers: ForwardedMode::Off,

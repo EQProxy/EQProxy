@@ -48,6 +48,7 @@ pub fn check(config: &Config, source: &str, file: &Path) -> CheckResult {
     check_listeners(config, source, file, &mut result);
     check_backends(config, source, file, &mut result);
     check_listener_tls(config, source, file, &mut result);
+    crate::validate_acme::check(config, source, file, &mut result);
     result
 }
 
@@ -3313,6 +3314,7 @@ mod tests {
     fn config_with_sections(listeners: usize, backends: usize) -> Config {
         use std::collections::BTreeMap;
         let mut config = Config {
+            acme: None,
             schema_version: SCHEMA_VERSION,
             listener: BTreeMap::new(),
             backend: BTreeMap::new(),

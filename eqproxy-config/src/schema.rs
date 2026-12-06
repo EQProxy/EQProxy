@@ -240,10 +240,17 @@ pub struct SniCertConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TlsServerConfig {
-    /// Path to the PEM certificate chain (leaf first).
+    /// Path to the PEM certificate chain (leaf first). Empty when `acme` is set.
+    #[serde(default)]
     pub cert: String,
-    /// Path to the PEM private key (PKCS#8, PKCS#1 or SEC1).
+    /// Path to the PEM private key. Empty when `acme` is set.
+    #[serde(default)]
     pub key: String,
+    /// One `[acme.sets.*]` name or a list of them: certificate material is
+    /// issued and renewed by the integrated ACME manager instead of read from
+    /// files. A list adds all sets to the listener's SNI resolver.
+    #[serde(default)]
+    pub acme: Option<AcmeSetRef>,
     /// Additional certificates selected by SNI (B-I2/B-H10/B-E9). The
     /// `cert`/`key` pair above stays the default: it answers clients
     /// without SNI and names no entry claims.
@@ -281,6 +288,27 @@ pub struct TlsServerConfig {
     /// `X25519MLKEM768` under `require`.
     #[serde(default)]
     pub groups: Option<Vec<String>>,
+}
+
+/// One or several ACME certificate sets attached to a listener.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub enum AcmeSetRef {
+    /// A single set.
+    One(String),
+    /// Several sets combined in one SNI resolver.
+    Many(Vec<String>),
+}
+
+impl AcmeSetRef {
+    /// The set names, in declaration order.
+    #[must_use]
+    pub fn sets(&self) -> Vec<&str> {
+        match self {
+            Self::One(set) => vec![set.as_str()],
+            Self::Many(sets) => sets.iter().map(String::as_str).collect(),
+        }
+    }
 }
 
 /// TLS to the backend (A12): verification on by default.
@@ -1192,6 +1220,115 @@ pub struct Config {
     /// Structured access log (v0.8, ADR-0020). Absent = off.
     #[serde(default)]
     pub access_log: Option<AccessLogConfig>,
+    /// Integrated ACME (RFC 8555). Absent = no automatic certificates.
+    #[serde(default)]
+    pub acme: Option<AcmeConfig>,
+}
+
+/// Integrated ACME configuration. One account/store per `directory`; each
+/// named set is one certificate order with its names and challenge.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AcmeConfig {
+    /// Directory where accounts, keys and chains are persisted (0700/0600).
+    #[serde(default = "default_acme_storage")]
+    pub storage: String,
+    /// RFC 8555 directory URL. Required: staging/production is never implicit.
+    pub directory: String,
+    /// Account contact emails.
+    #[serde(default)]
+    pub contact: Vec<String>,
+    /// Explicit acceptance of the CA's terms of service. Must be `true`:
+    /// the client never agrees on the operator's behalf.
+    #[serde(default)]
+    pub accept_terms: bool,
+    /// External Account Binding key id, for CAs that require EAB.
+    #[serde(default)]
+    pub eab_kid: Option<String>,
+    /// File with the EAB HMAC key (base64url or base64). Never logged.
+    #[serde(default)]
+    pub eab_hmac_key_file: Option<String>,
+    /// Named certificate sets referenced by `[listener.*.tls] acme = "set"`.
+    #[serde(default)]
+    pub sets: BTreeMap<String, AcmeSetConfig>,
+}
+
+/// One certificate set: all names share one order and one private key.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AcmeSetConfig {
+    /// DNS names (first is main). `*.domain` requires `challenge = "dns-01"`.
+    pub names: Vec<String>,
+    /// Challenge used for this set. Default `http-01`.
+    #[serde(default)]
+    pub challenge: AcmeChallenge,
+    /// ACME profile offered by the CA (`shortlived`, ...).
+    #[serde(default)]
+    pub profile: Option<String>,
+    /// ACME Renewal Information (RFC 9773); default true.
+    #[serde(default = "default_true")]
+    pub ari: bool,
+    /// DNS-01 provider; required with `challenge = "dns-01"`.
+    #[serde(default)]
+    pub dns: Option<AcmeDnsConfig>,
+}
+
+/// The RFC 8555 challenges, in their wire spelling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, schemars::JsonSchema)]
+pub enum AcmeChallenge {
+    /// Serve `/.well-known/acme-challenge/<token>` on an HTTP listener.
+    #[default]
+    #[serde(rename = "http-01")]
+    Http01,
+    /// Answer the `acme-tls/1` handshake on a TLS listener.
+    #[serde(rename = "tls-alpn-01")]
+    TlsAlpn01,
+    /// Publish `_acme-challenge` TXT records; required for wildcards.
+    #[serde(rename = "dns-01")]
+    Dns01,
+}
+
+/// DNS-01 publisher: a hook command receives `WEIRDNET_TLS_*` variables and
+/// performs `present`/`cleanup`. Keeps credentials out of TOML and argv.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AcmeDnsConfig {
+    /// Provider: `"hook"` (default) runs `command`; `"cloudflare"` talks to
+    /// the Cloudflare API with `zone_id` and `token_file`.
+    #[serde(default)]
+    pub provider: Option<String>,
+    /// Executable hook run for `present` and `cleanup` (`provider = "hook"`).
+    #[serde(default)]
+    pub command: Option<String>,
+    /// Cloudflare zone id (`provider = "cloudflare"`).
+    #[serde(default)]
+    pub zone_id: Option<String>,
+    /// File holding the Cloudflare API token, read per request and never
+    /// logged (`provider = "cloudflare"`). Recommended mode 0600.
+    #[serde(default)]
+    pub token_file: Option<String>,
+    /// acme-dns API base (`provider = "acme-dns"`), default
+    /// `https://auth.acme-dns.io`.
+    #[serde(default)]
+    pub api_url: Option<String>,
+    /// acme-dns registration JSON (`fulldomain`, `subdomain`, `username`,
+    /// `password`), mode 0600 (`provider = "acme-dns"`).
+    #[serde(default)]
+    pub credentials_file: Option<String>,
+    /// Extra environment variables for the hook.
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    /// Minimum wait after `present` before asking the CA to validate.
+    #[serde(default = "default_dns_wait", with = "duration")]
+    #[schemars(with = "String")]
+    pub wait: Duration,
+}
+
+fn default_acme_storage() -> String {
+    "/var/lib/eqproxy/acme".to_owned()
+}
+fn default_dns_wait() -> Duration {
+    Duration::from_secs(30)
 }
 
 /// A frontend: where to listen and which backend (or local redirect) serves

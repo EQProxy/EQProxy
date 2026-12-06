@@ -158,7 +158,8 @@ only under the documented separation rule.
 
 - **TLS termination (A11):** per-listener certificate chain + private key
   (PEM), additional certificates selected by SNI and optional client-cert
-  verification (mTLS); the handshake is part of the client phase
+  verification (mTLS), or integrated ACME certificate material (`[acme]`,
+  `tls.acme`); the handshake is part of the client phase
   (`client_header_timeout`). The accepted range is `min_version` (1.2 by
   default) through `max_version` (1.3 when absent); TLS 1.0/1.1 are never
   accepted. ALPN is explicit per listener (A14). Cipher suites, OCSP
@@ -372,6 +373,12 @@ window; disabling drops it); `max_series` is fixed at startup and a reload
 that changes it warns and keeps the live budget. Detail follows
 `http_requests_proxied`: h1, h2 and h3 exchanges and gRPC streams; protocol
 switches (including WebSocket) are pending.
+
+ACME ([docs/acme.md](docs/acme.md)) issues and renews from RFC 8555 with
+HTTP-01 on an HTTP listener, TLS-ALPN-01 on the TLS listener, or DNS-01
+through the built-in Cloudflare/acme-dns clients or a hook; accounts,
+chains and ARI state persist under `acme.storage`. `SIGUSR1` asks a running
+manager for an immediate renewal.
 
 Certificate renewal ([ADR-0025](docs/adr/0025-certificate-renewal-without-restart.md),
 D7) is one action: `POST /api/v1/certificates/reload` (write token, no

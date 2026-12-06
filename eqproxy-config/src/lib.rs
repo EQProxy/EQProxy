@@ -542,3 +542,5 @@ mod tests {
         assert_eq!(cfg.listener["web"].maxconn, 1024, "default maxconn");
     }
 }
+
+mod validate_acme;

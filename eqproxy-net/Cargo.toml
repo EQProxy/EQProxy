@@ -43,6 +43,7 @@ wasmtime = { version = "50", default-features = false, features = [
     "runtime",
     "std",
 ] }
+weirdnet-tls = { version = "0.3.0", default-features = false, features = ["aws-lc-rs"] }
 
 # POSIX ACLs on the admin socket (ADR-0023) are an extended attribute; the
 # Linux-only wrapper keeps the C library out (static musl image, no libacl).

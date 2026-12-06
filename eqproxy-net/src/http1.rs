@@ -4842,6 +4842,27 @@ async fn serve_http_inner<CR, CW>(
         }
         // A HEAD request gets the page's head (status, type, length) and no
         // payload, exactly like a forwarded HEAD. Known from here on.
+        // ACME HTTP-01 (RFC 8555 §8.3): the challenge path is answered by the
+        // token board before routing, cache or backend selection. It is the
+        // only path that bypasses the rules, and only published tokens match.
+        if let Some(board) = &cfg.acme_http01 {
+            let path = request.target.split('?').next().unwrap_or(&request.target);
+            if let Some(body) = board.answer(path) {
+                let payload = if request.method == "HEAD" {
+                    ""
+                } else {
+                    body.as_str()
+                };
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                    payload.len(),
+                    payload
+                );
+                let _ = client_write.write_all(response.as_bytes()).await;
+                let _ = client_write.flush().await;
+                return;
+            }
+        }
         let head_only = request.method == "HEAD";
 
         // Access log (ADR-0020): one record per parsed request. Every terminal

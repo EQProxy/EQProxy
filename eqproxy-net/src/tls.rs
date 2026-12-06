@@ -232,7 +232,8 @@ pub struct ServerTls {
     /// The certificates this acceptor serves **right now**. Shared with the
     /// QUIC endpoint built from this acceptor: a renewal swaps the resolver
     /// instead of rebuilding either (D7).
-    hot: Arc<HotCerts>,
+    hot: Option<Arc<HotCerts>>,
+    external_fingerprint: Option<Arc<dyn Fn() -> String + Send + Sync>>,
     /// Digest of everything a live endpoint cannot change (client CA, ALPN
     /// and minimum version). Two acceptors with the same value differ only in
     /// certificate material, which a renewal can adopt in place.
@@ -252,7 +253,11 @@ impl ServerTls {
     /// so it follows a hot renewal (D7).
     #[must_use]
     pub fn leaf_fingerprint(&self) -> String {
-        self.hot.leaf_fingerprint()
+        match (&self.hot, &self.external_fingerprint) {
+            (Some(hot), _) => hot.leaf_fingerprint(),
+            (None, Some(fingerprint)) => fingerprint(),
+            (None, None) => "sha256:unknown".to_owned(),
+        }
     }
 
     /// Whether `other`'s certificate material can be installed in this live
@@ -271,7 +276,9 @@ impl ServerTls {
     /// new one, never a mix. Callers check
     /// [`can_adopt_certificates`](Self::can_adopt_certificates) first.
     pub fn adopt_certificates(&self, other: &Self) {
-        self.hot.adopt(&other.hot);
+        if let (Some(live), Some(next)) = (&self.hot, &other.hot) {
+            live.adopt(next);
+        }
     }
 
     /// QUIC server configuration for HTTP/3 (B-H2), derived from this
@@ -741,7 +748,73 @@ pub fn server_config_with_policy(
         config,
         sni_names,
         fingerprint,
-        hot,
+        hot: Some(hot),
+        external_fingerprint: None,
+        non_certificate_fingerprint,
+    })
+}
+
+/// Builds a TLS acceptor whose certificate selection belongs to an external
+/// resolver (the integrated ACME manager). Client CA, ALPN, version range and
+/// key-exchange policy use the same builder as file-backed listeners;
+/// `leaf` reports the live leaf so the admin plane follows renewals.
+///
+///# Errors
+///
+///Returns `TlsError` when the client CA cannot be parsed or the policy/version
+///combination is invalid.
+#[allow(clippy::too_many_arguments)]
+pub fn server_config_with_resolver(
+    resolver: Arc<dyn rustls::server::ResolvesServerCert>,
+    leaf: Arc<dyn Fn() -> String + Send + Sync>,
+    client_ca_pem: Option<&[u8]>,
+    alpn: &[String],
+    min: TlsVersion,
+    max: Option<TlsVersion>,
+    policy: &KxPolicy,
+    identity: &[u8],
+) -> Result<ServerTls, TlsError> {
+    policy.validate().map_err(TlsError::Config)?;
+    let provider = policy.provider();
+    let versions = protocol_versions(min, max, policy);
+    let builder = rustls::ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(versions)
+        .map_err(|e| TlsError::Config(format!("TLS versions for this key-exchange policy: {e}")))?;
+    let mut config = if let Some(client_ca_pem) = client_ca_pem {
+        let ca_certs = parse_certs(client_ca_pem)?;
+        let mut roots = RootCertStore::empty();
+        for cert in ca_certs {
+            roots
+                .add(cert)
+                .map_err(|e| TlsError::Ca(format!("client CA certificate: {e}")))?;
+        }
+        let verifier = rustls::server::WebPkiClientVerifier::builder(Arc::new(roots))
+            .build()
+            .map_err(|e| TlsError::Ca(format!("client CA verifier: {e}")))?;
+        builder
+            .with_client_cert_verifier(verifier)
+            .with_cert_resolver(resolver)
+    } else {
+        builder.with_no_client_auth().with_cert_resolver(resolver)
+    };
+    config.alpn_protocols = alpn.iter().map(|proto| proto.as_bytes().to_vec()).collect();
+    config.ticketer = rustls::crypto::aws_lc_rs::Ticketer::new()
+        .map_err(|e| TlsError::Config(format!("TLS session ticket keys: {e}")))?;
+    let non_certificate_fingerprint =
+        fixed_material_fingerprint(client_ca_pem, alpn, min, max, policy);
+    let mut hasher = aws_lc_rs::digest::Context::new(&aws_lc_rs::digest::SHA256);
+    hasher.update(identity);
+    hasher.update(&non_certificate_fingerprint.to_le_bytes());
+    let digest = hasher.finish();
+    let fingerprint = u64::from_le_bytes(digest.as_ref()[..8].try_into().unwrap_or_default());
+    let config = Arc::new(config);
+    Ok(ServerTls {
+        acceptor: TlsAcceptor::from(Arc::clone(&config)),
+        config,
+        sni_names: Vec::new(),
+        fingerprint,
+        hot: None,
+        external_fingerprint: Some(leaf),
         non_certificate_fingerprint,
     })
 }
@@ -749,8 +822,15 @@ pub fn server_config_with_policy(
 /// `sha256:<hex>` of one DER certificate. Uses the crypto provider already in
 /// the binary (aws-lc-rs through rustls), so identifying a certificate adds no
 /// crate and no second implementation.
-fn leaf_fingerprint_of(leaf: &CertificateDer<'_>) -> String {
-    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, leaf.as_ref());
+#[must_use]
+pub fn leaf_fingerprint_of(leaf: &CertificateDer<'_>) -> String {
+    leaf_fingerprint_der(leaf.as_ref())
+}
+
+/// [`leaf_fingerprint_of`] for raw DER bytes (used by the ACME resolver).
+#[must_use]
+pub fn leaf_fingerprint_der(leaf_der: &[u8]) -> String {
+    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, leaf_der);
     let mut out = String::with_capacity(7 + digest.as_ref().len() * 2);
     out.push_str("sha256:");
     for byte in digest.as_ref() {

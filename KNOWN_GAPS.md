@@ -92,6 +92,16 @@ and `v0.10.0` from `bdf88bb`.
 
 ## Limits of the evidence
 
+- **Integrated ACME is verified only in part.** HTTP-01, TLS-ALPN-01 and
+  DNS-01 (wildcard, automatic acme-dns **and** Cloudflare with a real scoped
+  token) were issued against Let's Encrypt staging on amd64; all three were
+  also issued on native arm64 (8080/8443 behind a temporary TCP relay).
+  EAB, multi-SAN and multi-set were exercised against the **Pebble test CA**
+  with EAB required, including HTTP-01/TLS-ALPN-01 on arm64. A **public CA
+  that requires EAB** was not available, so that specific combination remains
+  unverified. See [docs/evidence/v0103-acme.md](docs/evidence/v0103-acme.md).
+  On a multi-set listener TLS-ALPN-01 is answered only by the first set.
+
 - **Importer scope is not compatibility.** Envoy is detected and imported but
   not fully converted; Caddy and Traefik directives listed as `revisar` /
   `rechazado` in ADR-0056/ADR-0061 (for example Traefik `retry`,

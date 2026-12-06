@@ -175,3 +175,13 @@ pre-flighted it and completed successfully.
    accepted unexamined.
 5. Oracle space was cleaned/reclaimed with owner authorization; the release
    pipeline completed natively on both hosts.
+
+## 10. Post-publication documentation refresh
+
+The code, tag and published artifacts are immutable at `3fc17b5` / `v0.10.2`.
+A documentation-only review after publication updated the current pages on
+`main` (commits `0c68cab` and `a2be13f`): README, docs index, SPEC header,
+KNOWN_GAPS, CONTRIBUTING release record, production verdict, parity pages,
+migration overview, converters, Caddy/Traefik guides, Docker Hub source and
+`repo.md`. The release source tarball and the tag still carry the documentation
+as cut; GitHub `main` and the Docker Hub page now describe 0.10.2.

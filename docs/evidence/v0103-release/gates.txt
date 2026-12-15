@@ -1,0 +1,22 @@
+version: 0.10.3
+tree: b02c7b5 + uncommitted 0.10.3 working tree
+source manifest (build-time): c42c80b8ec895e7a6097a2b97e6f5cf25812dc64e92e2376a3c166c7a9fab789
+source manifest (final):      fb18a38cf60b5a5b132eca1a90bd83c45270a12ee633a8b770a6b580f641bb45
+
+cargo fmt --all -- --check: exit 0
+cargo clippy --workspace --all-targets -- -D warnings: exit 0
+cargo deny check: exit 0 (advisories, bans, licenses, sources OK)
+cargo vet --locked: exit 0 (316 exempted; regenerated 65 current exemptions, removed 32 obsolete)
+cargo semver-checks --baseline-rev v0.10.1 --release-type major: exit 0
+veyra audit . --profile standard: ACCEPTED, exit 0, .veyra/evidence/20261215T183940Z/ (tools 949.84s; geiger INCONCLUSIVE, cargo-test/nextest/llvm-cov/veyra-e2e/semver-checks/dylint OK)
+rust-audit-gate.sh: PASS, exit 0, report/rust-audit-20261215-194231.md (6 baseline high, 0 new/extra/stale)
+check-release-notes.py --version 0.10.3: OK
+check-secrets.py: no secrets in tracked files
+check-evidence-test-citations.py: OK
+check-short-health-probes.py: OK
+check-docker-build-target.py: OK
+git diff --check: exit 0
+tag v0.10.3 local: absent; remote: absent
+release workflow/tag run: NOT EXECUTED
+public registry push: NOT EXECUTED (candidate index only in localhost:5001)
+uid-skip root/unprivileged release runs: NOT EXECUTED locally (release workflow)

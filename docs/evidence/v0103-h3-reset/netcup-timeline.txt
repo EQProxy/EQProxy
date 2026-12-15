@@ -1,0 +1,2 @@
+301399 19:31:24.307303 sendto(11, "aaaaaaaa..." , 9320, MSG_NOSIGNAL, NULL, 0) = 3396
+301405 19:31:25.308496 shutdown(11, SHUT_WR) = 0

@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::time::Instant;
 
 use super::{Conv, Counts, PlaceholderVerdict, Severity, Source, toml_key, toml_string};
 
@@ -150,6 +151,8 @@ pub fn emit_toml(conv: &Conv) -> String {
             ("idle_timeout", &listener.idle_timeout),
             ("client_header_timeout", &listener.client_header_timeout),
             ("server_header_timeout", &listener.server_header_timeout),
+            ("backend_read_timeout", &listener.backend_read_timeout),
+            ("backend_send_timeout", &listener.backend_send_timeout),
         ] {
             if let Some(value) = value {
                 let _ = writeln!(out, "{field} = {}", toml_string(value));
@@ -157,6 +160,21 @@ pub fn emit_toml(conv: &Conv) -> String {
         }
         if let Some(forwarded) = listener.forwarded_headers {
             let _ = writeln!(out, "forwarded_headers = {}", toml_string(forwarded));
+        }
+        if !listener.real_ip_cidrs.is_empty() {
+            let cidrs = listener
+                .real_ip_cidrs
+                .iter()
+                .map(|cidr| toml_string(cidr))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let _ = writeln!(out, "real_ip_cidrs = [{cidrs}]");
+            if let Some(header) = &listener.real_ip_header {
+                let _ = writeln!(out, "real_ip_header = {}", toml_string(header));
+            }
+            if listener.real_ip_recursive {
+                out.push_str("real_ip_recursive = true\n");
+            }
         }
         if listener.proxy_receive {
             out.push_str("proxy_receive = true\n");
@@ -206,9 +224,14 @@ pub fn emit_toml(conv: &Conv) -> String {
                 let _ = writeln!(out, "min_size = {min_size}");
             }
         }
-        if let Some(max_body_bytes) = listener.max_body_bytes {
+        if listener.max_body_bytes.is_some() || listener.response_head_bytes.is_some() {
             let _ = writeln!(out, "\n[listener.{}.limits]", toml_key(name));
-            let _ = writeln!(out, "max_body_bytes = {max_body_bytes}");
+            if let Some(max_body_bytes) = listener.max_body_bytes {
+                let _ = writeln!(out, "max_body_bytes = {max_body_bytes}");
+            }
+            if let Some(response_head_bytes) = listener.response_head_bytes {
+                let _ = writeln!(out, "response_head_bytes = {response_head_bytes}");
+            }
         }
         if listener.cache {
             let _ = writeln!(out, "\n[listener.{}.cache]", toml_key(name));
@@ -336,11 +359,31 @@ pub fn emit_toml(conv: &Conv) -> String {
                     toml_string(per)
                 );
             }
-            if let Some(prefix) = &rule.rewrite_prefix {
+            if let Some(value) = &rule.connect_timeout {
+                let _ = writeln!(out, "connect_timeout = {}", toml_string(value));
+            }
+            if let Some(value) = &rule.backend_read_timeout {
+                let _ = writeln!(out, "backend_read_timeout = {}", toml_string(value));
+            }
+            if let Some(value) = &rule.backend_send_timeout {
+                let _ = writeln!(out, "backend_send_timeout = {}", toml_string(value));
+            }
+            if let Some(value) = rule.response_head_bytes {
+                let _ = writeln!(out, "response_head_bytes = {value}");
+            }
+            if let Some(value) = &rule.rewrite_prefix {
                 let _ = writeln!(
                     out,
                     "rewrite = {{ path_prefix_rewrite = {} }}",
-                    toml_string(prefix)
+                    toml_string(value)
+                );
+            } else if let Some(value) = &rule.rewrite_path {
+                let _ = writeln!(out, "rewrite = {{ path_replace = {} }}", toml_string(value));
+            } else if let Some(value) = &rule.rewrite_regex {
+                let _ = writeln!(
+                    out,
+                    "rewrite = {{ path_regex_replace = {} }}",
+                    toml_string(value)
                 );
             }
             if let Some((status, body)) = &rule.direct_response {
@@ -367,15 +410,38 @@ pub fn emit_toml(conv: &Conv) -> String {
                 }
             }
             if let Some((status, location)) = &rule.redirect {
-                match status {
-                    Some(status) => {
+                let body = rule.redirect_body.as_deref();
+                match (status, body) {
+                    (Some(status), Some(body)) => {
+                        let _ = writeln!(
+                            out,
+                            "redirect = {{ status = {status}, location = {}, body = {}, content_type = {} }}",
+                            toml_string(location),
+                            toml_string(body),
+                            toml_string(
+                                rule.redirect_content_type.as_deref().unwrap_or("text/html")
+                            )
+                        );
+                    }
+                    (Some(status), None) => {
                         let _ = writeln!(
                             out,
                             "redirect = {{ status = {status}, location = {} }}",
                             toml_string(location)
                         );
                     }
-                    None => {
+                    (None, Some(body)) => {
+                        let _ = writeln!(
+                            out,
+                            "redirect = {{ location = {}, body = {}, content_type = {} }}",
+                            toml_string(location),
+                            toml_string(body),
+                            toml_string(
+                                rule.redirect_content_type.as_deref().unwrap_or("text/html")
+                            )
+                        );
+                    }
+                    (None, None) => {
                         let _ =
                             writeln!(out, "redirect = {{ location = {} }}", toml_string(location));
                     }
@@ -462,12 +528,21 @@ fn placeholder_table(conv: &Conv) -> String {
 
 #[allow(clippy::too_many_lines)]
 pub fn render(source: Source, conv: &Conv, counts: Counts) -> String {
+    // Scope of the metric below: from this line until just before the measured
+    // value replaces the sentinel. Parsing, TOML rendering, validation, path
+    // substitution and disk writes are outside it.
+    let report_start = Instant::now();
     let mut out = String::new();
     let _ = writeln!(
         out,
         "# Informe de conversión {} → EQProxy\n",
         source_label(source)
     );
+    if source == Source::Ingress {
+        out.push_str(
+            "\n> **Frontera Kubernetes:** EQProxy importa objetos desde ficheros. No es un controller: no observa la API, no hace `watch` ni reconcilia Ingress. Cuando cambien los objetos, vuelva a exportar, importar, revisar este informe, validar y recargar el proceso (`SIGHUP` o el mecanismo de su servicio); no hay actualización automática.\n\n",
+        );
+    }
     let _ = writeln!(out, "- Entrada: @input@");
     let _ = writeln!(out, "- Salida: @output@");
     let _ = writeln!(
@@ -479,13 +554,29 @@ pub fn render(source: Source, conv: &Conv, counts: Counts) -> String {
     let degraded = conv.degraded_count();
     let _ = writeln!(
         out,
-        "- Directivas leídas: **{}** · clasificadas: **{}** — convertidas **{}** · con degradación **{}** · con aviso **{}** · rechazadas **{}**",
-        conv.walked,
-        conv.notes.len(),
+        "- Directivas leídas: **{}** · clasificadas: **{}** — convertidas **{}** · con degradación **{}** · con aviso **{}** · rechazadas **{}** · ignoradas **{}**",
+        counts.seen,
+        counts.seen,
         counts.converted,
         degraded,
-        counts.review - degraded,
-        counts.rejected
+        counts.review.saturating_sub(degraded),
+        counts.rejected,
+        counts.ignored
+    );
+    let _ = writeln!(
+        out,
+        "- Notas/diagnósticos emitidos: **{}** (varias notas de una misma directiva no se suman a las leídas)",
+        conv.notes.len()
+    );
+    let _ = writeln!(
+        out,
+        "- Tiempo del informe: **@@EQPROXY_REPORT_ELAPSED_MS@@** (reloj monotónico: desde el inicio de `render` hasta justo antes de sustituir esta cifra; no incluye parseo, validación, TOML, sustitución de rutas ni escritura)",
+    );
+    let _ = writeln!(
+        out,
+        "- Suma de categorías: **{}** = leídas **{}** (convertidas + revisadas + rechazadas + ignoradas)",
+        counts.converted + counts.review + counts.rejected + counts.ignored,
+        counts.seen
     );
     out.push_str(
         "\n«Nunca se descarta en silencio»: cada directiva del origen aparece abajo. \
@@ -652,7 +743,32 @@ pub fn render(source: Source, conv: &Conv, counts: Counts) -> String {
          2. Leer las secciones «revisar» y «rechazado» de arriba y corregir a mano lo que falte.\n\
          3. `eqproxy config diff --help` para comparar con la configuración actual antes de `config apply`."
     );
-    out
+    let elapsed = report_start.elapsed();
+    out.replace(
+        "@@EQPROXY_REPORT_ELAPSED_MS@@",
+        &format!("{:.3} ms", elapsed.as_secs_f64() * 1000.0),
+    )
+}
+
+/// Replaces only the measured report-time value. Tests that compare two
+/// conversions byte for byte use this: the timer is real and monotonic, but it
+/// is the one field that may differ between two renders of the same source.
+/// Replaces only the measured report-time value. Consumers that compare two
+/// reports byte for byte use this: the timer is real and monotonic, but it is
+/// the one field allowed to differ between two renders of the same source.
+#[must_use]
+pub fn without_report_time(report: &str) -> String {
+    const PREFIX: &str = "- Tiempo del informe: **";
+    let Some(prefix_at) = report.find(PREFIX) else {
+        return report.to_owned();
+    };
+    let value_start = prefix_at + PREFIX.len();
+    let Some(value_end_rel) = report[value_start..].find("**") else {
+        return report.to_owned();
+    };
+    let mut normalized = report.to_owned();
+    normalized.replace_range(value_start..value_start + value_end_rel, "<time>");
+    normalized
 }
 
 /// The degraded count declared in the report's summary header.
@@ -696,11 +812,21 @@ pub(super) fn check_degraded_names(report: &str, names: &[String]) -> Result<(),
 /// from the same notes the report renders, so it never depends on parsing the
 /// report's Markdown or on a particular report section.
 pub(super) fn degraded_directives(conv: &Conv) -> Vec<String> {
-    conv.notes
-        .iter()
-        .filter(|note| note.severity == Severity::Degraded)
-        .map(|note| single_line(&note.directive))
-        .collect()
+    // One name per directive occurrence: extra diagnostics for the same row
+    // must not inflate the CLI summary or the report header.
+    let verdicts = conv.occurrence_verdicts();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut names = Vec::new();
+    for note in &conv.notes {
+        let key = (note.context.as_str(), note.directive.as_str());
+        if verdicts.get(&key) != Some(&Severity::Degraded) {
+            continue;
+        }
+        if seen.insert(key) {
+            names.push(single_line(&note.directive));
+        }
+    }
+    names
 }
 
 /// Keeps one source note on one Markdown line. A directive can contain a
@@ -887,6 +1013,18 @@ mod tests {
         assert_eq!(
             report_with_paths("sin marcadores", "x", "y"),
             "sin marcadores"
+        );
+    }
+
+    #[test]
+    fn ingress_report_declares_the_kubernetes_boundary() {
+        let report = render(Source::Ingress, &Conv::default(), Counts::default());
+        assert!(report.contains("Frontera Kubernetes"), "{report}");
+        assert!(report.contains("No es un controller"), "{report}");
+        assert!(report.contains("no hace `watch`"), "{report}");
+        assert!(
+            report.contains("no hay actualización automática"),
+            "{report}"
         );
     }
 

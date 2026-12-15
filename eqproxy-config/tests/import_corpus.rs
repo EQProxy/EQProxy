@@ -106,8 +106,9 @@ fn assert_contract(name: &str, text: &str, outcome: &Outcome) {
         "{name}: TOML must be deterministic"
     );
     assert_eq!(
-        again.report, outcome.report,
-        "{name}: report must be deterministic"
+        import::without_report_time(&again.report),
+        import::without_report_time(&outcome.report),
+        "{name}: report must be deterministic outside the measured time"
     );
 }
 
@@ -128,7 +129,9 @@ fn counter(report: &str, label: &str) -> usize {
 }
 
 fn source_of(name: &str) -> Source {
-    if name.to_ascii_lowercase().ends_with(".cfg") {
+    if name == "ingress-nginx-clean.yaml" {
+        Source::Ingress
+    } else if name.to_ascii_lowercase().ends_with(".cfg") {
         Source::Haproxy
     } else if name.to_ascii_lowercase().ends_with(".yaml") {
         Source::detect(&std::fs::read_to_string(corpus(name)).expect("read"))
@@ -257,21 +260,38 @@ fn nginx_vhosts_share_one_listener_with_host_rules_and_certs() {
 
 #[test]
 fn ingress_nginx_resolves_endpoints_and_annotations() {
+    // The historical raw corpus carries a snippet and rewrite-target on the
+    // `web` Ingress; I-02/I-03 reject that host, which is asserted here. The
+    // clean copy exercises endpoints and the remaining annotations.
     let (text, outcome) = convert("ingress-nginx.yaml", Source::Ingress);
     assert_contract("ingress-nginx.yaml", &text, &outcome);
     assert!(
-        outcome.toml.contains("10.0.0.10:8080") && outcome.toml.contains("10.0.1.20:8080"),
-        "Endpoints must resolve to backend servers:\n{}",
-        outcome.toml
-    );
-    assert!(
-        outcome.toml.contains("rate_limit") && outcome.toml.contains("cors"),
-        "limit-rps and CORS annotations must land in the rules:\n{}",
-        outcome.toml
+        outcome.report.contains("configuration-snippet")
+            && outcome.report.contains("rewrite-target"),
+        "the historical web host must be rejected explicitly"
     );
     assert!(
         outcome.report.contains("ssl-passthrough"),
         "ssl-passthrough has no equivalent and must be reported"
+    );
+    assert!(
+        !outcome.toml.contains("host = \"ejemplo.com\"\nuse_backend"),
+        "the rejected host must not reach a backend"
+    );
+
+    let clean_path = fixture("ingress-nginx-clean.yaml");
+    let clean_text = std::fs::read_to_string(&clean_path).expect("clean corpus must be readable");
+    let clean = import::convert(Source::Ingress, &clean_text).expect("clean corpus must convert");
+    assert_contract("ingress-nginx-clean.yaml", &clean_text, &clean);
+    assert!(
+        clean.toml.contains("10.0.0.10:8080") && clean.toml.contains("10.0.1.20:8080"),
+        "Endpoints must resolve to backend servers:\n{}",
+        clean.toml
+    );
+    assert!(
+        clean.toml.contains("rate_limit") && clean.toml.contains("cors"),
+        "limit-rps and CORS annotations must land in the rules:\n{}",
+        clean.toml
     );
 }
 
@@ -324,6 +344,7 @@ fn nginx_include_corpus_keeps_every_vhost_in_glob_order() {
         traefik_static: None,
         traefik_docker: None,
         traefik_file: None,
+        controller_evidence: None,
     };
     let outcome = import::convert_with_options(Source::Nginx, &text, options)
         .expect("the include corpus must convert");
@@ -378,8 +399,9 @@ fn nginx_include_corpus_keeps_every_vhost_in_glob_order() {
         "include TOML must be deterministic"
     );
     assert_eq!(
-        again.report, outcome.report,
-        "include report must be deterministic"
+        import::without_report_time(&again.report),
+        import::without_report_time(&outcome.report),
+        "include report must be deterministic outside the measured time"
     );
 }
 
@@ -478,7 +500,11 @@ fn nginx_tls_divergence_corpus_names_all_three_lost_policies() {
     let (again, degraded_again) = import::convert_with_degraded(Source::Nginx, &text)
         .expect("deterministic second TLS-divergence pass");
     assert_eq!(again.toml, outcome.toml, "TOML must be deterministic");
-    assert_eq!(again.report, outcome.report, "report must be deterministic");
+    assert_eq!(
+        import::without_report_time(&again.report),
+        import::without_report_time(&outcome.report),
+        "report must be deterministic outside the measured time"
+    );
     assert_eq!(
         degraded_again, degraded,
         "degraded names must be deterministic"
@@ -669,7 +695,11 @@ fn haproxy_server_line_directives_get_a_verdict_each() {
     let (again, degraded_again) =
         import::convert_with_degraded(Source::Haproxy, &text).expect("deterministic second pass");
     assert_eq!(again.toml, outcome.toml, "TOML must be deterministic");
-    assert_eq!(again.report, outcome.report, "report must be deterministic");
+    assert_eq!(
+        import::without_report_time(&again.report),
+        import::without_report_time(&outcome.report),
+        "report must be deterministic outside the measured time"
+    );
     assert_eq!(
         degraded_again, degraded,
         "degradations must be deterministic"
@@ -773,7 +803,11 @@ fn nginx_upstream_server_directives_get_a_verdict_each() {
     let (again, _) =
         import::convert_with_degraded(Source::Nginx, &text).expect("deterministic second pass");
     assert_eq!(again.toml, outcome.toml, "TOML must be deterministic");
-    assert_eq!(again.report, outcome.report, "report must be deterministic");
+    assert_eq!(
+        import::without_report_time(&again.report),
+        import::without_report_time(&outcome.report),
+        "report must be deterministic outside the measured time"
+    );
 }
 
 /// N-2 + B-08: the four reference sources gain no degradation the conversion
@@ -818,6 +852,7 @@ fn nginx_include_corpus_cycle_fails_with_an_actionable_chain() {
             traefik_static: None,
             traefik_docker: None,
             traefik_file: None,
+            controller_evidence: None,
         },
     )
     .expect_err("the cycle corpus must be rejected");

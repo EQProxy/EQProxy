@@ -1,0 +1,8 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: special
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-passthrough: "true"
+    nginx.ingress.kubernetes.io/backend-protocol: "UDP"
+spec: {rules: [{host: special.example.test, http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: udp, port: {number: 53}}}}]}}]}

@@ -1,8 +1,8 @@
 # EQProxy documentation
 
-**Current release: v0.10.2** (2026-12-06) —
-[release record](release-0.10.2.md) ·
-[production verdict](production-verdict.md) ·
+**Current release: v0.10.3** (2026-12-15) —
+[release record](release-0.10.3.md) ·
+[production verdict](production-verdict.md) (last published verdict: v0.10.2) ·
 [CHANGELOG](../CHANGELOG.md).
 
 This folder holds two kinds of pages. **Reference** pages describe behaviour
@@ -22,12 +22,23 @@ install. The current artifact is the one linked above and in the root
 | [parity-matrix.md](parity-matrix.md) | 120 reference rows: 11 E1 · 88 E2 · 21 E3 |
 | [differential-corpus.md](differential-corpus.md) | Executable corpus of shared semantics |
 | [migration/README.md](migration/README.md) | Migration matrix for the four original sources; Caddy/Traefik guides linked alongside |
-| [converters.md](converters.md) | How to read the `config import` report |
+| [converters.md](converters.md) | How to read the `config import` report, including I-12 occurrence counts and report time |
 | [equivalences.md](equivalences.md) | Native filters and their EQProxy mapping |
 | [production-verdict.md](production-verdict.md) | Executed vs. still unproven for the current release |
 | [public-deployment.md](public-deployment.md) | Public IP checklist and the safe default-404 demo |
 | [caddy-migration.md](caddy-migration.md) | From Caddy to EQProxy: the four differences and the migration loop |
 | [traefik-migration.md](traefik-migration.md) | From Traefik to EQProxy: rules, priorities, middlewares, labels and `@file`/`@docker` |
+| [ingress-nginx-annotations.md](ingress-nginx-annotations.md) | 117 annotations of ingress-nginx with a generated verdict and importer conditions |
+| [ingress-nginx-configmap.md](ingress-nginx-configmap.md) | 192 ConfigMap options with generated verdicts, real conversions and limits |
+| [ingress-nginx-migration-guide.md](ingress-nginx-migration-guide.md) | Operator guide: inventory, import, validate, shadow, cutover, rollback and retirement |
+| [evidence/v0103-i04-configmap.md](evidence/v0103-i04-configmap.md) | I-04: 192 ConfigMap rows, real body/timeout conversions and Dylint repair |
+| [evidence/v0103-i05-types.md](evidence/v0103-i05-types.md) | I-05: YAML types, string validation and h2/route remanentes |
+| [evidence/v0103-i06-passthrough-udp.md](evidence/v0103-i06-passthrough-udp.md) | I-06: ssl-passthrough/UDP rejection, TCP TLS alternative and H3 diagnosis |
+| [evidence/v0103-i07-migration.md](evidence/v0103-i07-migration.md) | I-07 complete: 9/9 real journey with ingress-nginx 1.13.3 on macOS/Netcup/Oracle |
+| [evidence/v0103-i12/README.md](evidence/v0103-i12/README.md) | I-12: occurrence counts, report time, Netcup disk read-only and fuzz aftermath |
+| [ingress-nginx-snippets.md](ingress-nginx-snippets.md) | Snippet policy, conditional reload risk, webhook/version caveat and recovery order |
+| [evidence/v0103-i02-snippets-regex.md](evidence/v0103-i02-snippets-regex.md) | I-02: snippets rejected with line/redaction; regex/rewrite host-wide fail-closed |
+| [evidence/v0103-i03-snippet-reload.md](evidence/v0103-i03-snippet-reload.md) | I-03: conditional ingress-nginx reload risk, recovery order and audit triage |
 | [acme.md](acme.md) | Integrated ACME: HTTP-01, TLS-ALPN-01, DNS-01 providers, persistence and hot renewal |
 | [rust-audit-runbook.md](rust-audit-runbook.md) | Static-audit gate procedure |
 | [adr/](adr/) | One design decision per file |
@@ -39,7 +50,8 @@ Newest first. Each page is kept as published; later releases do not rewrite it.
 
 | Version | Date | Record |
 |---|---|---|
-| **v0.10.2** | 2026-12-06 | [release-0.10.2.md](release-0.10.2.md) — **current** |
+| **v0.10.3** | 2026-12-15 | [release-0.10.3.md](release-0.10.3.md) — **current** |
+| v0.10.2 | 2026-12-06 | [release-0.10.2.md](release-0.10.2.md) |
 | v0.10.1 | 2026-11-28 | [release-0.10.1.md](release-0.10.1.md) |
 | v0.10.0 | 2026-11-16 | [release-0.10.0.md](release-0.10.0.md) |
 | v0.9.5 | 2026-11-11 | [release-0.9.5.md](release-0.9.5.md) |
@@ -49,5 +61,5 @@ Newest first. Each page is kept as published; later releases do not rewrite it.
 | v0.8.5 | 2026-10-31 | [release-0.8.5.md](release-0.8.5.md) |
 
 The short, user-facing notes of the current release are in
-[release-notes/v0.10.2.md](release-notes/v0.10.2.md); the full record is
+[release-notes/v0.10.3.md](release-notes/v0.10.3.md); the full record is
 [CHANGELOG.md](../CHANGELOG.md).

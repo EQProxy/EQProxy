@@ -27,9 +27,11 @@
 //! Static analysis only: nothing from the source configuration is executed.
 
 mod caddy;
+mod configmap_inventory;
 mod envoy;
 mod haproxy;
 mod ingress;
+mod ingress_inventory;
 mod nginx;
 mod report;
 #[cfg(test)]
@@ -37,7 +39,7 @@ mod security;
 mod traefik;
 mod yaml;
 
-pub use report::{emit_toml, report_with_paths};
+pub use report::{emit_toml, report_with_paths, without_report_time};
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -72,6 +74,10 @@ pub struct ImportOptions<'a> {
     pub traefik_docker: Option<&'a str>,
     /// Dynamic file supplied together with a label dump.
     pub traefik_file: Option<&'a str>,
+    /// Optional ingress-nginx controller log/event text supplied by the
+    /// operator. It is only used to attach evidence to a snippet diagnostic;
+    /// it is never required and never read from a cluster.
+    pub controller_evidence: Option<&'a str>,
 }
 
 impl Source {
@@ -243,6 +249,21 @@ pub enum Degradation {
     IdentityRelaxed,
 }
 
+/// Severity precedence for the primary verdict of one occurrence.
+///
+/// A rejection wins over a review, and a review wins over a plain conversion:
+/// extra diagnostics can only make the row more cautious, never hide it.
+fn severity_rank(severity: Severity) -> u8 {
+    match severity {
+        Severity::Done => 0,
+        Severity::Info => 1,
+        Severity::Review => 2,
+        Severity::Degraded => 3,
+        Severity::Gap => 4,
+        Severity::Rejected => 5,
+    }
+}
+
 impl std::fmt::Display for Degradation {
     /// The lost property, as the label a report row starts with.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -315,18 +336,28 @@ pub enum PlaceholderVerdict {
     },
 }
 
-/// Counts of the ternary classification printed in the report header.
+/// Counts of the classification printed in the report header.
+///
+/// A **directive occurrence** is identified by its resource/context and its
+/// source key. Two resources that use the same key are two occurrences; several
+/// notes or diagnostics attached to one occurrence count once, using the most
+/// severe verdict. These categories are exclusive and their sum is
+/// [`Self::seen`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Counts {
-    /// Directives with an equivalent field.
+    /// Distinct directive occurrences the importer actually walked.
+    pub seen: usize,
+    /// Occurrences with an equivalent field and no review/diagnostic verdict.
     pub converted: usize,
-    /// Non-blocking notes: `Review` (approximation, cosmetic, global),
-    /// `Info` (walked, no translation needed) **and** `Degraded` (kept with
-    /// less security than the source). This is the report's «revisar» column;
-    /// the header prints the `Degraded` subtotal apart from the rest.
+    /// Occurrences reviewed or degraded: `Review`, `Info` or `Degraded` when
+    /// that is the primary verdict. The header prints the `Degraded` subtotal
+    /// apart from the rest.
     pub review: usize,
-    /// Directives `EQProxy` cannot serve today.
+    /// Occurrences `EQProxy` cannot serve today (`Gap`/`Rejected`).
     pub rejected: usize,
+    /// Occurrences deliberately ignored; currently none, but it is explicit so
+    /// the category sum never loses a row.
+    pub ignored: usize,
 }
 
 /// Result of a successful conversion.
@@ -345,13 +376,37 @@ pub struct Outcome {
 pub struct ImportError {
     /// Operator-facing cause.
     pub message: String,
+    /// Diagnostic report for a source whose annotations were still
+    /// classified even though no listener could be emitted.
+    pub report: Option<String>,
+    /// The source was read and classified, but every usable object was
+    /// rejected: the CLI reports exit 2, not an input/execution error (1).
+    pub rejected_only: bool,
 }
 
 impl ImportError {
     fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            report: None,
+            rejected_only: false,
         }
+    }
+}
+
+impl ImportError {
+    /// Attaches the classification report built before the import failed.
+    #[must_use]
+    pub fn with_report(mut self, report: String) -> Self {
+        self.report = Some(report);
+        self
+    }
+
+    /// Marks a fully classified manifest that produced no usable listener.
+    #[must_use]
+    pub fn rejected_only(mut self) -> Self {
+        self.rejected_only = true;
+        self
     }
 }
 
@@ -500,12 +555,24 @@ struct Rule {
     direct_response: Option<(u16, Option<String>)>,
     direct_response_content_type: Option<String>,
     redirect: Option<(Option<u16>, String)>,
+    /// Body/content-type of the redirect (ingress-nginx HTML page).
+    redirect_body: Option<String>,
+    redirect_content_type: Option<String>,
     /// `CorsConfig.allow_origin` (ingress-nginx `enable-cors`).
     cors_origin: Option<String>,
     /// `RateLimitConfig`: (rate, per, burst).
     rate_limit: Option<(u32, String, Option<u32>)>,
     /// `RewriteConfig.path_prefix_rewrite`.
     rewrite_prefix: Option<String>,
+    /// `RewriteConfig.path_replace`.
+    rewrite_path: Option<String>,
+    /// `RewriteConfig.path_regex_replace`.
+    rewrite_regex: Option<String>,
+    /// Per-route timeout/buffer overrides.
+    connect_timeout: Option<String>,
+    backend_read_timeout: Option<String>,
+    backend_send_timeout: Option<String>,
+    response_head_bytes: Option<u64>,
     /// Map-backed condition (C-09): a Caddy `map` consulted by an
     /// `expression {var} == "value"` matcher.
     map: Option<MapConditionIr>,
@@ -551,6 +618,12 @@ struct Listener {
     idle_timeout: Option<String>,
     client_header_timeout: Option<String>,
     server_header_timeout: Option<String>,
+    backend_read_timeout: Option<String>,
+    backend_send_timeout: Option<String>,
+    response_head_bytes: Option<u64>,
+    real_ip_cidrs: Vec<String>,
+    real_ip_header: Option<String>,
+    real_ip_recursive: bool,
     tls: Option<ListenerTls>,
     quic: bool,
     forwarded_headers: Option<&'static str>,
@@ -700,9 +773,9 @@ impl Conv {
 
     /// Directives emitted with less security than their source declared.
     fn degraded_count(&self) -> usize {
-        self.notes
-            .iter()
-            .filter(|note| note.severity == Severity::Degraded)
+        self.occurrence_verdicts()
+            .values()
+            .filter(|severity| **severity == Severity::Degraded)
             .count()
     }
 
@@ -742,10 +815,33 @@ impl Conv {
         Ok(())
     }
 
-    fn classify(&self) -> Counts {
-        let mut counts = Counts::default();
+    /// The primary verdict of each directive occurrence, keyed by
+    /// `(context, directive)`. Notes are diagnostics as well as classifications:
+    /// a second note for the same occurrence must not inflate the counts.
+    fn occurrence_verdicts(&self) -> BTreeMap<(&str, &str), Severity> {
+        let mut verdicts = BTreeMap::new();
         for note in &self.notes {
-            match note.severity {
+            let key = (note.context.as_str(), note.directive.as_str());
+            verdicts
+                .entry(key)
+                .and_modify(|current: &mut Severity| {
+                    if severity_rank(note.severity) > severity_rank(*current) {
+                        *current = note.severity;
+                    }
+                })
+                .or_insert(note.severity);
+        }
+        verdicts
+    }
+
+    fn classify(&self) -> Counts {
+        let verdicts = self.occurrence_verdicts();
+        let mut counts = Counts {
+            seen: verdicts.len(),
+            ..Counts::default()
+        };
+        for severity in verdicts.values() {
+            match severity {
                 Severity::Done => counts.converted += 1,
                 Severity::Info | Severity::Review | Severity::Degraded => counts.review += 1,
                 Severity::Gap | Severity::Rejected => counts.rejected += 1,
@@ -1204,7 +1300,7 @@ pub fn convert_with_options_and_degraded(
     match source {
         Source::Nginx => nginx::convert(&mut conv, text, options.include_root)?,
         Source::Haproxy => haproxy::convert(&mut conv, text)?,
-        Source::Ingress => ingress::convert(&mut conv, text)?,
+        Source::Ingress => ingress::convert(&mut conv, text, options.controller_evidence)?,
         Source::Envoy => envoy::convert(&mut conv, text)?,
         Source::Caddy => caddy::convert(&mut conv, text)?,
         Source::Traefik | Source::TraefikLabels => traefik::convert(
@@ -1438,6 +1534,20 @@ mod tests {
     }
 
     #[test]
+    fn repeated_notes_for_one_occurrence_do_not_inflate_the_counts() {
+        let mut conv = Conv::new();
+        // Same resource/context and same key: two diagnostics, one occurrence.
+        conv.review(1, "proxy-body-size", "Ingress edge/web", "valor revisado");
+        conv.reject(1, "proxy-body-size", "Ingress edge/web", "sin equivalente");
+        let counts = conv.classify();
+        assert_eq!(counts.seen, 1, "the occurrence is counted once");
+        assert_eq!(counts.rejected, 1, "the most severe verdict wins");
+        assert_eq!(counts.converted, 0);
+        assert_eq!(counts.review, 0);
+        assert_eq!(conv.notes.len(), 2, "both diagnostics are preserved");
+    }
+
+    #[test]
     fn every_walked_directive_must_be_classified() {
         let mut conv = Conv::new();
         let before = conv.notes.len();
@@ -1480,6 +1590,12 @@ mod tests {
             "every walked directive produced one classification"
         );
         assert_eq!(conv.degraded_count(), 1);
+        assert_eq!(counts.seen, 6);
+        assert_eq!(counts.ignored, 0);
+        assert_eq!(
+            counts.converted + counts.review + counts.rejected + counts.ignored,
+            counts.seen
+        );
 
         let degraded = conv
             .notes

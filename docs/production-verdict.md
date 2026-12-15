@@ -1,6 +1,11 @@
-# Production verdict — EQProxy v0.10.2
+# Production verdict — EQProxy v0.10.2 (last published)
 
 **Verdict: NOT PRODUCTION READY.**
+
+**Scope note (2026-12-15):** this page records the last published verdict, for
+v0.10.2. The v0.10.3 release is **NOT PRODUCTION READY**; its gates and
+limitations are in [release-0.10.3.md](release-0.10.3.md), and this verdict page
+is refreshed after the v0.10.3 publication record is complete.
 
 This page is the production verdict for the v0.10.2 tree. It separates what has
 actually been executed from what is still a hypothesis, a local-only result or

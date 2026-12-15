@@ -12,15 +12,17 @@
 //!    importer cannot hand back a file the product rejects;
 //! 3. the conversion is deterministic: the same input yields the same bytes
 //!    for the TOML and for the report;
-//! 4. the ternary counts are consistent with the report it returns (the
-//!    report prints the same three numbers), so a note that is counted but
-//!    not written — or the reverse — fails here.
+//! 4. the occurrence counts are consistent with the report it returns: the
+//!    header's exclusive categories add up to the unique
+//!    (context, directive) pairs in the detail, while extra diagnostics for
+//!    one occurrence are preserved and do not inflate the total. The measured
+//!    report time is the only non-deterministic field and is normalized.
 //!
 //! It does not check semantic equivalence with the source configuration:
 //! that needs the origin backends of each file, and is covered (where it can
 //! be) by `eqproxy-config/tests/import_corpus.rs` and the container E2E.
 
-use eqproxy_config::import::{self, Source};
+use eqproxy_config::import::{self, Source, without_report_time};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
@@ -69,14 +71,20 @@ fuzz_target!(|data: &[u8]| {
             source.as_str()
         );
         assert_eq!(
-            first.report,
-            second.report,
-            "{}: report is not deterministic",
+            without_report_time(&first.report),
+            without_report_time(&second.report),
+            "{}: report is not deterministic outside the measured time",
+            source.as_str()
+        );
+        assert!(
+            first.report.contains("Tiempo del informe: **")
+                && first.report.contains(" ms**"),
+            "{}: report does not expose its measured time",
             source.as_str()
         );
 
         let counts = first.counts;
-        let total = counts.converted + counts.review + counts.rejected;
+        let total = counts.converted + counts.review + counts.rejected + counts.ignored;
         assert!(
             total > 0,
             "{}: converted output with no classified directive",
@@ -104,18 +112,18 @@ fuzz_target!(|data: &[u8]| {
             .filter(|token| !token.is_empty())
             .filter_map(|token| token.parse().ok())
             .collect();
-        // The header prints six numbers: walked, classified, converted,
-        // degraded, warned (the rest of the «revisar» column) and rejected.
-        // `Counts::review` groups degraded and warned, so the split is
+        // The header prints seven numbers: walked, classified, converted,
+        // degraded, warned (the rest of the «revisar» column), rejected and
+        // ignored. `Counts::review` groups degraded and warned, so the split is
         // checked by summing those two back together.
         assert_eq!(
             numbers.len(),
-            6,
+            7,
             "{}: unexpected counts header {numbers:?} in {header:?}",
             source.as_str()
         );
-        let (read, classified, converted, degraded, warned, rejected) = (
-            numbers[0], numbers[1], numbers[2], numbers[3], numbers[4], numbers[5],
+        let (read, classified, converted, degraded, warned, rejected, ignored) = (
+            numbers[0], numbers[1], numbers[2], numbers[3], numbers[4], numbers[5], numbers[6],
         );
         assert_eq!(
             read,
@@ -131,26 +139,54 @@ fuzz_target!(|data: &[u8]| {
         );
         assert_eq!(
             classified,
-            converted + degraded + warned + rejected,
+            converted + degraded + warned + rejected + ignored,
             "{}: header buckets do not partition {classified} classified directives",
             source.as_str()
         );
         assert_eq!(
-            (converted, degraded + warned, rejected),
-            (counts.converted, counts.review, counts.rejected),
+            (converted, degraded + warned, rejected, ignored),
+            (
+                counts.converted,
+                counts.review,
+                counts.rejected,
+                counts.ignored
+            ),
             "{}: header buckets != Outcome::counts",
             source.as_str()
         );
-        let bullets = first
+        // Detail rows are diagnostics: one occurrence can have more than one.
+        // The header counts unique (context, directive) pairs, so the bullets
+        // must cover exactly that many occurrences without losing any row.
+        let bullets: Vec<_> = first
             .report
             .lines()
             .filter(|line| line.starts_with("- `"))
-            .count();
+            .collect();
+        let mut occurrences = std::collections::BTreeSet::new();
+        for bullet in &bullets {
+            let Some(rest) = bullet.strip_prefix("- `") else {
+                continue;
+            };
+            let Some((directive, rest)) = rest.split_once("` — *") else {
+                continue;
+            };
+            let Some((context, _)) = rest.split_once("*:") else {
+                continue;
+            };
+            occurrences.insert((directive, context));
+        }
         assert_eq!(
-            bullets,
+            occurrences.len(),
             total,
-            "{}: {bullets} directive bullets for {total} classified",
-            source.as_str()
+            "{}: {} unique bullet occurrences for {total} classified",
+            source.as_str(),
+            occurrences.len()
+        );
+        assert!(
+            bullets.len() >= total,
+            "{}: {} bullets for {total} occurrences",
+            source.as_str(),
+            bullets.len()
         );
     }
 });

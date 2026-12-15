@@ -1,0 +1,5 @@
+rustc 1.100.0 (0ef1bc386 2026-11-09)
+cargo 1.100.0 (3acc79c0c 2026-11-05)
+cargo 1.101.0-nightly (15be64aa0 2026-10-20)
+cargo-fuzz 0.13.2
+Darwin lex 25.5.0 Darwin Kernel Version 25.5.0: Mon Apr 27 20:39:09 PDT 2026; root:xnu-12377.121.6~2/RELEASE_ARM64_T6020 arm64

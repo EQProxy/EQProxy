@@ -50,6 +50,15 @@ use crate::http1::{
 };
 use crate::proxy::ResolvedListener;
 
+/// Upper bound for the H1->H2/H3 relay's own response-head buffer.
+///
+/// The effective per-route/listener `response_head_bytes` is enforced by the
+/// H1 engine behind the pipe. This relay must not impose the request-head
+/// limit (`max_head_bytes`) or the listener's smaller response value on a
+/// response the engine already accepted; `1 MiB` is the maximum accepted by
+/// config validation for either head limit, so it is only a memory bound.
+pub(crate) const RELAY_HEAD_BYTES: usize = 1_048_576;
+
 /// HTTP/2 client connection preface (RFC 9113 §3.4). A plaintext listener
 /// that starts with these bytes is speaking h2c with prior knowledge.
 pub const CLIENT_PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
@@ -380,13 +389,19 @@ async fn exchange(
     });
 
     let (mut pipe_read, mut pipe_write) = tokio::io::split(pipe_ours);
-    if pipe_write.write_all(&translated.head).await.is_err() {
+    if tokio::time::timeout(
+        cfg.upstream_send_timeout(),
+        pipe_write.write_all(&translated.head),
+    )
+    .await
+    .map_or(true, |result| result.is_err())
+    {
         engine.abort();
         refuse(&mut respond, StatusCode::BAD_GATEWAY);
         return;
     }
     let framing = translated.framing;
-    let idle = cfg.idle_timeout;
+    let idle = cfg.upstream_send_timeout();
     let mut body = tokio::spawn(async move {
         let mut recv = request.into_body();
         let result = forward_request_body(&mut recv, &mut pipe_write, framing, idle).await;
@@ -601,7 +616,7 @@ pub(crate) async fn relay_response<R>(
 where
     R: AsyncRead + Unpin,
 {
-    let idle = cfg.idle_timeout;
+    let idle = cfg.upstream_read_timeout();
     let mut carry: Vec<u8> = Vec::new();
     let mut interim = 0u32;
     let (head, response) = loop {
@@ -610,10 +625,15 @@ where
             pos: 0,
             inner: &mut reader,
         };
+        // The h1 engine behind this pipe has already applied the route's
+        // `response_head_bytes` (and the listener default when the route has
+        // no override). This translation layer must not re-impose the
+        // listener's smaller value on an accepted response: use the general
+        // head bound here and let the per-route decision stay in one place.
         let Ok((head, rest)) = read_head(
             &mut source,
-            cfg.server_header_timeout,
-            cfg.limits.max_head_bytes,
+            cfg.upstream_response_head_timeout(),
+            RELAY_HEAD_BYTES,
         )
         .await
         else {
@@ -625,7 +645,7 @@ where
             &head,
             head_request,
             HeadLimits {
-                max_head_bytes: cfg.limits.max_head_bytes,
+                max_head_bytes: RELAY_HEAD_BYTES,
                 max_headers: cfg.limits.max_headers,
             },
         ) {

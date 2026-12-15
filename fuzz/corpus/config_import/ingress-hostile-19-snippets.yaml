@@ -1,0 +1,9 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: snippets
+  annotations:
+    nginx.ingress.kubernetes.io/configuration-snippet: "add_header X-Test yes;"
+    nginx.ingress.kubernetes.io/server-snippet: "location /x { return 200; }"
+    nginx.ingress.kubernetes.io/auth-snippet: "auth_basic off;"
+spec: {rules: [{host: snippet.example.test, http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: web, port: {number: 80}}}}]}}]}

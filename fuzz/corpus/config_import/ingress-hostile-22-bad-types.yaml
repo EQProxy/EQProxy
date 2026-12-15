@@ -1,0 +1,6 @@
+apiVersion: 7
+kind: 9
+metadata: [1, 2]
+spec:
+  rules: {not: a-list}
+  tls: "nope"

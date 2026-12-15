@@ -38,6 +38,7 @@ fn limits(
         max_headers,
         max_body_bytes: NonZeroU64::new(max_body_bytes),
         stream_buffer_bytes,
+        response_head_bytes: max_head_bytes,
     }
 }
 
@@ -436,6 +437,100 @@ async fn one_kib_stream_pipe_relays_large_bodies_under_pressure() {
     }
     assert_eq!(total, STREAMS * BODY);
 
+    stop_proxy(handle, serve).await;
+    origin_task.abort();
+}
+
+#[tokio::test]
+async fn response_head_bound_is_independent_from_the_request_head_bound() {
+    let origin_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind origin");
+    let origin = origin_listener.local_addr().expect("origin addr");
+    let origin_task = tokio::spawn(async move {
+        while let Ok((mut socket, _)) = origin_listener.accept().await {
+            tokio::spawn(async move {
+                let mut buf = [0u8; 8192];
+                let mut acc = Vec::new();
+                loop {
+                    let Ok(n) = socket.read(&mut buf).await else {
+                        return;
+                    };
+                    if n == 0 {
+                        return;
+                    }
+                    acc.extend_from_slice(&buf[..n]);
+                    if acc.windows(4).any(|w| w == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                let big = acc.starts_with(b"GET /big ");
+                let response = if big {
+                    let mut response = Vec::from(&b"HTTP/1.1 200 OK\r\nx-big: "[..]);
+                    response.extend_from_slice(&[b'a'; 3000]);
+                    response
+                        .extend_from_slice(b"\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok");
+                    response
+                } else {
+                    b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok".to_vec()
+                };
+                let _ = socket.write_all(&response).await;
+                let _ = socket.shutdown().await;
+            });
+        }
+    });
+    let mut cfg = listener(origin, limits(16 * 1024, 100, 0, None));
+    cfg = cfg.with_limits(ResolvedLimits {
+        max_head_bytes: 16 * 1024,
+        max_headers: 100,
+        max_body_bytes: None,
+        stream_buffer_bytes: None,
+        response_head_bytes: 1024,
+    });
+    let (addr, handle, serve) = start_proxy(cfg).await;
+
+    let answer = raw_request(
+        addr,
+        b"GET /big HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n",
+    )
+    .await;
+    assert_eq!(
+        status_of(&answer),
+        502,
+        "a response head over the bound must fail closed: {answer:?}"
+    );
+
+    let mut small = Vec::from(&b"GET /small HTTP/1.1\r\nhost: x\r\nx-client-pad: "[..]);
+    small.extend_from_slice(&[b'b'; 3000]);
+    small.extend_from_slice(b"\r\nconnection: close\r\n\r\n");
+    let answer = raw_request(addr, &small).await;
+    assert_eq!(
+        status_of(&answer),
+        200,
+        "the response-head bound must not clamp the request head: {answer:?}"
+    );
+
+    // The reverse direction: a small request must not impose its 1024-byte
+    // request bound on a 3000-byte upstream response allowed by the 4096-byte
+    // response bound.
+    let low_request = listener(origin, limits(1024, 100, 0, None)).with_limits(ResolvedLimits {
+        max_head_bytes: 1024,
+        max_headers: 100,
+        max_body_bytes: None,
+        stream_buffer_bytes: None,
+        response_head_bytes: 4096,
+    });
+    let (low_addr, low_handle, low_serve) = start_proxy(low_request).await;
+    let answer = raw_request(
+        low_addr,
+        b"GET /big HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n",
+    )
+    .await;
+    assert_eq!(
+        status_of(&answer),
+        200,
+        "the response-head bound must not be clamped by the request-head bound: {answer:?}"
+    );
+
+    stop_proxy(low_handle, low_serve).await;
     stop_proxy(handle, serve).await;
     origin_task.abort();
 }

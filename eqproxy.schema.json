@@ -1098,6 +1098,13 @@
           "default": 100,
           "minimum": 0
         },
+        "response_head_bytes": {
+          "description": "Maximum **response** head from the upstream, bytes (nginx\n`proxy_buffer_size`). Independent from the request-head bound;\ndefault 16384, range 1024..=1048576.",
+          "type": "integer",
+          "format": "uint",
+          "default": 16384,
+          "minimum": 0
+        },
         "stream_buffer_bytes": {
           "description": "Buffer of each internal stream pipe, in bytes.\nAbsent = the protocol default: 16 KiB for the h2 client stream and\nh3; 64 KiB for the h2 backend exchange and WebSocket. Present:\n1024..=1048576.",
           "type": [
@@ -1122,6 +1129,16 @@
             "null"
           ],
           "default": null
+        },
+        "backend_read_timeout": {
+          "description": "Maximum pause between successive reads from the upstream (nginx\n`proxy_read_timeout`). `\"0s\"` = disabled and falls back to\n`idle_timeout`; applies to the response head and body.",
+          "type": "string",
+          "default": "0ms"
+        },
+        "backend_send_timeout": {
+          "description": "Maximum pause between successive writes to the upstream (nginx\n`proxy_send_timeout`). `\"0s\"` = disabled and falls back to\n`idle_timeout`; applies to the request head and body.",
+          "type": "string",
+          "default": "0ms"
         },
         "cache": {
           "description": "HTTP response cache (B-N7/H1, ADR-0034). `http` mode only.\nAbsent = disabled; every request goes to the backend.",
@@ -1239,6 +1256,27 @@
           "type": "boolean",
           "default": false
         },
+        "real_ip_cidrs": {
+          "description": "Trusted proxy CIDRs for real-client-IP resolution (nginx\n`proxy-real-ip-cidr`). Empty = no header is trusted for identity.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "real_ip_header": {
+          "description": "Header carrying the forwarded chain (default `X-Forwarded-For`).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "real_ip_recursive": {
+          "description": "Walk the chain recursively, skipping trusted hops (nginx\n`real_ip_recursive on`).",
+          "type": "boolean",
+          "default": false
+        },
         "redirect": {
           "description": "Default action for requests that match no rule: answer a local 3xx\ninstead of forwarding to a backend (nginx `server { return 301 …; }`).\nOnly valid with `mode = \"http\"` and without `backend`.",
           "anyOf": [
@@ -1258,7 +1296,7 @@
           }
         },
         "server_header_timeout": {
-          "description": "Server phase: maximum to receive the response head (`http` only).",
+          "description": "Server phase: maximum to receive the response head (`http` only).\nKept as the fallback when `backend_read_timeout` is not set.",
           "type": "string",
           "default": "30000ms"
         },
@@ -1544,6 +1582,20 @@
       "description": "Local 3xx response (v0.6 slice 2; nginx `return 301`, Envoy `redirect`).",
       "type": "object",
       "properties": {
+        "body": {
+          "description": "Body sent with the 3xx (default empty; ingress-nginx redirects send\nits HTML page).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "content_type": {
+          "description": "`Content-Type` of that body (default `text/plain` when empty).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "location": {
           "description": "Location template: literal text plus `$host`, `$uri`, `$request_uri`.",
           "type": "string"
@@ -1602,6 +1654,20 @@
             "string",
             "null"
           ]
+        },
+        "path_regex_replace": {
+          "description": "Regex rewrite: the rule's `path_regex` is replaced with this template\n(`$1`, `$2`, …), query untouched.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path_replace": {
+          "description": "Replaces the whole forwarded path (query untouched), for nginx\n`rewrite-target` semantics that discard the matched suffix.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false
@@ -1626,6 +1692,30 @@
               "type": "null"
             }
           ]
+        },
+        "backend_read_timeout": {
+          "description": "Route override: upstream read timeout for this rule.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "backend_send_timeout": {
+          "description": "Route override: upstream send timeout for this rule.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "connect_timeout": {
+          "description": "Route override: TCP/TLS connect timeout for this rule.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
         },
         "cookies": {
           "description": "Cookie conditions (all must hold; B-I11 canary-by-cookie).",
@@ -1797,6 +1887,16 @@
               "type": "null"
             }
           ]
+        },
+        "response_head_bytes": {
+          "description": "Route override: response head buffer for this rule.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "default": null,
+          "minimum": 0
         },
         "response_headers": {
           "description": "Response header actions (any action): appended to the response\nthe client sees. Same value templates.",

@@ -5,24 +5,17 @@ Language: **English**.
 Minimal-observability TCP/HTTP reverse proxy, written in safe Rust
 (`#![forbid(unsafe_code)]`).
 
-## Status — v0.10.2 «importadores Caddy y Traefik»
+## Status — v0.10.3 «ruta de salida de ingress-nginx» + ACME
 
-Current version: **v0.10.2** (2026-12-06), published: signed tag over commit
-`3fc17b5`, release run
-[47587909323](https://github.com/EQProxy/EQProxy/actions/runs/47587909323)
-green, the scanned image index `sha256:d329338e…` served identically by GHCR
-and Docker Hub behind `:0.10.2` and `:latest`, **0 critical / 0 high / 0
-medium / 0 low** on both architectures, checksums 9/9
-([release record](docs/release-0.10.2.md)). It completes the Caddy
-(`C-01…C-14`) and Traefik (`T-01…T-13`) importers, including Docker labels,
-`@file`/`@docker` namespaces, real health/sticky E2E on both native
-architectures and the seven-source CLI matrix, and carries the hybrid-TLS
-work already in the tree. The final gates measured **1024 tests passed, 0
-failed** on Netcup/amd64 and Oracle/arm64. Every published artifact is
-compiled on its own architecture: amd64 on `netcup-bench`, arm64 on
-`oracle-quasar`, no QEMU anywhere. It follows v0.10.1 (EXT-M closure and
-native releases), v0.10.0 (EXT-H fixes), v0.9.5 (cache/framing/trailer fixes)
-and v0.9.4.
+Current version: **v0.10.3** (2026-12-15). The cut adds the ingress-nginx
+migration surface (117 annotations, 192 ConfigMap options, guides, real
+`kind` + ingress-nginx journey and explicit limits) and the integrated ACME
+client (HTTP-01, TLS-ALPN-01, DNS-01, persistence and hot rotation). It is
+compiled natively per architecture (amd64 on `netcup-bench`, arm64 on
+`oracle-quasar`, no QEMU). The gates, candidate artifacts, tag record and
+published image/binary digests are in
+[the release record](docs/release-0.10.3.md). It follows v0.10.2 (Caddy and
+Traefik importers and hybrid TLS), v0.10.1, v0.10.0, v0.9.5 and v0.9.4.
 
 On top of v0.8.5 it is a TCP/HTTP proxy — HTTP/1.1, HTTP/2 and HTTP/3 — with
 TLS termination and verified backend TLS, typed routing rules per listener,
@@ -69,7 +62,7 @@ Multi-architecture (linux/amd64, linux/arm64) at `ghcr.io/eqproxy/eqproxy` and
 `exyonq/eqproxy`, with the same index digest in both:
 
 ```bash
-docker run --rm ghcr.io/eqproxy/eqproxy:0.10.2 --help
+docker run --rm ghcr.io/eqproxy/eqproxy:0.10.3 --help
 ```
 
 ## Audit limitations (v0.5 audit; applicability policy in ADR-0030)

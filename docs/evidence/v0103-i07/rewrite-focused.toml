@@ -1,0 +1,18 @@
+# Generado por `eqproxy config import`.
+# Revise el informe de conversión antes de usarlo en producción.
+schema_version = 1
+
+[backend.api_8080]
+server = "api.i07r.svc.cluster.local:8080"
+
+[listener.ingress_0_0_0_0_80]
+listen = "0.0.0.0:80"
+mode = "http"
+backend = "api_8080"
+
+[[listener.ingress_0_0_0_0_80.rules]]
+name = "rewrite.i07r.test/api"
+use_backend = "api_8080"
+path_prefix = "/api"
+host = "rewrite.i07r.test"
+rewrite = { path_replace = "/v2" }

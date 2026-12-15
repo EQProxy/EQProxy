@@ -1,0 +1,32 @@
+== df -h / ==
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/vda3       503G  485G     0 100% /
+== df -i / ==
+Filesystem       Inodes   IUsed    IFree IUse% Mounted on
+/dev/vda3      33488896 2984655 30504241    9% /
+== findmnt ==
+/dev/vda3 ext4   rw,relatime
+== du top ==
+16K	/lost+found
+9.3M	/etc
+110M	/srv
+3.5G	/opt
+5.0G	/usr
+21G	/home
+32G	/var
+88G	/tmp
+329G	/root
+485G	/
+== journal ==
+Archived and active journals take up 196.8M in the file system.
+== docker ==
+TYPE            TOTAL     ACTIVE    SIZE      RECLAIMABLE
+Images          47        3         15.47GB   12.14GB (78%)
+Containers      4         4         3.449MB   0B (0%)
+Local Volumes   21        1         9.024GB   4.366GB (48%)
+Build Cache     167       53        8.675GB   0B
+== tools ==
+lrwxrwxrwx 1 root root       6 Jun 27 16:48 /root/.cargo/bin/cargo -> rustup
+-rwxr-xr-x 1 root root 2576224 Jul  3 22:46 /root/.cargo/bin/cargo-fuzz
+cargo 1.100.0 (3acc79c0c 2026-11-05)
+cargo 1.100.0-nightly (3c0b53475 2026-09-04)

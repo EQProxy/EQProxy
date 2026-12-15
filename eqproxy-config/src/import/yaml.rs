@@ -12,6 +12,10 @@
 pub(super) enum Value {
     Null,
     Scalar(String),
+    /// A plain YAML boolean (not a Kubernetes annotation/data string).
+    Bool(bool),
+    /// A plain YAML number (not a Kubernetes annotation/data string).
+    Number(String),
     Seq(Vec<Value>),
     Map(Vec<(String, Value)>),
 }
@@ -43,8 +47,52 @@ impl Value {
 
     pub(super) fn text(&self) -> Option<&str> {
         match self {
-            Self::Scalar(text) => Some(text),
+            Self::Scalar(text) | Self::Number(text) => Some(text),
+            Self::Bool(value) => Some(if *value { "true" } else { "false" }),
             _ => None,
+        }
+    }
+
+    /// True only for a YAML scalar that Kubernetes accepts as a string
+    /// (quoted or plain non-boolean/non-null/non-number).
+    pub(super) fn is_kubernetes_string(&self) -> bool {
+        matches!(self, Self::Scalar(_))
+    }
+
+    /// Compact reconstruction for diagnostics (never used for conversion).
+    pub(super) fn display(&self) -> String {
+        match self {
+            Self::Null => "null".to_owned(),
+            Self::Scalar(text) | Self::Number(text) => text.clone(),
+            Self::Bool(value) => value.to_string(),
+            Self::Seq(items) => format!(
+                "[{}]",
+                items
+                    .iter()
+                    .map(Self::display)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            Self::Map(entries) => format!(
+                "{{{}}}",
+                entries
+                    .iter()
+                    .map(|(key, value)| format!("{key}: {}", value.display()))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        }
+    }
+
+    /// Human-readable YAML kind for the report.
+    pub(super) fn yaml_kind(&self) -> &'static str {
+        match self {
+            Self::Null => "null",
+            Self::Scalar(_) => "string",
+            Self::Bool(_) => "boolean",
+            Self::Number(_) => "number",
+            Self::Seq(_) => "sequence",
+            Self::Map(_) => "map",
         }
     }
 }
@@ -314,6 +362,18 @@ fn scalar_value(raw: &str) -> Result<Value, String> {
     if let Some(scalar) = raw.strip_prefix('\u{1}') {
         return Ok(Value::Scalar(scalar.to_owned()));
     }
+    if raw == "null" || raw == "Null" || raw == "NULL" || raw == "~" {
+        return Ok(Value::Null);
+    }
+    if raw.eq_ignore_ascii_case("true") {
+        return Ok(Value::Bool(true));
+    }
+    if raw.eq_ignore_ascii_case("false") {
+        return Ok(Value::Bool(false));
+    }
+    if is_plain_number(raw) {
+        return Ok(Value::Number(raw.to_owned()));
+    }
     if raw == "{}" {
         return Ok(Value::Map(Vec::new()));
     }
@@ -371,6 +431,29 @@ fn scalar_value(raw: &str) -> Result<Value, String> {
         return Ok(Value::Scalar(inner.replace("''", "'")));
     }
     Ok(Value::Scalar(raw.to_owned()))
+}
+
+/// Conservative YAML 1.1 plain-number recognizer: an optional sign followed
+/// by digits, optionally a decimal fraction. Hex/octal/sexagesimal forms are
+/// intentionally not guessed; they stay strings unless quoted.
+fn is_plain_number(raw: &str) -> bool {
+    let digits = raw.strip_prefix(['+', '-']).unwrap_or(raw);
+    if digits.is_empty() {
+        return false;
+    }
+    let mut parts = digits.split('.');
+    let Some(integer) = parts.next() else {
+        return false;
+    };
+    let frac = parts.next();
+    if parts.next().is_some() || integer.is_empty() || !integer.bytes().all(|b| b.is_ascii_digit())
+    {
+        return false;
+    }
+    match frac {
+        None => true,
+        Some(frac) => !frac.is_empty() && frac.bytes().all(|b| b.is_ascii_digit()),
+    }
 }
 
 /// Resolves the YAML escapes of a double-quoted scalar.
@@ -604,5 +687,29 @@ mod tests {
             doc.get("name").and_then(Value::text),
             Some("type.googleapis.com/envoy")
         );
+    }
+}
+
+#[cfg(test)]
+mod typed_scalar_tests {
+    use super::*;
+
+    #[test]
+    fn plain_and_quoted_scalars_keep_their_yaml_type() {
+        let docs = documents(
+            "a: true\nb: \"true\"\nc: 10\nd: \"10\"\ne: 5m\nf: null\ng: [1, 2]\nh: {x: 1}\n",
+        )
+        .expect("yaml parses");
+        let map = &docs[0];
+        assert!(matches!(map.get("a"), Some(Value::Bool(true))));
+        assert!(matches!(map.get("b"), Some(Value::Scalar(text)) if text == "true"));
+        assert!(matches!(map.get("c"), Some(Value::Number(text)) if text == "10"));
+        assert!(matches!(map.get("d"), Some(Value::Scalar(text)) if text == "10"));
+        assert!(matches!(map.get("e"), Some(Value::Scalar(text)) if text == "5m"));
+        assert!(matches!(map.get("f"), Some(Value::Null)));
+        assert!(matches!(map.get("g"), Some(Value::Seq(_))));
+        assert!(matches!(map.get("h"), Some(Value::Map(_))));
+        assert_eq!(map.get("a").map(Value::yaml_kind), Some("boolean"));
+        assert_eq!(map.get("b").map(Value::yaml_kind), Some("string"));
     }
 }

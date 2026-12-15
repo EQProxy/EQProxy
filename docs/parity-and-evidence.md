@@ -8,10 +8,10 @@ the measured performance including the losses, and the release gates. Moved
 from the README on 2026-11-01; only link targets were adjusted for this
 directory.
 
-> **Published release: v0.10.2 (2026-12-06).** This page keeps the v0.9.5
+> **Current release: v0.10.3 (2026-12-15).** This page keeps the v0.9.5
 > capability and evidence record it was written for; the current release
-> record is [release-0.10.2.md](release-0.10.2.md), the previous one
-> [release-0.10.1.md](release-0.10.1.md), and the verdict is
+> record is [release-0.10.3.md](release-0.10.3.md), the previous one
+> [release-0.10.2.md](release-0.10.2.md), and the verdict is
 > [production-verdict.md](production-verdict.md). The Caddy/Traefik importer
 > evidence is in [v0102-caddy-slice.md](evidence/v0102-caddy-slice.md) and
 > [v0102-traefik.md](evidence/v0102-traefik.md).

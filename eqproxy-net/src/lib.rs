@@ -61,7 +61,7 @@ pub use proxy::{
     AffinityMode, BoundProxy, BoxRead, BoxWrite, HashKey, HashPolicy, MirrorPolicy, OutboundError,
     ProxyError, ProxyMode, READ_BUF, RateLimiter, ResolvedAffinity, ResolvedAuth, ResolvedBackend,
     ResolvedCors, ResolvedHeaders, ResolvedLimits, ResolvedListener, ResolvedRewrite,
-    ResolvedRoute, RouteAction, RouteDecision, SplitTarget, SplitTargets, SwapOutcome, SwapRequest,
-    SwapSummary, bind, connect_backend,
+    ResolvedRoute, RouteAction, RouteDecision, RouteOverrides, SplitTarget, SplitTargets,
+    SwapOutcome, SwapRequest, SwapSummary, bind, connect_backend,
 };
 pub use proxy_proto::ProxyProtocolMode;

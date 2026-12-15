@@ -1,0 +1,2 @@
+nginx: [emerg] unexpected end of file, expecting ";" or "}" in /tmp/i03-nginx/conf/invalid.conf:10
+nginx: configuration file /tmp/i03-nginx/conf/invalid.conf test failed

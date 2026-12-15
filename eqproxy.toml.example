@@ -1,5 +1,5 @@
 #:schema ./eqproxy.schema.json
-# Example EQProxy configuration (v0.10.2).
+# Example EQProxy configuration (v0.10.3).
 #
 # Validation errors: file, line, field, cause and a fix example.
 #
@@ -106,7 +106,12 @@ connect_timeout = "5s"      # connect to the backend
 idle_timeout = "60s"        # inactivity per tunnel direction
 # mode = "http" only: per-message-phase timeouts
 client_header_timeout = "5s"   # request head (client → proxy)
-server_header_timeout = "30s"  # response head (backend → proxy)
+server_header_timeout = "30s"  # response head fallback (backend → proxy)
+# Pauses between successive upstream operations (nginx proxy_read_timeout /
+# proxy_send_timeout). "0s" disables the new bound and keeps the previous
+# idle_timeout/server_header_timeout behaviour.
+#backend_read_timeout = "0s"   # between reads from the upstream
+#backend_send_timeout = "0s"   # between writes to the upstream under backpressure
 # Total duration cap for one forwarded exchange ("0s" disables): inactivity
 # (idle_timeout) ≠ duration (Q5). Fires with 504 before the response head,
 # or a truncated stream after it.
@@ -115,12 +120,14 @@ max_stream_duration = "0s"
 # Message limits and per-stream buffers (B-N19/B-I17/B-E19, mode = "http").
 # Every value defaults to the constant the dataplane used before this section,
 # so omitting it changes nothing. max_head_bytes and max_headers bound the
-# request head and the backend response head alike; max_body_bytes is a
-# request bound answered with 413 (a declared Content-Length before the dial,
-# a chunked body as soon as it crosses). stream_buffer_bytes sizes the pipe of
-# each h2/h3/WebSocket stream (absent = 64 KiB, 16 KiB for h3).
+# request head; response_head_bytes bounds the backend response head
+# independently (nginx proxy_buffer_size). max_body_bytes is a request bound
+# answered with 413 (a declared Content-Length before the dial, a chunked body
+# as soon as it crosses). stream_buffer_bytes sizes the pipe of each
+# h2/h3/WebSocket stream (absent = 64 KiB, 16 KiB for h3).
 #[listener.web.limits]
-#max_head_bytes = 16384      # 1024..=1048576
+#max_head_bytes = 16384      # request head, 1024..=1048576
+#response_head_bytes = 16384 # upstream response head, 1024..=1048576
 #max_headers = 100           # 1..=1000
 #max_body_bytes = 0          # 0 = unlimited (default)
 #stream_buffer_bytes = 16384 # 1024..=1048576; omit for the protocol default
@@ -224,6 +231,11 @@ max_stream_duration = "0s"
 # (keep the chain and grow it) or "replace" (drop spoofed hops).
 # Both also set X-Forwarded-Proto to the client-facing scheme.
 #forwarded_headers = "append"
+# Trusted real-client-IP chain (nginx real_ip_*). Empty = the socket peer is
+# the only identity; an untrusted peer can never spoof these headers.
+#real_ip_cidrs = ["10.0.0.0/8", "192.0.2.10/32"]
+#real_ip_header = "X-Forwarded-For"
+#real_ip_recursive = true
 
 # Custom answer for the "no server available" class (C9).
 #[listener.web.local_response]

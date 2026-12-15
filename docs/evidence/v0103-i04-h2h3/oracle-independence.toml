@@ -1,0 +1,61 @@
+# Generado por `eqproxy config import`.
+# Revise el informe de conversión antes de usarlo en producción.
+schema_version = 1
+
+[backend.backend_19090]
+server = "127.0.0.1:19090"
+
+[backend.backend_19090_2]
+server = "127.0.0.1:19090"
+
+[backend.backend_19090_3]
+server = "127.0.0.1:19090"
+
+[backend.backend_19090_4]
+server = "127.0.0.1:19090"
+
+[backend.backend_19090_5]
+server = "127.0.0.1:19090"
+
+[listener.ingress_0_0_0_0_80]
+listen = "0.0.0.0:80"
+mode = "http"
+backend = "backend_19090"
+
+[listener.ingress_0_0_0_0_80.limits]
+max_head_bytes = 1024
+response_head_bytes = 4096
+
+[[listener.ingress_0_0_0_0_80.rules]]
+name = "i04.lab.test/buf-small"
+use_backend = "backend_19090"
+path_prefix = "/buf-small"
+host = "i04.lab.test"
+response_head_bytes = 1024
+
+[[listener.ingress_0_0_0_0_80.rules]]
+name = "i04.lab.test/buf-large"
+use_backend = "backend_19090_2"
+path_prefix = "/buf-large"
+host = "i04.lab.test"
+response_head_bytes = 4096
+
+[[listener.ingress_0_0_0_0_80.rules]]
+name = "i04.lab.test/send-fast"
+use_backend = "backend_19090_3"
+path_prefix = "/send-fast"
+host = "i04.lab.test"
+backend_send_timeout = "1s"
+
+[[listener.ingress_0_0_0_0_80.rules]]
+name = "i04.lab.test/send-slow"
+use_backend = "backend_19090_4"
+path_prefix = "/send-slow"
+host = "i04.lab.test"
+backend_send_timeout = "3s"
+
+[[listener.ingress_0_0_0_0_80.rules]]
+name = "i04.lab.test/ok"
+use_backend = "backend_19090_5"
+path_prefix = "/ok"
+host = "i04.lab.test"

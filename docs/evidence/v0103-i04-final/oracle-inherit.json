@@ -1,0 +1,4 @@
+{
+  "fast_override": "HTTP/1.1 504 gateway timeout",
+  "slow_inherits_global": "HTTP/1.1 200 OK"
+}

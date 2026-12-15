@@ -232,6 +232,71 @@ impl RegexMatcher {
     pub fn is_match(&self, text: &str) -> bool {
         self.regex.is_match(text)
     }
+
+    /// The compiled expression, for a rewrite that needs capture groups.
+    #[must_use]
+    pub fn regex(&self) -> &regex::Regex {
+        &self.regex
+    }
+}
+
+/// One regex rewrite: a compiled path expression plus the replacement
+/// template (`$1`, `$2`, … expanded by `regex`).
+#[derive(Debug, Clone)]
+pub struct RegexReplacement {
+    regex: regex::Regex,
+    template: String,
+}
+
+impl RegexReplacement {
+    /// Compiles both parts; the error names the rule.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` when `regex` rejects the pattern.
+    pub fn parse(pattern: &str, template: impl Into<String>) -> Result<Self, String> {
+        if pattern.len() > 4096 {
+            return Err(format!(
+                "rewrite regex is {} bytes (max 4096): refusing an unbounded expression",
+                pattern.len()
+            ));
+        }
+        let template = template.into();
+        let regex = regex::Regex::new(pattern)
+            .map_err(|why| format!("\"{pattern}\" is not a valid rewrite regex (rule: {why})"))?;
+        let groups = regex.captures_len().saturating_sub(1);
+        let bytes = template.as_bytes();
+        let mut i = 0;
+        while i + 1 < bytes.len() {
+            if bytes[i] == b'$' && bytes[i + 1].is_ascii_digit() {
+                let mut j = i + 1;
+                let mut value = 0usize;
+                while j < bytes.len() && bytes[j].is_ascii_digit() {
+                    value = value
+                        .saturating_mul(10)
+                        .saturating_add(usize::from(bytes[j] - b'0'));
+                    j += 1;
+                }
+                if value > groups {
+                    return Err(format!(
+                        "rewrite replacement references ${value} but the regex has {groups} capture group(s)"
+                    ));
+                }
+                i = j;
+                continue;
+            }
+            i += 1;
+        }
+        Ok(Self { regex, template })
+    }
+
+    /// Expands `$1`/`${name}` in `text`; non-matching text is unchanged.
+    #[must_use]
+    pub fn replace(&self, text: &str) -> String {
+        self.regex
+            .replace(text, self.template.as_str())
+            .into_owned()
+    }
 }
 
 #[cfg(test)]

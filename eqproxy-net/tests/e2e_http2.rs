@@ -24,8 +24,8 @@ use eqproxy_core::rules::{Rule, RuleSpec};
 use eqproxy_core::{Metrics, shutdown};
 use eqproxy_net::tls::{self, TlsVersion};
 use eqproxy_net::{
-    BoundProxy, ProxyMode, ResolvedBackend, ResolvedHeaders, ResolvedListener, ResolvedRoute,
-    ResolvedServer, RouteAction, ServerAddr, bind,
+    BoundProxy, ProxyMode, ResolvedBackend, ResolvedHeaders, ResolvedLimits, ResolvedListener,
+    ResolvedRoute, ResolvedServer, RouteAction, ServerAddr, bind,
 };
 
 mod common;
@@ -452,6 +452,91 @@ async fn h2_truncated_backend_body_resets_the_stream() {
     stop_proxy(handle, serve).await;
 }
 
+/// The h1 engine enforces each route's `response_head_bytes`; the h2 relay
+/// must not re-impose the listener's smaller global value, nor the independent
+/// request-head limit, on an accepted response. The listener has request
+/// `max_head_bytes=1024` and response `response_head_bytes=4096`: a 3000-byte
+/// header is rejected on `/small` (1024) and accepted on `/large` (4096) on the
+/// same proxy and connection.
+#[cfg_attr(
+    miri,
+    ignore = "needs TCP sockets: miri does not support networking (rust-lang/miri#3449)"
+)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn h2_response_head_limit_is_per_route() {
+    let big: &'static [u8] = Box::leak(
+        format!(
+            "HTTP/1.1 200 OK\r\nX-Big: {}\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+            "a".repeat(3000)
+        )
+        .into_bytes()
+        .into_boxed_slice(),
+    );
+    let origin = start_raw_origin(big).await;
+    let routes = vec![
+        ResolvedRoute {
+            rule: Rule::compile(&RuleSpec {
+                name: "small-head".to_owned(),
+                path_prefix: Some("/small".to_owned()),
+                ..RuleSpec::default()
+            })
+            .expect("rule compiles"),
+            action: RouteAction::Backend {
+                backend: Arc::new(ResolvedBackend::single("origin", origin)),
+                rewrite: None,
+            },
+            headers: None,
+            overrides: eqproxy_net::RouteOverrides {
+                response_head_bytes: Some(1024),
+                ..eqproxy_net::RouteOverrides::default()
+            },
+        },
+        ResolvedRoute {
+            rule: Rule::compile(&RuleSpec {
+                name: "large-head".to_owned(),
+                path_prefix: Some("/large".to_owned()),
+                ..RuleSpec::default()
+            })
+            .expect("rule compiles"),
+            action: RouteAction::Backend {
+                backend: Arc::new(ResolvedBackend::single("origin", origin)),
+                rewrite: None,
+            },
+            headers: None,
+            overrides: eqproxy_net::RouteOverrides {
+                response_head_bytes: Some(4096),
+                ..eqproxy_net::RouteOverrides::default()
+            },
+        },
+    ];
+    // The request-head limit is deliberately below the response-head limit:
+    // the H2 relay must not impose the request bound on an upstream response.
+    let cfg = http_listener(origin)
+        .with_routes(routes)
+        .with_limits(ResolvedLimits {
+            max_head_bytes: 1024,
+            max_headers: 100,
+            max_body_bytes: None,
+            response_head_bytes: 4096,
+            stream_buffer_bytes: None,
+        });
+    let (proxy, handle, serve) = start_proxy(cfg).await;
+    let mut send = h2_connect(proxy).await;
+
+    let small = h2_get(&mut send, "/small").await;
+    let (small_status, _h, small_body, _t) = read_response(small).await;
+    assert_eq!(small_status, StatusCode::BAD_GATEWAY);
+    assert_eq!(small_body, b"");
+
+    let large = h2_get(&mut send, "/large").await;
+    let (large_status, _h, large_body, _t) = read_response(large).await;
+    assert_eq!(large_status, StatusCode::OK);
+    assert_eq!(large_body, b"ok");
+
+    drop(send);
+    stop_proxy(handle, serve).await;
+}
+
 #[cfg_attr(
     miri,
     ignore = "needs TCP sockets: miri does not support networking (rust-lang/miri#3449)"
@@ -489,6 +574,8 @@ async fn h2_dead_backend_answers_502_and_a_redirect_answers_locally() {
         action: RouteAction::Redirect {
             status: 308,
             location: "https://$host$request_uri".to_owned(),
+            body: String::new(),
+            content_type: "text/plain".to_owned(),
         },
         headers: Some(ResolvedHeaders {
             set: Vec::new(),
@@ -500,6 +587,7 @@ async fn h2_dead_backend_answers_502_and_a_redirect_answers_locally() {
             auth: None,
             mirror: None,
         }),
+        overrides: eqproxy_net::RouteOverrides::default(),
     }];
     let cfg = http_listener(dead).with_routes(routes);
     let (proxy, handle, serve) = start_proxy(cfg).await;

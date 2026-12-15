@@ -3,6 +3,89 @@
 Language: **English**. Format follows "Keep a Changelog" (Added / Changed /
 Fixed); versions are `vMAJOR.MINOR.PATCH` git tags.
 
+## [v0.10.3] — 2026-12-15
+
+### Added
+
+- **ingress-nginx migration toolkit (`0.10.3`, I-01…I-12).** `eqproxy config
+  import --from ingress` converts the ingress-nginx surface as files, with an
+  explicit per-key verdict: **117 annotations** (12 converted, 99 to review,
+  6 rejected) and **192 ConfigMap options** are classified in the generated
+  tables and reports; unsupported values are named, not silently dropped. The
+  release adds the annotation/ConfigMap reference pages, the operator
+  migration guide (inventory, import, validate, shadow, cutover, rollback,
+  retirement), the Kubernetes boundary statement, and a real journey from a
+  `kind` cluster with ingress-nginx 1.13.3. EQProxy is **not** a Kubernetes
+  controller: it does not watch the API server or reconcile Ingress objects.
+- **Snippet and unsafe-import policy (I-02/I-03/I-06).** The five snippet
+  annotations (`configuration-snippet`, `auth-snippet`, `modsecurity-snippet`,
+  `server-snippet`, `stream-snippet`) are rejected, never executed or
+  translated; the report keeps the key, Ingress identity, line and bounded
+  redacted fragment, and explains the conditional reload risk without claiming
+  the upstream cluster is blocked. `use-regex` is converted to host-wide
+  case-insensitive `path_regex` routes, literal `rewrite-target` becomes
+  `path_replace`, capture rewrites require `use-regex`, and unsafe capture
+  rewrites are rejected host-wide instead of silently changing matching.
+  `ssl-passthrough` and UDP are rejected with their limit and a TCP/TLS
+  alternative, and YAML non-string values (I-05) are rejected with the actual
+  type instead of being coerced.
+- **Integrated ACME.** A listener can request a certificate from an ACME
+  directory instead of reading files. HTTP-01 is answered by EQProxy's own HTTP
+  listener, TLS-ALPN-01 on the TLS listener, and DNS-01 through Cloudflare,
+  acme-dns or a hook publisher; wildcards require DNS-01. Account and
+  certificate state persist under `storage`, renewal uses ARI or two thirds of
+  the lifetime, and new TCP/QUIC/HTTP2/HTTP3 handshakes see a rotated chain
+  while established connections continue. A self-signed bootstrap certificate
+  is served before the first issue; clients that verify certificates fail until
+  the order completes. `SIGUSR1` requests an immediate renewal. Certificate
+  files remain supported.
+- **Adoption metrics and importer report time (I-12).** Import reports carry
+  occurrence counts per verdict and their own duration; the CLI and reference
+  pages explain the fields, and the ingress-nginx inventory/parity rows are
+  part of the documentation surface (I-10).
+- **Fuzz target for config import (I-11).** `config_import` is exercised with a
+  hostile YAML corpus and re-parses every successful TOML; the amd64 campaign
+  ran **32,850 executions in 61 s** with no crash (64 KiB cap; the oversized
+  seed was also replayed complete in a separate test).
+
+### Changed
+
+- **Per-route upstream limits (I-04).** `connect_timeout`,
+  `backend_read_timeout`, `backend_send_timeout` and `response_head_bytes` are
+  resolved per rule and applied per request/stream, without mutating the
+  listener; the importer copies the annotations to each rule. HTTP/2 and HTTP/3
+  relays keep the route's response-head limit independent from the request
+  limit.
+- **ConfigMap and Ingress conversion report.** Converted/reviewed/degraded/
+  rejected outcomes are explicit, the ConfigMap table is generated from the
+  same registry, and the migration guide uses the report as the decision log.
+- **Documentation and parity surface.** The 117-annotation table, 192-option
+  ConfigMap table, migration guide, snippet/reload notes, Kubernetes boundary
+  and I-01…I-12 evidence pages are published under `docs/`; the parity matrix
+  carries the new ingress-nginx rows.
+
+### Fixed
+
+- **H2/H3 response-head limit was re-applied by the relay.** The translation
+  layer used the listener's global `response_head_bytes` (and, in an earlier
+  fix, the request `max_head_bytes`) after the HTTP/1 engine had accepted the
+  route's override. It now allows the engine's per-route decision and uses an
+  independent 1 MiB relay memory bound; `/buf-small` (1024) is 502 and
+  `/buf-large` (4096) is 200 with a 3000-byte header, on H2 and H3.
+- **Route `send_timeout` was ignored on chunked bodies and could be preempted
+  on H3.** Chunked forwarding now uses the route's send timeout for upstream
+  writes while retaining the client idle timeout; the H3 body loop no longer
+  aborts a slow route with the listener idle. End-to-end regressions cover
+  HTTP/1 chunked and H3.
+- **Send under backpressure: observed contract.** The client receives a stream
+  reset when the upstream write timeout expires; no readable 504 was received.
+  H2 resets with `RST_STREAM(INTERNAL_ERROR=2)` and H3 with
+  `H3_INTERNAL_ERROR=258`; the healthy `/ok` stream completes 200. This is not
+  presented as a 504 response.
+- **Snippet import and reload diagnosis.** Snippet annotations no longer
+  produce a usable TOML rule; the diagnostic explains conditional reload risk
+  and what was not verified, rather than asserting an upstream syntax error.
+
 ## [v0.10.2] — 2026-12-06
 
 ### Security

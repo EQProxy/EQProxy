@@ -1,0 +1,1 @@
+2026-12-08T04:00:00Z controller.go:208 application-test/app-test-ingress nginx.ingress.kubernetes.io/configuration-snippet error reloading NGINX: exit status 1

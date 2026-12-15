@@ -5852,6 +5852,7 @@ mod tests {
                 traefik_static: None,
                 traefik_docker: None,
                 traefik_file: None,
+                controller_evidence: None,
             },
         )
         .expect_err("an include outside the root must be refused");
@@ -5900,6 +5901,7 @@ mod tests {
                 traefik_static: None,
                 traefik_docker: None,
                 traefik_file: None,
+                controller_evidence: None,
             },
         )
         .expect("included vhosts convert");
@@ -5941,13 +5943,15 @@ mod tests {
                 traefik_static: None,
                 traefik_docker: None,
                 traefik_file: None,
+                controller_evidence: None,
             },
         )
         .expect("second include pass");
         assert_eq!(again.toml, outcome.toml, "include TOML is deterministic");
         assert_eq!(
-            again.report, outcome.report,
-            "include report is deterministic"
+            super::super::report::without_report_time(&again.report),
+            super::super::report::without_report_time(&outcome.report),
+            "include report is deterministic outside the measured time"
         );
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -6019,6 +6023,7 @@ mod tests {
                 traefik_static: None,
                 traefik_docker: None,
                 traefik_file: None,
+                controller_evidence: None,
             },
         )
         .expect_err("a cycle must fail the import");
@@ -6129,6 +6134,7 @@ mod tests {
                 traefik_static: None,
                 traefik_docker: None,
                 traefik_file: None,
+                controller_evidence: None,
             },
         )
         .expect("an absolute include converts");
@@ -6157,6 +6163,7 @@ mod tests {
                 traefik_static: None,
                 traefik_docker: None,
                 traefik_file: None,
+                controller_evidence: None,
             },
         )
         .expect("an empty glob is valid in nginx");

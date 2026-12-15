@@ -1,0 +1,7 @@
+{
+  "sent_bytes": 65536,
+  "status": 502,
+  "elapsed_s": 0.019,
+  "backend_accepts": 0,
+  "trace": "/tmp/h3-strace.txt"
+}

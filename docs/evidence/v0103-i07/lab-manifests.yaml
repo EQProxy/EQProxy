@@ -1,0 +1,156 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: i07
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: api-conf
+  namespace: i07
+data:
+  default.conf: |
+    server {
+      listen 8080;
+      location / {
+        add_header X-Backend api always;
+        return 200 "backend=api path=$request_uri\n";
+      }
+    }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: default-conf
+  namespace: i07
+data:
+  default.conf: |
+    server {
+      listen 8080;
+      location / {
+        add_header X-Backend default always;
+        return 200 "backend=default path=$request_uri\n";
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: i07
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: api }
+  template:
+    metadata:
+      labels: { app: api }
+    spec:
+      containers:
+        - name: api
+          image: nginx:1.27-alpine
+          ports: [{ containerPort: 8080 }]
+          volumeMounts:
+            - { name: conf, mountPath: /etc/nginx/conf.d }
+      volumes:
+        - name: conf
+          configMap: { name: api-conf }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  namespace: i07
+spec:
+  selector: { app: api }
+  ports: [{ port: 8080, targetPort: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: default
+  namespace: i07
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: default }
+  template:
+    metadata:
+      labels: { app: default }
+    spec:
+      containers:
+        - name: default
+          image: nginx:1.27-alpine
+          ports: [{ containerPort: 8080 }]
+          volumeMounts:
+            - { name: conf, mountPath: /etc/nginx/conf.d }
+      volumes:
+        - name: conf
+          configMap: { name: default-conf }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: default
+  namespace: i07
+spec:
+  selector: { app: default }
+  ports: [{ port: 8080, targetPort: 8080 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: api-rewrite
+  namespace: i07
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: "/v2"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: app.i07.test
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: api
+                port: { number: 8080 }
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: other-redirect
+  namespace: i07
+  annotations:
+    nginx.ingress.kubernetes.io/permanent-redirect: "https://example.test/target"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: other.i07.test
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: api
+                port: { number: 8080 }
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: health-default
+  namespace: i07
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: app.i07.test
+      http:
+        paths:
+          - path: /health
+            pathType: Prefix
+            backend:
+              service:
+                name: default
+                port: { number: 8080 }

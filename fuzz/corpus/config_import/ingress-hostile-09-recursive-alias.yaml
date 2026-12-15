@@ -1,0 +1,6 @@
+a: &a [*a]
+b: &b {self: *b}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: recursive, namespace: edge}
+spec: {rules: [{host: rec.example.test, http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: web, port: {number: 80}}}}]}}]}

@@ -13192,3 +13192,469 @@ fn imported_caddy_map_expression_routes_by_host() {
     remove_temp(&caddyfile);
     remove_temp(&output_path);
 }
+
+#[test]
+fn import_of_only_rejected_snippets_exits_2_with_report_and_no_toml() {
+    let input = std::env::temp_dir().join(format!("eqproxy-i02-only-{}.yaml", std::process::id()));
+    let output = std::env::temp_dir().join(format!("eqproxy-i02-only-{}.toml", std::process::id()));
+    let report = std::env::temp_dir().join(format!("eqproxy-i02-only-{}.md", std::process::id()));
+    std::fs::write(
+        &input,
+        "apiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: only\n  namespace: edge\n  annotations:\n    nginx.ingress.kubernetes.io/configuration-snippet: \"add_header X-Test yes;\"\nspec:\n  rules:\n    - host: only.example.com\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: web\n                port:\n                  number: 8080\n",
+    )
+    .expect("write input");
+    let output_result = bin()
+        .args([
+            "config",
+            "import",
+            "--from",
+            "ingress",
+            "--input",
+            input.to_str().expect("input path"),
+            "--output",
+            output.to_str().expect("output path"),
+            "--report",
+            report.to_str().expect("report path"),
+        ])
+        .output()
+        .expect("run import");
+    assert_eq!(
+        output_result.status.code(),
+        Some(2),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output_result.stdout),
+        String::from_utf8_lossy(&output_result.stderr)
+    );
+    assert!(
+        !output.exists(),
+        "a rejected-only import must not write a TOML"
+    );
+    let report_text = std::fs::read_to_string(&report).expect("report written");
+    assert!(
+        report_text.contains("configuration-snippet"),
+        "{report_text}"
+    );
+    assert!(report_text.contains("línea 7"), "{report_text}");
+    assert!(report_text.contains("snippet NGINX"), "{report_text}");
+    let _ = std::fs::remove_file(input);
+    let _ = std::fs::remove_file(report);
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+#[allow(clippy::format_push_string)]
+fn seven_snippets_with_an_independent_ingress_exit_2_with_a_safe_toml() {
+    let keys = [
+        "auth-snippet",
+        "configuration-snippet",
+        "modsecurity-snippet",
+        "server-snippet",
+        "stream-snippet",
+        "http-snippet",
+        "location-snippet",
+    ];
+    let mut annotations = String::new();
+    for key in keys {
+        annotations.push_str(&format!(
+            "    nginx.ingress.kubernetes.io/{key}: \"add_header X-Test yes;\"\n"
+        ));
+    }
+    let input = std::env::temp_dir().join(format!("eqproxy-i02-seven-{}.yaml", std::process::id()));
+    let output =
+        std::env::temp_dir().join(format!("eqproxy-i02-seven-{}.toml", std::process::id()));
+    let report = std::env::temp_dir().join(format!("eqproxy-i02-seven-{}.md", std::process::id()));
+    std::fs::write(
+        &input,
+        format!(
+            "apiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: protected\n  namespace: edge\n  annotations:\n{annotations}spec:\n  rules:\n    - host: protected.example.com\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: web\n                port:\n                  number: 8080\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: clean\n  namespace: shop\n  annotations:\n    nginx.ingress.kubernetes.io/limit-rps: \"10\"\nspec:\n  rules:\n    - host: clean.example.com\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: web\n                port:\n                  number: 8080\n"
+        ),
+    )
+    .expect("write input");
+    let import = bin()
+        .args([
+            "config",
+            "import",
+            "--from",
+            "ingress",
+            "--input",
+            input.to_str().expect("input path"),
+            "--output",
+            output.to_str().expect("output path"),
+            "--report",
+            report.to_str().expect("report path"),
+        ])
+        .output()
+        .expect("run import");
+    assert_eq!(
+        import.status.code(),
+        Some(2),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&import.stdout),
+        String::from_utf8_lossy(&import.stderr)
+    );
+    let toml = std::fs::read_to_string(&output).expect("safe TOML written");
+    assert!(!toml.contains("add_header"), "snippet residue:\n{toml}");
+    assert!(
+        toml.contains("direct_response = { status = 503 }"),
+        "{toml}"
+    );
+    assert!(toml.contains("host = \"clean.example.com\""), "{toml}");
+    let report_text = std::fs::read_to_string(&report).expect("report written");
+    for key in keys {
+        assert!(report_text.contains(key), "{key} missing:\n{report_text}");
+        assert!(
+            report_text.contains(&format!("nginx.ingress.kubernetes.io/{key}")),
+            "{key} is not identified by its full key:\n{report_text}"
+        );
+    }
+    let validate = bin()
+        .args([
+            "config",
+            "validate",
+            "--config",
+            output.to_str().expect("output path"),
+        ])
+        .output()
+        .expect("run validate");
+    assert_eq!(
+        validate.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&validate.stderr)
+    );
+    let _ = std::fs::remove_file(input);
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_file(report);
+}
+
+#[cfg_attr(
+    miri,
+    ignore = "needs processes and TCP sockets: miri does not support them (rust-lang/miri#3449)"
+)]
+#[test]
+fn run_denies_the_snippet_host_and_keeps_the_independent_host_serving() {
+    let backend = start_labeled_backend("clean");
+    let input = std::env::temp_dir().join(format!("eqproxy-i02-run-{}.yaml", std::process::id()));
+    let imported = std::env::temp_dir().join(format!(
+        "eqproxy-i02-run-{}.imported.toml",
+        std::process::id()
+    ));
+    let runtime = std::env::temp_dir().join(format!("eqproxy-i02-run-{}.toml", std::process::id()));
+    let report = std::env::temp_dir().join(format!("eqproxy-i02-run-{}.md", std::process::id()));
+    std::fs::write(
+        &input,
+        "apiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: protected\n  namespace: edge\n  annotations:\n    nginx.ingress.kubernetes.io/configuration-snippet: \"add_header X-Protect yes;\"\nspec:\n  rules:\n    - host: protected.example.com\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: web\n                port:\n                  number: 8080\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: clean\n  namespace: shop\n  annotations:\n    nginx.ingress.kubernetes.io/limit-rps: \"10\"\nspec:\n  rules:\n    - host: clean.example.com\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: web\n                port:\n                  number: 8080\n",
+    )
+    .expect("write input");
+    let import = bin()
+        .args([
+            "config",
+            "import",
+            "--from",
+            "ingress",
+            "--input",
+            input.to_str().expect("input path"),
+            "--output",
+            imported.to_str().expect("output path"),
+            "--report",
+            report.to_str().expect("report path"),
+        ])
+        .output()
+        .expect("run import");
+    assert_eq!(
+        import.status.code(),
+        Some(2),
+        "stderr: {}",
+        String::from_utf8_lossy(&import.stderr)
+    );
+    let imported_toml = std::fs::read_to_string(&imported).expect("imported TOML");
+    let rewritten = imported_toml
+        .lines()
+        .map(|line| {
+            if line.starts_with("server = \"") {
+                format!("server = \"{backend}\"")
+            } else {
+                line.replace("listen = \"0.0.0.0:80\"", "listen = \"127.0.0.1:0\"")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::fs::write(&runtime, rewritten).expect("write runtime config");
+    let (mut child, addr, _stderr) = spawn_run_and_wait(&runtime, "ingress_0_0_0_0_80");
+    let protected = proxied(
+        &addr,
+        b"GET / HTTP/1.1\r\nHost: protected.example.com\r\nConnection: close\r\n\r\n",
+    );
+    assert!(
+        protected.starts_with("HTTP/1.1 503"),
+        "the blocked host must not reach the backend: {protected}"
+    );
+    let clean = proxied(
+        &addr,
+        b"GET / HTTP/1.1\r\nHost: clean.example.com\r\nConnection: close\r\n\r\n",
+    );
+    assert!(clean.starts_with("HTTP/1.1 200"), "{clean}");
+    assert_eq!(body_of(&clean), "clean");
+    let _ = child.kill();
+    let _ = child.wait();
+    for path in [&input, &imported, &runtime, &report] {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+#[cfg_attr(
+    miri,
+    ignore = "needs processes and TCP sockets: miri does not support them (rust-lang/miri#3449)"
+)]
+#[test]
+fn run_serves_the_regex_host_and_keeps_another_host_serving() {
+    let backend = start_labeled_backend("clean");
+    let input = std::env::temp_dir().join(format!("eqproxy-i02-regex-{}.yaml", std::process::id()));
+    let imported = std::env::temp_dir().join(format!(
+        "eqproxy-i02-regex-{}.imported.toml",
+        std::process::id()
+    ));
+    let runtime =
+        std::env::temp_dir().join(format!("eqproxy-i02-regex-{}.toml", std::process::id()));
+    let report = std::env::temp_dir().join(format!("eqproxy-i02-regex-{}.md", std::process::id()));
+    std::fs::write(
+        &input,
+        "apiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: regex\n  namespace: edge\n  annotations:\n    nginx.ingress.kubernetes.io/use-regex: \"true\"\nspec:\n  rules:\n    - host: regex.example.com\n      http:\n        paths:\n          - path: /a.*\n            pathType: ImplementationSpecific\n            backend:\n              service:\n                name: web\n                port:\n                  number: 8080\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: same-host\n  namespace: shop\n  annotations:\n    nginx.ingress.kubernetes.io/limit-rps: \"5\"\nspec:\n  rules:\n    - host: regex.example.com\n      http:\n        paths:\n          - path: /literal\n            pathType: Prefix\n            backend:\n              service:\n                name: web\n                port:\n                  number: 8080\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: clean\n  namespace: shop\n  annotations: {}\nspec:\n  rules:\n    - host: clean.example.com\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: web\n                port:\n                  number: 8080\n",
+    )
+    .expect("write input");
+    let import = bin()
+        .args([
+            "config",
+            "import",
+            "--from",
+            "ingress",
+            "--input",
+            input.to_str().expect("input path"),
+            "--output",
+            imported.to_str().expect("output path"),
+            "--report",
+            report.to_str().expect("report path"),
+        ])
+        .output()
+        .expect("run import");
+    assert_eq!(
+        import.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&import.stderr)
+    );
+    let imported_toml = std::fs::read_to_string(&imported).expect("imported TOML");
+    let rewritten = imported_toml
+        .lines()
+        .map(|line| {
+            if line.starts_with("server = \"") {
+                format!("server = \"{backend}\"")
+            } else {
+                line.replace("listen = \"0.0.0.0:80\"", "listen = \"127.0.0.1:0\"")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::fs::write(&runtime, rewritten).expect("write runtime config");
+    let (mut child, addr, _stderr) = spawn_run_and_wait(&runtime, "ingress_0_0_0_0_80");
+    let regex = proxied(
+        &addr,
+        b"GET /anything HTTP/1.1\r\nHost: regex.example.com\r\nConnection: close\r\n\r\n",
+    );
+    assert!(
+        regex.starts_with("HTTP/1.1 200"),
+        "the regex host must reach the backend: {regex}"
+    );
+    let clean = proxied(
+        &addr,
+        b"GET / HTTP/1.1\r\nHost: clean.example.com\r\nConnection: close\r\n\r\n",
+    );
+    assert!(clean.starts_with("HTTP/1.1 200"), "{clean}");
+    assert_eq!(body_of(&clean), "clean");
+    let _ = child.kill();
+    let _ = child.wait();
+    for path in [&input, &imported, &runtime, &report] {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+#[test]
+fn controller_log_is_optional_and_only_annotates_snippet_evidence() {
+    let base = std::env::temp_dir().join(format!("eqproxy-i03-evidence-{}", std::process::id()));
+    let input = base.with_extension("yaml");
+    let output = base.with_extension("toml");
+    let report = base.with_extension("md");
+    let log = base.with_extension("log");
+    std::fs::write(
+        &input,
+        "apiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: app-test-ingress\n  namespace: application-test\n  annotations:\n    nginx.ingress.kubernetes.io/configuration-snippet: \"add_header X-Test yes;\"\nspec:\n  rules:\n    - host: broken.example.test\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: web\n                port:\n                  number: 8080\n",
+    )
+    .expect("write input");
+    std::fs::write(
+        &log,
+        "2026-12-08 controller.go:208 application-test/app-test-ingress nginx.ingress.kubernetes.io/configuration-snippet failed reload\n",
+    )
+    .expect("write log");
+    let out = bin()
+        .args([
+            "config",
+            "import",
+            "--from",
+            "ingress",
+            "--input",
+            input.to_str().expect("input"),
+            "--output",
+            output.to_str().expect("output"),
+            "--report",
+            report.to_str().expect("report"),
+            "--controller-log",
+            log.to_str().expect("log"),
+        ])
+        .output()
+        .expect("run import");
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !output.exists(),
+        "rejected-only import must not write a TOML"
+    );
+    let report_text = std::fs::read_to_string(&report).expect("report");
+    assert!(
+        report_text.contains("Evidencia contextual aportada"),
+        "{report_text}"
+    );
+    assert!(report_text.contains("Riesgo condicional"), "{report_text}");
+    assert!(
+        report_text.contains("No verificado por EQProxy"),
+        "{report_text}"
+    );
+    for path in [&input, &report, &log, &output] {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+#[cfg_attr(
+    miri,
+    ignore = "needs processes and TCP sockets: miri does not support them (rust-lang/miri#3449)"
+)]
+#[test]
+#[allow(clippy::too_many_lines)]
+fn run_applies_configmap_body_limit_precedence_and_unlimited() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind draining backend");
+    let backend = listener.local_addr().expect("draining addr");
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { break };
+            std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 4096];
+                let head_end = loop {
+                    let n = stream.read(&mut tmp).unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    buf.extend_from_slice(&tmp[..n]);
+                    if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break pos + 4;
+                    }
+                };
+                let head = String::from_utf8_lossy(&buf[..head_end]).to_ascii_lowercase();
+                let needed = head
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length:"))
+                    .and_then(|value| value.trim().parse::<usize>().ok())
+                    .unwrap_or(0);
+                while buf.len() < head_end + needed {
+                    let n = stream.read(&mut tmp).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&tmp[..n]);
+                }
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                );
+            });
+        }
+    });
+    let base = std::env::temp_dir().join(format!("eqproxy-i04-body-{}", std::process::id()));
+    let build = |name: &str, configmap_value: &str, annotation: &str| -> std::path::PathBuf {
+        let input = base.with_extension(format!("{name}.yaml"));
+        let imported = base.with_extension(format!("{name}.imported.toml"));
+        let runtime = base.with_extension(format!("{name}.toml"));
+        std::fs::write(
+            &input,
+            format!(
+                "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: ingress-nginx-controller\n  namespace: ingress-nginx\ndata:\n  proxy-body-size: \"{configmap_value}\"\n---\napiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: web\n  namespace: default\n  annotations:\n{annotation}spec:\n  rules:\n    - host: clean.example.test\n      http:\n        paths:\n          - path: /\n            pathType: Prefix\n            backend:\n              service:\n                name: web\n                port:\n                  number: 8080\n"
+            ),
+        )
+        .expect("write body fixture");
+        let import = bin()
+            .args(["config", "import", "--from", "ingress", "--input"])
+            .arg(&input)
+            .arg("--output")
+            .arg(&imported)
+            .output()
+            .expect("run import");
+        assert!(
+            matches!(import.status.code(), Some(0 | 2)),
+            "import must succeed with or without review notes; stderr: {}",
+            String::from_utf8_lossy(&import.stderr)
+        );
+        let toml = std::fs::read_to_string(&imported).expect("imported TOML");
+        let rewritten = toml
+            .lines()
+            .map(|line| {
+                if line.starts_with("server = \"") {
+                    format!("server = \"{backend}\"")
+                } else {
+                    line.replace("listen = \"0.0.0.0:80\"", "listen = \"127.0.0.1:0\"")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(&runtime, rewritten).expect("write runtime TOML");
+        let _ = std::fs::remove_file(input);
+        let _ = std::fs::remove_file(imported);
+        runtime
+    };
+    let post = |addr: &str, body: &str| -> String {
+        let request = format!(
+            "POST / HTTP/1.1\r\nHost: clean.example.test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        proxied(addr, request.as_bytes())
+    };
+
+    let precedence = build(
+        "precedence",
+        "16k",
+        "    nginx.ingress.kubernetes.io/proxy-body-size: \"8k\"\n",
+    );
+    let (mut child, addr, _stderr) = spawn_run_and_wait(&precedence, "ingress_0_0_0_0_80");
+    let over = post(&addr, &"x".repeat(10 * 1024));
+    assert!(
+        over.starts_with("HTTP/1.1 413"),
+        "annotation 8k must win over global 16k: {over}"
+    );
+    let under = post(&addr, &"x".repeat(4 * 1024));
+    assert!(under.starts_with("HTTP/1.1 200"), "{under}");
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_file(precedence);
+
+    let unlimited = build("unlimited", "0", "");
+    let (mut child, addr, _stderr) = spawn_run_and_wait(&unlimited, "ingress_0_0_0_0_80");
+    let free = post(&addr, &"y".repeat(64 * 1024));
+    assert!(
+        free.starts_with("HTTP/1.1 200"),
+        "0 must mean unlimited: {free}"
+    );
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_file(unlimited);
+}

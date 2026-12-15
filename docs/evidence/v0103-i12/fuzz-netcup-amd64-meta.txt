@@ -1,0 +1,9 @@
+2026-12-13T21:18:03Z
+Linux v2202606373957475879 6.8.0-147-generic #147-Ubuntu SMP PREEMPT_DYNAMIC Thu Sep 24 11:33:16 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+rustc 1.100.0 (0ef1bc386 2026-11-09)
+cargo 1.100.0 (3acc79c0c 2026-11-05)
+cargo 1.100.0-nightly (3c0b53475 2026-09-04)
+cargo-fuzz 0.13.2
+359143f0fcbac1914de3b07d8d315c789586e47c1c63d673d4be2c03a55128f6  fuzz/target/x86_64-unknown-linux-gnu/release/config_import
+start=1797196683 end=1797196745 elapsed=62s rc=0
+359143f0fcbac1914de3b07d8d315c789586e47c1c63d673d4be2c03a55128f6  fuzz/target/x86_64-unknown-linux-gnu/release/config_import

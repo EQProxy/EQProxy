@@ -1,0 +1,16 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: &meta
+  name: anchored
+  namespace: edge
+spec:
+  rules:
+    - host: anchored.example.test
+      http: &h
+        paths: &p
+          - path: /a
+            pathType: Prefix
+            backend: &b
+              service: {name: web, port: {number: 80}}
+    - host: alias.example.test
+      http: *h

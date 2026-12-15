@@ -25,8 +25,8 @@ use eqproxy_core::Metrics;
 use eqproxy_core::rules::{Rule, RuleSpec};
 use eqproxy_net::tls::{self, TlsVersion};
 use eqproxy_net::{
-    BoundProxy, ProxyMode, ResolvedBackend, ResolvedListener, ResolvedRoute, ResolvedServer,
-    RouteAction, ServerAddr, bind,
+    BoundProxy, ProxyMode, ResolvedBackend, ResolvedLimits, ResolvedListener, ResolvedRoute,
+    ResolvedServer, RouteAction, ServerAddr, bind,
 };
 
 mod common;
@@ -131,6 +131,14 @@ async fn start_origin() -> (SocketAddr, Origin) {
                             );
                         }
                         out.extend_from_slice(b"\r\n");
+                        out
+                    }
+                    "/small" | "/large" => {
+                        let mut out = b"HTTP/1.1 200 OK\r\nX-Big: ".to_vec();
+                        out.extend(std::iter::repeat_n(b'a', 3000));
+                        out.extend_from_slice(
+                            b"\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                        );
                         out
                     }
                     "/slow" => {
@@ -638,6 +646,7 @@ async fn http3_requests_get_the_h1_engine_decisions_rules_and_compression() {
             body: "{\"shed\":true}".to_owned(),
         },
         headers: None,
+        overrides: eqproxy_net::RouteOverrides::default(),
     };
     let compression = eqproxy_net::compression::ResolvedCompression::new(
         true,
@@ -681,6 +690,124 @@ async fn http3_requests_get_the_h1_engine_decisions_rules_and_compression() {
 
     drop(client);
     drop(proxy);
+}
+
+/// Response-head limits are per route and independent of the request-head
+/// limit: request `max_head_bytes=1024`, response `response_head_bytes=4096`.
+/// A 3000-byte upstream header is a 502 on `/small` (1024) and a 200 on
+/// `/large` (4096) over the same H3 proxy.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn http3_response_head_limit_is_per_route_and_independent() {
+    let (origin, _seen) = start_origin().await;
+    let backend = Arc::new(ResolvedBackend::single("origin", origin));
+    let routes = [("/small", 1024_usize), ("/large", 4096)]
+        .into_iter()
+        .map(|(path, limit)| ResolvedRoute {
+            rule: Rule::compile(&RuleSpec {
+                name: format!("head-{path}"),
+                path_prefix: Some(path.to_owned()),
+                ..RuleSpec::default()
+            })
+            .expect("rule compiles"),
+            action: RouteAction::Backend {
+                backend: Arc::clone(&backend),
+                rewrite: None,
+            },
+            headers: None,
+            overrides: eqproxy_net::RouteOverrides {
+                response_head_bytes: Some(limit),
+                ..eqproxy_net::RouteOverrides::default()
+            },
+        })
+        .collect::<Vec<_>>();
+    let cfg = quic_listener(origin)
+        .with_routes(routes)
+        .with_limits(ResolvedLimits {
+            max_head_bytes: 1024,
+            max_headers: 100,
+            max_body_bytes: None,
+            response_head_bytes: 4096,
+            stream_buffer_bytes: None,
+        });
+    let (proxy, addr) = start_proxy(cfg, Arc::new(Metrics::default())).await;
+    let mut client = connect(addr).await;
+
+    let small = client.request("GET", "/small", &[], None).await;
+    assert_eq!(small.status, StatusCode::BAD_GATEWAY);
+    let large = client.request("GET", "/large", &[], None).await;
+    assert_eq!(large.status, StatusCode::OK);
+    assert_eq!(large.body, b"ok");
+
+    drop(client);
+    drop(proxy);
+}
+
+/// A blocked H3 request body must hit the matched route's `send_timeout`,
+/// not the listener's client idle/header bound. The origin stops reading; the
+/// route override is 100 ms while the listener idle is 2 s.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn http3_send_timeout_uses_the_route_override() {
+    let origin_listener = TcpListener::bind("127.0.0.1:0").await.expect("origin");
+    let origin = origin_listener.local_addr().expect("origin addr");
+    let origin_task = tokio::spawn(async move {
+        while let Ok((socket, _)) = origin_listener.accept().await {
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                drop(socket);
+            });
+        }
+    });
+    let backend = Arc::new(ResolvedBackend::single("origin", origin));
+    let route = ResolvedRoute {
+        rule: Rule::compile(&RuleSpec {
+            name: "h3-send".to_owned(),
+            path_prefix: Some("/stall".to_owned()),
+            ..RuleSpec::default()
+        })
+        .expect("rule compiles"),
+        action: RouteAction::Backend {
+            backend,
+            rewrite: None,
+        },
+        headers: None,
+        overrides: eqproxy_net::RouteOverrides {
+            send_timeout: Some(Duration::from_millis(100)),
+            ..eqproxy_net::RouteOverrides::default()
+        },
+    };
+    let cfg = quic_listener(origin).with_routes(vec![route]);
+    let (proxy, addr) = start_proxy(cfg, Arc::new(Metrics::default())).await;
+    let mut client = connect(addr).await;
+    let request = Request::builder()
+        .method("POST")
+        .uri("https://localhost/stall")
+        .body(())
+        .expect("request");
+    let mut stream = tokio::time::timeout(WAIT, client.send.send_request(request))
+        .await
+        .expect("request sent")
+        .expect("send request");
+    let started = std::time::Instant::now();
+    let outcome = tokio::time::timeout(WAIT, async {
+        let _ = stream
+            .send_data(Bytes::from(vec![b'x'; 8 * 1024 * 1024]))
+            .await;
+        let _ = stream.finish().await;
+        stream.recv_response().await
+    })
+    .await;
+    let elapsed = started.elapsed();
+    assert!(
+        matches!(outcome, Ok(Err(_))),
+        "the stalled H3 stream must reset, not return a response: {outcome:?}"
+    );
+    assert!(
+        elapsed < Duration::from_millis(900),
+        "the route send timeout must cut at ~100 ms, took {elapsed:?}"
+    );
+    drop(client);
+    drop(proxy);
+    origin_task.abort();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

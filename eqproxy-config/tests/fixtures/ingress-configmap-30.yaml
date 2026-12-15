@@ -1,0 +1,62 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ingress-nginx-controller
+  namespace: ingress-nginx
+data:
+  max-connections: "0"
+  proxy-body-size: "8m"
+  proxy-connect-timeout: "3s"
+  keep-alive: "75"
+  client-header-timeout: "60"
+  client-body-timeout: "60"
+  proxy-read-timeout: "30"
+  proxy-send-timeout: "40"
+  proxy-buffer-size: "8k"
+  proxy-buffers-number: "NaN"
+  proxy-busy-buffers-size: "16k"
+  proxy-request-buffering: "on"
+  client-body-buffer-size: "8k"
+  large-client-header-buffers: "4 8k"
+  use-forwarded-headers: "true"
+  proxy-real-ip-cidr: "10.0.0.0/8,fd00::/8"
+  enable-real-ip: "true"
+  use-proxy-protocol: "false"
+  forwarded-for-header: "X-Forwarded-For"
+  compute-full-forwarded-for: "true"
+  load-balance: "round_robin"
+  upstream-keepalive-connections: "64"
+  upstream-keepalive-timeout: "60"
+  log-format-upstream: "$remote_addr - $request"
+  error-log-level: "notice"
+  custom-http-errors: "404,503"
+  whitelist-source-range: "10.0.0.0/8"
+  limit-rate: "10m"
+  hsts: "true"
+  hsts-max-age: "31536000"
+  use-http2: "true"
+  use-gzip: "false"
+  server-tokens: "false"
+  ssl-protocols: "TLSv1.2 TLSv1.3"
+  http-snippet: "log_format x '$request';"
+  server-snippet: "server_tokens off;"
+  modsecurity-snippet: "SecRuleEngine On"
+  totally-unknown-option: "value"
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: web
+  namespace: default
+spec:
+  rules:
+    - host: shop.example.test
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: web
+                port:
+                  number: 8080

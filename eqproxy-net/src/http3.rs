@@ -49,7 +49,7 @@ use crate::http1::{
     Prefixed, TrailerBudget, parse_chunk_size, parse_header_line, parse_response_head,
     read_crlf_line, read_head,
 };
-use crate::http2::{ClientBody, StreamError, build_request_head, copy_error};
+use crate::http2::{ClientBody, RELAY_HEAD_BYTES, StreamError, build_request_head, copy_error};
 use crate::proxy::{ResolvedListener, SharedCfg, current_cfg};
 
 /// Streams one HTTP/3 connection may run concurrently (bounded on purpose:
@@ -383,12 +383,18 @@ async fn exchange(
     });
 
     let (pipe_read, mut pipe_write) = tokio::io::split(pipe_ours);
-    if pipe_write.write_all(&translated.head).await.is_err() {
+    if tokio::time::timeout(
+        cfg.upstream_send_timeout(),
+        pipe_write.write_all(&translated.head),
+    )
+    .await
+    .map_or(true, |result| result.is_err())
+    {
         engine.abort();
         return;
     }
 
-    let idle = cfg.idle_timeout;
+    let idle = cfg.upstream_send_timeout();
     let mut total = 0_u64;
     let mut body_done = framing == ClientBody::None;
     // A request body can no longer be forwarded when the engine closed its
@@ -445,15 +451,14 @@ async fn exchange(
         .await;
     });
 
-    let mut head_seen = false;
     loop {
         // Before the head arrives the wait must not preempt the engine's own
         // `server_header_timeout` (it answers 504 when that fires).
-        let wait = if head_seen {
-            idle
-        } else {
-            cfg.server_header_timeout.max(idle)
-        };
+        // While the body is being forwarded, the h1 engine owns the route's
+        // send timeout. A listener-sized idle here would abort a slow route
+        // before its own override fires; use the generous pre-head bound and
+        // let the engine close the pipe.
+        let wait = cfg.server_header_timeout.max(idle);
         let event = next_event(
             &mut stream,
             &mut commands_rx,
@@ -463,7 +468,6 @@ async fn exchange(
         .await;
         match event {
             Event::Response(Command::Head { status, headers }) => {
-                head_seen = true;
                 let mut out = Response::new(());
                 *out.status_mut() = status;
                 *out.headers_mut() = headers;
@@ -830,7 +834,7 @@ async fn relay_inner<R: AsyncRead + Unpin>(
     cfg: &ResolvedListener,
     metrics: &Metrics,
 ) -> Result<(), StreamError> {
-    let idle = cfg.idle_timeout;
+    let idle = cfg.upstream_read_timeout();
     let mut carry: Vec<u8> = Vec::new();
     let mut interim = 0_u32;
     let (head, response) = loop {
@@ -839,10 +843,13 @@ async fn relay_inner<R: AsyncRead + Unpin>(
             pos: 0,
             inner: &mut *reader,
         };
+        // The h1 engine behind this pipe applied the route's
+        // `response_head_bytes` (or the listener default); do not re-impose
+        // the listener's smaller value on a response it already accepted.
         let Ok((head, rest)) = read_head(
             &mut source,
-            cfg.server_header_timeout,
-            cfg.limits.max_head_bytes,
+            cfg.upstream_response_head_timeout(),
+            RELAY_HEAD_BYTES,
         )
         .await
         else {
@@ -854,7 +861,7 @@ async fn relay_inner<R: AsyncRead + Unpin>(
             &head,
             head_request,
             HeadLimits {
-                max_head_bytes: cfg.limits.max_head_bytes,
+                max_head_bytes: RELAY_HEAD_BYTES,
                 max_headers: cfg.limits.max_headers,
             },
         ) {

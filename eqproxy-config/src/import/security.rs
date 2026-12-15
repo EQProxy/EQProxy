@@ -216,7 +216,7 @@ mod tests {
         match source {
             Source::Nginx => super::super::nginx::convert(&mut conv, text, None),
             Source::Haproxy => super::super::haproxy::convert(&mut conv, text),
-            Source::Ingress => super::super::ingress::convert(&mut conv, text),
+            Source::Ingress => super::super::ingress::convert(&mut conv, text, None),
             Source::Envoy => super::super::envoy::convert(&mut conv, text),
             Source::Caddy => super::super::caddy::convert(&mut conv, text),
             Source::Traefik => super::super::traefik::convert(&mut conv, text, None, false, None),

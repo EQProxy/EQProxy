@@ -69,6 +69,38 @@ pub fn deserialize<'de, D: Deserializer<'de>>(de: D) -> Result<Duration, D::Erro
     parse(&raw).map_err(|e| serde::de::Error::custom(format!("{e}; example: {EXAMPLE}")))
 }
 
+/// Optional variant of [`deserialize`] for route overrides (`null`/absent).
+///
+///# Errors
+///
+///Returns the deserializer's error when the value is present but invalid.
+pub fn deserialize_optional<'de, D: Deserializer<'de>>(
+    de: D,
+) -> Result<Option<Duration>, D::Error> {
+    let raw = Option::<String>::deserialize(de)?;
+    match raw {
+        Some(raw) => parse(&raw)
+            .map(Some)
+            .map_err(|e| serde::de::Error::custom(format!("{e}; example: {EXAMPLE}"))),
+        None => Ok(None),
+    }
+}
+
+/// Optional variant of [`serialize`].
+///
+///# Errors
+///
+///Returns the serializer's error when the duration cannot be written.
+pub fn serialize_optional<S: Serializer>(
+    value: &Option<Duration>,
+    ser: S,
+) -> Result<S::Ok, S::Error> {
+    match value {
+        Some(value) => serialize(value, ser),
+        None => ser.serialize_none(),
+    }
+}
+
 /// Serializes a duration as milliseconds (for a future `config export`).
 ///
 ///# Errors

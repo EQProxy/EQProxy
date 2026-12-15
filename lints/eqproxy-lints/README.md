@@ -29,5 +29,6 @@ The UI test under `ui/` is a negative control: it contains a `dbg!` call and
 asserts the full diagnostic in `ui/main.stderr`. A lint that stops firing makes
 that test fail.
 
-The crate uses the `nightly-2026-05-28` toolchain pinned in
-`rust-toolchain.toml`, matching the toolchain used to build the Dylint driver.
+The crate uses the `nightly-2026-10-22` toolchain pinned in
+`rust-toolchain.toml` and `dylint_linting`/`dylint_testing` 6.4, matching the
+toolchain used to build the Dylint driver and the newer lint-registration API.

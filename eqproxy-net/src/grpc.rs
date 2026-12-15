@@ -159,6 +159,7 @@ pub(crate) async fn serve(
             backend,
             rewrite,
             headers,
+            ..
         } => (backend, rewrite, headers),
         // A redirect or a direct answer is a local response, not a stream:
         // the h1 translation already serves them with their exact semantics.

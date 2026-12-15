@@ -1,0 +1,11 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: regex
+  annotations:
+    nginx.ingress.kubernetes.io/use-regex: "true"
+    nginx.ingress.kubernetes.io/rewrite-target: "/v2/$1/$2"
+spec:
+  rules:
+    - host: regex.example.test
+      http: {paths: [{path: /api/(.*)/(.*), pathType: Prefix, backend: {service: {name: api, port: {number: 80}}}}]}

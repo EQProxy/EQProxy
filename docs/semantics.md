@@ -57,12 +57,23 @@ not hidden behind the same word.
   `Date` cannot forge it. The administration plane keeps its own responses
   unchanged, as it does for the banner. Evidence:
   [v091-date-header](evidence/v091-date-header.md).
-- **Limits.** `limits.max_head_bytes` defaults to 16 KiB (1 KiB..1 MiB);
+- **Limits.** `limits.max_head_bytes` defaults to 16 KiB (1 KiB..1 MiB) and
+  bounds the **request** head; `limits.response_head_bytes` defaults to
+  16 KiB and bounds the **upstream response** head independently (ingress
+  `proxy-buffer-size`; an over-limit response head fails closed with `502`).
   `limits.max_headers` defaults to 100 (1..1000); `limits.max_body_bytes`
   defaults to 0 (unlimited), and when declared it is rejected with `413`
   before touching the backend, or when crossing the bound if the body is
   chunked. `client_header_timeout` and `server_header_timeout` bound each
-  phase.
+  phase; `backend_read_timeout` and `backend_send_timeout` bound the pause
+  between successive upstream reads/writes (`0s` = disabled, falls back to
+  the previous inactivity/header bounds). They are per operation, not a total
+  response deadline.
+- **Trusted real IP.** `real_ip_cidrs` is an explicit IPv4/IPv6 allowlist of
+  proxies; `real_ip_header` names the chain (default `X-Forwarded-For`) and
+  `real_ip_recursive` walks trusted hops from the right. An untrusted peer
+  cannot change the identity seen by ACL, rate limit, affinity, logs or the
+  forwarded headers. An empty list keeps the socket peer.
 - **What it does NOT do.** It does not accept HTTP/0.9 or ambiguous messages
   "just in case". It does not invent a `Content-Length` or turn a chunked body
   into a length-delimited one. It does not compress responses to an HTTP/1.0
@@ -73,6 +84,7 @@ not hidden behind the same word.
 
 - **Semantics.** Terminates h2 via ALPN over TLS or via the h2c preface in
   clear text. Each stream is served by the same rule engine, actions, timeouts
+  (including the separate upstream read/send bounds), trusted real-IP chain
   and errors as HTTP/1.1; framing is translated explicitly (DATA, trailers,
   hop-by-hop headers removed). Towards the backend,
   `[backend.*.tls] alpn = ["h2"]` opens a real HTTP/2 session and requests are
@@ -326,9 +338,13 @@ nor validation changes
   equivalent, review or gap with a cause. It never silently discards a
   directive; a clean conversion does not promise functional migration
   equivalence.
-- **Limits.** The report classifies every directive in the corpus; those that
-  cannot be expressed (for example UDP, WAF, Lua or snippets) remain an
-  explicit gap. Subsequent validation and resolution are the same ones the
+- **Limits.** The report classifies every directive in the corpus. NGINX
+  snippets in ingress-nginx annotations are rejected with their real source
+  line and a redacted fragment, and the affected host is fail-closed with a
+  local 503 instead of being routed to a fallback; independent hosts remain
+  usable. `use-regex`/`rewrite-target` likewise reject the whole host because
+  they change matching for every path of that host. UDP, WAF and Lua remain
+  explicit gaps. Subsequent validation and resolution are the same ones the
   binary uses.
 - **What it does NOT do.** It does not implement the reference's full syntax or
   translate semantics EQProxy does not have; for those rows the answer is an

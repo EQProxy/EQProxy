@@ -1,0 +1,38 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: app-test-ingress
+  namespace: application-test
+  annotations:
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      add_header X-Broken "unterminated;
+spec:
+  rules:
+    - host: broken.example.test
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: web
+                port:
+                  number: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: clean
+  namespace: application-test
+spec:
+  rules:
+    - host: clean.example.test
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: web
+                port:
+                  number: 8080

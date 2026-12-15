@@ -355,6 +355,7 @@ async fn ws_route_denial_answers_before_any_backend_contact() {
             body: "route says no".to_owned(),
         },
         headers: None,
+        overrides: eqproxy_net::RouteOverrides::default(),
     };
     let metrics = Arc::new(Metrics::default());
     let (addr, handle, serve) = start_proxy(

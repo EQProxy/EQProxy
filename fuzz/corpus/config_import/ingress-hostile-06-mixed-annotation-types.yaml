@@ -1,0 +1,13 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: mixed
+  namespace: edge
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: true
+    nginx.ingress.kubernetes.io/proxy-read-timeout: 10
+    nginx.ingress.kubernetes.io/proxy-send-timeout: null
+    nginx.ingress.kubernetes.io/limit-rps: [1, 2, 3]
+    nginx.ingress.kubernetes.io/cors-allow-origin: {a: b}
+    nginx.ingress.kubernetes.io/rewrite-target: 42
+spec: {rules: [{host: mixed.example.test, http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: web, port: {number: 80}}}}]}}]}

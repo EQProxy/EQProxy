@@ -9,12 +9,25 @@ eqproxy config import --input haproxy.cfg --output eqproxy.toml --report report.
 It reads nginx, HAProxy, ingress-nginx, Envoy, Caddy and Traefik (detected, or
 `--from`), classifies every directive as converted / to-review / degraded /
 rejected, and validates the result with the product's own parser. Exit `0`
-clean, `2` valid with refused or degraded directives named in the summary and
-the report, `1` nothing written. What the matrix below proves is a different,
+clean, `2` with the report written and refused/degraded directives named in the
+summary (a usable TOML is written only when an independently safe object
+remains; a manifest whose objects are all rejected writes the report and no
+TOML), `1` an input/execution error. Snippet diagnostics include the source
+line and a redacted fragment: treat generated reports as configuration data
+with the corresponding protection. What the matrix below proves is a different,
 stronger claim: that the four hand-written translations from the v0.8.5 work
 route traffic identically. Caddy and Traefik were added in v0.10.2 with their
 own corpora and differentials
 ([Caddy](../evidence/v0102-caddy-slice.md), [Traefik](../evidence/v0102-traefik.md)).
+
+For a step-by-step operator procedure (inventory → import → validate →
+shadow → cutover → rollback → retirement), see
+[the ingress-nginx migration guide](../ingress-nginx-migration-guide.md).
+
+For ingress-nginx, the **117 annotations** have an explicit, generated
+verdict (converted / review / rejected / deliberately ignored) with the
+importer's real conditions: [ingress-nginx annotation inventory](../ingress-nginx-annotations.md).
+The table is rendered from the same registry the importer consults.
 
 Gate criterion of v0.6 («migración demostrada»): the **same demo deployment**
 expressed in the four source formats that work migrated, plus its translation to

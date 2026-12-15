@@ -1,0 +1,111 @@
+apiVersion: v1
+items:
+- apiVersion: v1
+  kind: Service
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"v1","kind":"Service","metadata":{"annotations":{},"name":"api","namespace":"i07"},"spec":{"ports":[{"port":8080,"targetPort":8080}],"selector":{"app":"api"}}}
+    creationTimestamp: "2026-12-10T00:22:51Z"
+    name: api
+    namespace: i07
+    resourceVersion: "824"
+    uid: 13e3e679-3025-49cd-8469-71b5c50dd85b
+  spec:
+    clusterIP: 10.96.132.236
+    clusterIPs:
+    - 10.96.132.236
+    internalTrafficPolicy: Cluster
+    ipFamilies:
+    - IPv4
+    ipFamilyPolicy: SingleStack
+    ports:
+    - port: 8080
+      protocol: TCP
+      targetPort: 8080
+    selector:
+      app: api
+    sessionAffinity: None
+    type: ClusterIP
+  status:
+    loadBalancer: {}
+- apiVersion: v1
+  kind: Service
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"v1","kind":"Service","metadata":{"annotations":{},"name":"default","namespace":"i07"},"spec":{"ports":[{"port":8080,"targetPort":8080}],"selector":{"app":"default"}}}
+    creationTimestamp: "2026-12-10T00:22:51Z"
+    name: default
+    namespace: i07
+    resourceVersion: "847"
+    uid: 1aa1bb72-8845-48f6-b8c1-192f92ccb7f0
+  spec:
+    clusterIP: 10.96.175.112
+    clusterIPs:
+    - 10.96.175.112
+    internalTrafficPolicy: Cluster
+    ipFamilies:
+    - IPv4
+    ipFamilyPolicy: SingleStack
+    ports:
+    - port: 8080
+      protocol: TCP
+      targetPort: 8080
+    selector:
+      app: default
+    sessionAffinity: None
+    type: ClusterIP
+  status:
+    loadBalancer: {}
+- apiVersion: v1
+  kind: Endpoints
+  metadata:
+    annotations:
+      endpoints.kubernetes.io/last-change-trigger-time: "2026-12-10T00:23:04Z"
+    creationTimestamp: "2026-12-10T00:22:51Z"
+    labels:
+      endpoints.kubernetes.io/managed-by: endpoint-controller
+    name: api
+    namespace: i07
+    resourceVersion: "918"
+    uid: 8fd3077e-f226-41a6-a117-cde06353dcc9
+  subsets:
+  - addresses:
+    - ip: 10.244.0.7
+      nodeName: eqproxy-i07-control-plane
+      targetRef:
+        kind: Pod
+        name: api-6f65588f6-mvflb
+        namespace: i07
+        uid: 5c76f639-b402-4844-b0cd-3d7c89457bdd
+    ports:
+    - port: 8080
+      protocol: TCP
+- apiVersion: v1
+  kind: Endpoints
+  metadata:
+    annotations:
+      endpoints.kubernetes.io/last-change-trigger-time: "2026-12-10T00:23:05Z"
+    creationTimestamp: "2026-12-10T00:22:51Z"
+    labels:
+      endpoints.kubernetes.io/managed-by: endpoint-controller
+    name: default
+    namespace: i07
+    resourceVersion: "928"
+    uid: 429ece16-b645-4077-aac9-03965182d9f8
+  subsets:
+  - addresses:
+    - ip: 10.244.0.8
+      nodeName: eqproxy-i07-control-plane
+      targetRef:
+        kind: Pod
+        name: default-5858497d57-5g7h8
+        namespace: i07
+        uid: 4597357f-6882-48d0-bcbc-9cbe8ef69d97
+    ports:
+    - port: 8080
+      protocol: TCP
+kind: List
+metadata:
+  resourceVersion: ""

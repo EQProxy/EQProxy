@@ -62,7 +62,7 @@ use crate::mirror;
 use crate::proxy::{
     AffinityMode, BoxRead, BoxWrite, ForwardedMode, OutboundError, READ_BUF, ResolvedBackend,
     ResolvedCors, ResolvedHeaders, ResolvedLimits, ResolvedListener, ResolvedRewrite, RetryContext,
-    RouteDecision, checkout_or_connect,
+    RouteDecision, RouteOverrides, checkout_or_connect,
 };
 use std::fmt::Write as _;
 
@@ -1344,6 +1344,35 @@ async fn copy_exact<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     Ok(())
 }
 
+/// Copies exactly `n` bytes with independent read and write inactivity
+/// timeouts: an upstream read stall and an upstream write stall are different
+/// events (nginx `proxy_read_timeout`/`proxy_send_timeout`).
+async fn copy_exact_dual<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
+    reader: &mut R,
+    writer: &mut W,
+    mut remaining: u64,
+    read_idle: Duration,
+    write_idle: Duration,
+    counter: &AtomicU64,
+    idle_counter: &AtomicU64,
+) -> Result<(), CopyError> {
+    let mut buf = vec![0u8; READ_BUF];
+    while remaining > 0 {
+        let want = usize::try_from(remaining.min(buf.len() as u64))
+            .expect("the value fits in the destination type");
+        let got = match tokio::time::timeout(read_idle, reader.read(&mut buf[..want])).await {
+            Err(_) => return Err(idle_copy_error(idle_counter)),
+            Ok(Err(_)) => return Err(CopyError::Io),
+            Ok(Ok(0)) => return Err(CopyError::Truncated),
+            Ok(Ok(n)) => n,
+        };
+        write_with_timeout(writer, &buf[..got], write_idle).await?;
+        counter.fetch_add(got as u64, Ordering::Relaxed);
+        remaining -= got as u64;
+    }
+    Ok(())
+}
+
 /// Copies until reader EOF.
 async fn copy_to_eof<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     reader: &mut R,
@@ -1440,7 +1469,17 @@ async fn copy_chunked<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     counter: &AtomicU64,
     idle_counter: &AtomicU64,
 ) -> Result<(), CopyError> {
-    copy_chunked_capped(reader, writer, idle, metrics, counter, idle_counter, None).await
+    copy_chunked_capped(
+        reader,
+        writer,
+        idle,
+        idle,
+        metrics,
+        counter,
+        idle_counter,
+        None,
+    )
+    .await
 }
 
 /// [`copy_chunked`] with an optional payload cap (B-N19).
@@ -1450,10 +1489,12 @@ async fn copy_chunked<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
 /// configured bound: the client gets an explicit 413 and the exchange is
 /// abandoned (earlier chunks may already have reached the backend, so the
 /// connection is never pooled).
+#[allow(clippy::too_many_arguments)] // reader/writer, two timeouts, metrics and cap
 async fn copy_chunked_capped<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     reader: &mut R,
     writer: &mut W,
     idle: Duration,
+    send_idle: Duration,
     metrics: &Metrics,
     counter: &AtomicU64,
     idle_counter: &AtomicU64,
@@ -1470,7 +1511,7 @@ async fn copy_chunked_capped<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
             return Err(CopyError::TooLarge);
         }
         total += size;
-        write_with_timeout(writer, &line, idle).await?;
+        write_with_timeout(writer, &line, send_idle).await?;
         if size == 0 {
             // Trailers: empty or validated as headers; never framing. The
             // shared budget is checked before the line is parsed or written
@@ -1478,7 +1519,7 @@ async fn copy_chunked_capped<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
             loop {
                 let trailer = read_crlf_line(reader, idle, MAX_LINE_BYTES).await?;
                 if trailer == CRLF {
-                    write_with_timeout(writer, CRLF, idle).await?;
+                    write_with_timeout(writer, CRLF, send_idle).await?;
                     return Ok(());
                 }
                 trailers.observe(&trailer)?;
@@ -1490,10 +1531,10 @@ async fn copy_chunked_capped<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
                         reason: "forbidden trailer header",
                     }));
                 }
-                write_with_timeout(writer, &trailer, idle).await?;
+                write_with_timeout(writer, &trailer, send_idle).await?;
             }
         }
-        copy_exact(reader, writer, size, idle, counter, idle_counter).await?;
+        copy_exact(reader, writer, size, send_idle, counter, idle_counter).await?;
         // CRLF after the chunk data.
         let mut crlf = [0u8; 2];
         match tokio::time::timeout(idle, reader.read_exact(&mut crlf)).await {
@@ -1507,7 +1548,7 @@ async fn copy_chunked_capped<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
                 reason: "chunk data without CRLF terminator",
             }));
         }
-        write_with_timeout(writer, CRLF, idle).await?;
+        write_with_timeout(writer, CRLF, send_idle).await?;
     }
 }
 
@@ -2146,6 +2187,27 @@ async fn drain_body<T: AsyncRead + Unpin>(
 /// New request target after a rule rewrite (v0.6 slice 2): the matched
 /// prefix is replaced literally and the query string preserved.
 fn rewrite_target(target: &str, rewrite: &ResolvedRewrite) -> String {
+    if let Some(rewrite) = &rewrite.path_regex_replace {
+        let (path, query) = match target.split_once('?') {
+            Some((path, query)) => (path, Some(query)),
+            None => (target, None),
+        };
+        let path = rewrite.replace(path);
+        return match query {
+            Some(query) => format!("{path}?{query}"),
+            None => path,
+        };
+    }
+    if let Some(replacement) = &rewrite.path_replace {
+        let (path, query) = match target.split_once('?') {
+            Some((_path, query)) => (replacement.as_str(), Some(query)),
+            None => (replacement.as_str(), None),
+        };
+        return match query {
+            Some(query) => format!("{path}?{query}"),
+            None => path.to_owned(),
+        };
+    }
     match &rewrite.path_prefix_rewrite {
         Some(replacement) => {
             let (path, query) = match target.split_once('?') {
@@ -2458,6 +2520,22 @@ fn combine_repeated_lines(lines: &[&[u8]]) -> Vec<Vec<u8>> {
 /// - `Replace`: both headers reflect the real client address only.
 /// - Both: `X-Forwarded-Proto` is the client-facing scheme (a
 ///   single-value header: the client's is replaced, never chained).
+///
+/// Effective client peer after the trusted real-IP policy.
+///
+/// Without a policy, or when the peer is not trusted, the socket peer is
+/// used unchanged.
+fn effective_client_peer(
+    cfg: &crate::proxy::ResolvedListener,
+    peer: SocketAddr,
+    headers: &[(String, String)],
+) -> SocketAddr {
+    match &cfg.real_ip {
+        Some(policy) => SocketAddr::new(policy.client_ip(peer.ip(), headers), peer.port()),
+        None => peer,
+    }
+}
+
 pub(crate) fn apply_forwarded(
     head: &[u8],
     peer: SocketAddr,
@@ -3415,6 +3493,53 @@ struct Http1Ctx<'a> {
     limits: ResolvedLimits,
     head_limits: HeadLimits,
     body_cap: Option<std::num::NonZeroU64>,
+    route_overrides: std::sync::Mutex<RouteOverrides>,
+}
+
+impl Http1Ctx<'_> {
+    fn set_route_overrides(&self, value: RouteOverrides) {
+        match self.route_overrides.lock() {
+            Ok(mut guard) => *guard = value,
+            Err(poisoned) => *poisoned.into_inner() = value,
+        }
+    }
+
+    fn overrides(&self) -> RouteOverrides {
+        match self.route_overrides.lock() {
+            Ok(guard) => *guard,
+            Err(poisoned) => *poisoned.into_inner(),
+        }
+    }
+
+    fn connect_timeout(&self) -> Duration {
+        self.overrides()
+            .connect_timeout
+            .unwrap_or(self.cfg.connect_timeout)
+    }
+
+    fn upstream_read_timeout(&self) -> Duration {
+        self.overrides()
+            .read_timeout
+            .unwrap_or_else(|| self.cfg.upstream_read_timeout())
+    }
+
+    fn upstream_send_timeout(&self) -> Duration {
+        self.overrides()
+            .send_timeout
+            .unwrap_or_else(|| self.cfg.upstream_send_timeout())
+    }
+
+    fn response_head_timeout(&self) -> Duration {
+        self.overrides()
+            .read_timeout
+            .unwrap_or_else(|| self.cfg.upstream_response_head_timeout())
+    }
+
+    fn response_head_bytes(&self) -> usize {
+        self.overrides()
+            .response_head_bytes
+            .unwrap_or(self.limits.response_head_bytes)
+    }
 }
 
 /// Client phase: reads one request head, answering `408`/`431` itself.
@@ -3540,11 +3665,12 @@ where
             BodyFraming::ContentLength(len) => {
                 if mirror.is_some() {
                     let mut tee = MirrorTee::new(&mut *backend_write, mirror::BODY_BUDGET);
-                    let copied = copy_exact(
+                    let copied = copy_exact_dual(
                         from_client,
                         &mut tee,
                         len,
                         h1.cfg.idle_timeout,
+                        h1.upstream_send_timeout(),
                         &h1.metrics.bytes_client_to_backend,
                         &h1.metrics.idle_timeouts,
                     )
@@ -3552,11 +3678,12 @@ where
                     mirror_body = tee.finish();
                     copied
                 } else {
-                    copy_exact(
+                    copy_exact_dual(
                         from_client,
                         &mut *backend_write,
                         len,
                         h1.cfg.idle_timeout,
+                        h1.upstream_send_timeout(),
                         &h1.metrics.bytes_client_to_backend,
                         &h1.metrics.idle_timeouts,
                     )
@@ -3570,6 +3697,7 @@ where
                         from_client,
                         &mut tee,
                         h1.cfg.idle_timeout,
+                        h1.upstream_send_timeout(),
                         &h1.metrics,
                         &h1.metrics.bytes_client_to_backend,
                         &h1.metrics.idle_timeouts,
@@ -3583,6 +3711,7 @@ where
                         from_client,
                         &mut *backend_write,
                         h1.cfg.idle_timeout,
+                        h1.upstream_send_timeout(),
                         &h1.metrics,
                         &h1.metrics.bytes_client_to_backend,
                         &h1.metrics.idle_timeouts,
@@ -3670,10 +3799,11 @@ where
             None => match stream.framing {
                 BodyFraming::None => Ok(()),
                 BodyFraming::ContentLength(len) => {
-                    copy_exact(
+                    copy_exact_dual(
                         &mut from_backend,
                         client_write,
                         len,
+                        h1.upstream_read_timeout(),
                         h1.cfg.idle_timeout,
                         &h1.metrics.bytes_backend_to_client,
                         &h1.metrics.idle_timeouts,
@@ -3737,13 +3867,14 @@ async fn gate_request<CW>(
     decision: &RouteDecision<'_>,
     request: &RequestHead,
     access: &mut Option<crate::access::AccessRecord>,
+    client_ip: std::net::IpAddr,
     head_only: bool,
 ) -> bool
 where
     CW: AsyncWrite + Unpin,
 {
     if let Some(limiter) = decision.rate_limiter()
-        && !limiter.try_acquire(h1.peer.ip())
+        && !limiter.try_acquire(client_ip)
     {
         h1.metrics.rate_limited.fetch_add(1, Ordering::Relaxed);
         if let Some(record) = access.as_mut() {
@@ -3764,7 +3895,7 @@ where
         match crate::auth::check(
             auth,
             request,
-            h1.cfg.connect_timeout,
+            h1.connect_timeout(),
             h1.cfg.server_header_timeout,
         )
         .await
@@ -3887,8 +4018,8 @@ where
                 self.deadline,
                 read_head(
                     &mut source,
-                    self.h1.cfg.server_header_timeout,
-                    self.h1.limits.max_head_bytes,
+                    self.h1.response_head_timeout(),
+                    self.h1.response_head_bytes(),
                 ),
             )
             .await
@@ -4138,7 +4269,7 @@ impl RequestPrepPhase<'_, '_> {
         let rule_headers = self.rule_headers;
         let rewrite = self.rewrite;
         let scheme = self.scheme;
-        let peer = h1.peer;
+        let peer = effective_client_peer(cfg, h1.peer, &request.headers);
         let head_only = self.head_only;
         // WASM request filter (B-I5/B-E4, ADR-0031): proxied requests only,
         // after authentication and before any backend byte is dialed. It
@@ -4780,6 +4911,7 @@ async fn serve_http_inner<CR, CW>(
         limits,
         head_limits,
         body_cap,
+        route_overrides: std::sync::Mutex::new(RouteOverrides::default()),
     };
     let mut client_read = BufReader::new(client_read);
     let mut client_write = client_write;
@@ -4864,6 +4996,10 @@ async fn serve_http_inner<CR, CW>(
             }
         }
         let head_only = request.method == "HEAD";
+        // A trusted real-IP chain replaces the identity used by ACL, rate
+        // limit, affinity, logs and the forwarded headers; the unchecked
+        // socket peer is not used for any decision.
+        let peer = effective_client_peer(cfg, peer, &request.headers);
 
         // Access log (ADR-0020): one record per parsed request. Every terminal
         // path below sets what it knows; dropping the record stamps the
@@ -4903,12 +5039,20 @@ async fn serve_http_inner<CR, CW>(
         // The rule name is kept so the exchange can be attributed to it when
         // the opt-in detail registry is on (CE4).
         let (decision, route_name) = cfg.decide_routed(&facts);
+        let route_overrides = match &decision {
+            RouteDecision::Proxy { overrides, .. } => *overrides,
+            RouteDecision::Redirect { .. } | RouteDecision::Direct { .. } => {
+                RouteOverrides::default()
+            }
+        };
+        h1.set_route_overrides(route_overrides);
         if !gate_request(
             &h1,
             &mut client_write,
             &decision,
             &request,
             &mut access,
+            peer.ip(),
             head_only,
         )
         .await
@@ -4930,10 +5074,13 @@ async fn serve_http_inner<CR, CW>(
                 backend,
                 rewrite,
                 headers,
+                ..
             } => (backend, rewrite, headers),
             RouteDecision::Redirect {
                 status,
                 location,
+                body,
+                content_type,
                 headers,
             } => {
                 // Templates are validated at the config gate; a failure
@@ -4971,8 +5118,8 @@ async fn serve_http_inner<CR, CW>(
                     &mut client_write,
                     status,
                     Some(&location),
-                    None,
-                    "",
+                    Some(content_type),
+                    body,
                     &extra_headers,
                     close,
                 )
@@ -5143,6 +5290,7 @@ async fn serve_http_inner<CR, CW>(
                 &metrics,
                 ctx,
                 affinity_cookie.as_deref(),
+                h1.connect_timeout(),
             )
             .await
             {
@@ -5218,10 +5366,14 @@ async fn serve_http_inner<CR, CW>(
             // `forwarded_head` was built before the dial (rules, forwarded
             // headers, rewrite and plugin, in that order): a plugin rejection or
             // failure never opens a backend connection.
-            if write_with_timeout(&mut backend_write, &forwarded_head, cfg.idle_timeout)
-                .await
-                .is_err()
-                || write_with_timeout(&mut backend_write, HEAD_END, cfg.idle_timeout)
+            if write_with_timeout(
+                &mut backend_write,
+                &forwarded_head,
+                h1.upstream_send_timeout(),
+            )
+            .await
+            .is_err()
+                || write_with_timeout(&mut backend_write, HEAD_END, h1.upstream_send_timeout())
                     .await
                     .is_err()
             {
@@ -5385,7 +5537,7 @@ async fn serve_http_inner<CR, CW>(
                 match (mirror.clone(), mirror_body) {
                     (Some(policy), Some(body)) => mirror::spawn(mirror::MirrorCopy {
                         name: cfg.name.clone(),
-                        connect_timeout: cfg.connect_timeout,
+                        connect_timeout: h1.connect_timeout(),
                         idle_timeout: cfg.idle_timeout,
                         policy,
                         peer,
@@ -6215,6 +6367,7 @@ mod tests {
             &mut reader,
             &mut out,
             Duration::from_secs(1),
+            Duration::from_secs(1),
             &metrics,
             &countered,
             &idle,
@@ -6283,6 +6436,7 @@ mod tests {
         let result = copy_chunked_capped(
             &mut reader,
             &mut out,
+            Duration::from_secs(1),
             Duration::from_secs(1),
             &metrics,
             &counter,

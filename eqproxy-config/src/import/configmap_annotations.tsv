@@ -1,0 +1,197 @@
+# ingress-nginx ConfigMap options registry.
+# Source: kubernetes/ingress-nginx dbb11b92ddb77bee9c35e462479129354c84f939
+# Document: docs/user-guide/nginx-configuration/configmap.md
+# SHA-256: f0bbf0b57bc10fa4549069426fd30b8d55412643831ab5bb646df0de677606de
+# Scope: 192 rows of the Configuration options table (headers and prose excluded).
+access-log-params	revisar	Parámetros de access log no cableados; revisar.
+access-log-path	revisar	Ruta de access log nginx: EQProxy usa `[access_log]`; revisar.
+add-headers	revisar	Cabeceras de respuesta globales: EQProxy las configura por regla; revisar.
+allow-backend-server-header	revisar	Cabecera Server del backend no cableada; revisar.
+allow-cross-namespace-resources	revisar	Política de referencias entre namespaces no modelada; revisar.
+allow-snippet-annotations	rechazada	Habilita snippets NGINX en anotaciones; EQProxy no ejecuta ni traduce snippets. No se emite y el host que los use queda fail-closed.
+annotation-value-word-blocklist	revisar	Blocklist de valores de anotación no modelada; revisar.
+annotations-risk-level	revisar	Nivel de riesgo de anotaciones no modelado; revisar.
+bind-address	revisar	Dirección de bind del controlador no se aplica al importador; revisar.
+block-cidrs	revisar	Bloqueo por CIDR no cableado; revisar.
+block-referers	revisar	Bloqueo por Referer no cableado; revisar.
+block-user-agents	revisar	Bloqueo por User-Agent no cableado; revisar.
+brotli-level	revisar	Nivel Brotli no cableado; revisar.
+brotli-min-length	revisar	Tamaño mínimo Brotli no cableado; revisar.
+brotli-types	revisar	Tipos MIME Brotli no cableados; revisar.
+client-body-buffer-size	revisar	Buffer de body de nginx: no hay campo equivalente; EQProxy usa límites y streaming.
+client-body-timeout	revisar	No hay un campo de timeout de lectura de body equivalente; `idle_timeout` es inactividad por dirección, no la misma fase.
+client-header-buffer-size	revisar	Tamaño de buffer de cabecera nginx: EQProxy tiene `limits.max_head_bytes`, no el mismo control por buffer.
+client-header-timeout	revisar	Hay `listener.client_header_timeout`, pero esta clave se procesa por listener y el importador no la cablea todavía: revise el valor y configúrelo por listener.
+compute-full-forwarded-for	convertida	`real_ip_recursive = true` al activar la cadena; no se inventa confianza.
+custom-http-errors	revisar	Página de error del default backend no legible desde el ConfigMap; añadir `[[listener.*.error_pages]]` con body/file e intercept.
+debug-connections	revisar	Debug de conexiones nginx no modelado; revisar.
+default-type	revisar	Content-Type por defecto no cableado; revisar.
+denylist-source-range	revisar	Lista negra: sin traducción directa; invertir a allowlist a mano.
+disable-access-log	revisar	Desactivación del access log: revisar.
+disable-ipv6	revisar	Desactivación IPv6 no cableada; revisar.
+disable-ipv6-dns	revisar	Desactivación DNS IPv6 no cableada; revisar.
+enable-access-log-for-default-backend	revisar	Log del default backend no cableado; revisar.
+enable-aio-write	revisar	Escritura AIO de nginx no modelada; revisar.
+enable-brotli	revisar	Brotli: EQProxy puede comprimir, pero no hay cableado desde ConfigMap; revisar.
+enable-modsecurity	rechazada	WAF/ModSecurity no implementado en EQProxy; no se emite.
+enable-multi-accept	revisar	Multi-accept nginx no modelado; revisar.
+enable-ocsp	revisar	OCSP no modelado; revisar.
+enable-opentelemetry	revisar	OpenTelemetry no implementado en EQProxy; revisar.
+enable-owasp-modsecurity-crs	rechazada	CRS/ModSecurity no implementado; no se emite.
+enable-real-ip	convertida	Activa la resolución de identidad de `proxy-real-ip-cidr`; sin lista válida no hay confianza.
+enable-serial-reloads	revisar	Recargas seriales no modeladas; revisar.
+enable-syslog	revisar	Syslog no modelado; revisar.
+enable-underscores-in-headers	revisar	Cabeceras con guion bajo: EQProxy sigue HTTP estricto; revisar.
+error-log-level	revisar	Nivel de log nginx: revisar.
+error-log-path	revisar	Ruta de error log: revisar.
+force-ssl-redirect	revisar	Redirección forzada a TLS no cableada; revisar.
+forwarded-for-header	convertida	`listener.real_ip_header` cuando la cadena de confianza está activa.
+forwarded-for-proxy-protocol-header	rechazada	Cabecera de PROXY protocol: sin allowlist de orígenes no se puede confiar; revisar a mano.
+generate-request-id	revisar	Request ID no cableado; revisar.
+geoip2-autoreload-in-minutes	revisar	GeoIP2 no modelado; revisar.
+global-allowed-response-headers	revisar	Allowlist global de cabeceras no cableada; revisar.
+global-auth-cache-duration	revisar	Auth global no traducida; revisar.
+global-auth-cache-key	revisar	Auth global no traducida; revisar.
+global-auth-method	revisar	Auth global no traducida; revisar.
+global-auth-request-redirect	revisar	Auth global no traducida; revisar.
+global-auth-response-headers	revisar	Auth global no traducida; revisar.
+global-auth-signin	revisar	Auth global no traducida; revisar.
+global-auth-signin-redirect-param	revisar	Auth global no traducida; revisar.
+global-auth-snippet	rechazada	Snippet de auth: no se ejecuta ni traduce; rechazado por política.
+global-auth-url	revisar	Auth global no traducida; configurar por listener/regla.
+grpc-buffer-size-kb	revisar	Buffer gRPC no modelado; revisar.
+gzip-disable	revisar	Desactivación gzip no cableada; revisar.
+gzip-level	revisar	Nivel gzip no cableado; revisar.
+gzip-min-length	revisar	Tamaño mínimo gzip no cableado; revisar.
+gzip-types	revisar	Tipos MIME gzip no cableados; revisar.
+hide-headers	revisar	Cabeceras ocultas no cableadas; revisar.
+hsts	revisar	HSTS global: EQProxy puede añadir la cabecera por regla, pero el importador no la emite desde ConfigMap; revisar.
+hsts-include-subdomains	revisar	HSTS includeSubDomains no cableado desde ConfigMap; revisar.
+hsts-max-age	revisar	HSTS max-age no cableado desde ConfigMap; revisar.
+hsts-preload	revisar	HSTS preload no cableado desde ConfigMap; revisar.
+http-access-log-path	revisar	Ruta de access log HTTP: revisar.
+http-redirect-code	revisar	Código de redirect HTTP no cableado; revisar.
+http-snippet	rechazada	Snippet NGINX: EQProxy no lo ejecuta ni traduce; no se copia al TOML.
+http2-max-concurrent-streams	revisar	Límite de streams HTTP/2 no cableado; revisar.
+http2-max-field-size	revisar	Límite HTTP/2 obsoleto; EQProxy tiene límites de cabecera por listener. Revisar.
+http2-max-header-size	revisar	Límite HTTP/2 obsoleto; revisar.
+http2-max-requests	revisar	Límite HTTP/2 obsoleto; revisar.
+ignore-invalid-headers	revisar	Cabeceras inválidas: EQProxy rechaza lo inválido; revisar.
+jaeger-baggage-header	revisar	Jaeger no implementado; revisar.
+jaeger-collector-host	revisar	Jaeger no implementado; revisar.
+jaeger-collector-port	revisar	Jaeger no implementado; revisar.
+jaeger-debug-header	revisar	Jaeger no implementado; revisar.
+jaeger-endpoint	revisar	Jaeger no implementado; revisar.
+jaeger-propagation-format	revisar	Jaeger no implementado; revisar.
+jaeger-sampler-host	revisar	Jaeger no implementado; revisar.
+jaeger-sampler-param	revisar	Jaeger no implementado; revisar.
+jaeger-sampler-port	revisar	Jaeger no implementado; revisar.
+jaeger-sampler-type	revisar	Jaeger no implementado; revisar.
+jaeger-service-name	revisar	Jaeger no implementado; revisar.
+jaeger-trace-baggage-header-prefix	revisar	Jaeger no implementado; revisar.
+jaeger-trace-context-header-name	revisar	Jaeger no implementado; revisar.
+keep-alive	revisar	`listener.idle_timeout` es una aproximación de inactividad; nginx `keep-alive` solo cubre conexiones keepalive. Revise el valor.
+keep-alive-requests	revisar	EQProxy no expone el número de peticiones por conexión keepalive; revisar.
+large-client-header-buffers	revisar	Buffers de cabecera de nginx: EQProxy tiene `limits.max_head_bytes`, pero no el número de buffers; revisar.
+limit-conn-status-code	revisar	Código de connection limit no cableado; revisar.
+limit-conn-zone-variable	revisar	Zona de connection limit nginx: EQProxy tiene `maxconn` por listener; revisar.
+limit-rate	revisar	Límite de tasa no cableado; revisar.
+limit-rate-after	revisar	Límite de tasa tras bytes no cableado; revisar.
+limit-req-status-code	revisar	Código de rate limit no cableado; revisar.
+load-balance	revisar	El importador no aplica el balance global del ConfigMap a los backends generados; revise y fije `balance` por backend.
+location-snippet	rechazada	Snippet NGINX: EQProxy no lo ejecuta ni traduce; no se copia al TOML.
+log-format-escape-json	revisar	Formato de log nginx: revisar.
+log-format-escape-none	revisar	Formato de log nginx: revisar.
+log-format-stream	revisar	Formato de log stream: revisar.
+log-format-upstream	revisar	Formato de log upstream: EQProxy usa `[access_log]`; revisar.
+lua-shared-dicts	no traducida	Opción reconocida del ConfigMap de ingress-nginx sin equivalente directo en EQProxy; se conserva en el informe para revisión manual, no se emite al TOML.
+main-snippet	rechazada	Snippet NGINX global: EQProxy no lo ejecuta ni traduce; no se copia al TOML.
+map-hash-bucket-size	revisar	Tamaño de hash de mapas no modelado; revisar.
+max-worker-connections	revisar	Capacidad de workers nginx no modelada; revisar.
+max-worker-open-files	revisar	Límite de ficheros de workers no modelado; revisar.
+modsecurity-snippet	rechazada	Snippet ModSecurity: EQProxy no ejecuta WAF embebido ni lo traduce.
+nginx-status-ipv4-whitelist	revisar	Allowlist del endpoint de status nginx: EQProxy usa `[admin]`; revisar.
+nginx-status-ipv6-whitelist	revisar	Allowlist IPv6 del status: EQProxy usa `[admin]`; revisar.
+no-auth-locations	revisar	Excepciones de auth global no traducidas; revisar.
+no-tls-redirect-locations	revisar	Excepciones de redirect TLS no cableadas; revisar.
+opentelemetry-config	revisar	OpenTelemetry no implementado; revisar.
+opentelemetry-operation-name	revisar	OpenTelemetry no implementado; revisar.
+opentelemetry-trust-incoming-span	revisar	OpenTelemetry no implementado; revisar.
+otel-max-export-batch-size	revisar	OpenTelemetry no implementado; revisar.
+otel-max-queuesize	revisar	OpenTelemetry no implementado; revisar.
+otel-sampler	revisar	OpenTelemetry no implementado; revisar.
+otel-sampler-parent-based	revisar	OpenTelemetry no implementado; revisar.
+otel-sampler-ratio	revisar	OpenTelemetry no implementado; revisar.
+otel-schedule-delay-millis	revisar	OpenTelemetry no implementado; revisar.
+otel-service-name	revisar	OpenTelemetry no implementado; revisar.
+otlp-collector-host	revisar	OpenTelemetry no implementado; revisar.
+otlp-collector-port	revisar	OpenTelemetry no implementado; revisar.
+proxy-add-original-uri-header	revisar	Cabecera de URI original no cableada; revisar.
+proxy-body-size	convertida	Tamaño válido (`k`/`m`/`g`): `listener.limits.max_body_bytes`. `0` se emite como ilimitado. La anotación por Ingress tiene precedencia sobre este valor global; un tamaño inválido pasa a revisar.
+proxy-buffer-size	convertida	`listener.limits.response_head_bytes`: límite de la cabecera de respuesta del upstream, independiente del límite de cabecera de petición.
+proxy-buffering	revisar	Buffering de respuesta nginx: EQProxy hace streaming; revisar el efecto necesario.
+proxy-buffers-number	revisar	Número de buffers de respuesta nginx: EQProxy no expone el mismo control; revisar.
+proxy-busy-buffers-size	revisar	Buffers ocupados nginx: sin equivalente directo; revisar.
+proxy-connect-timeout	convertida	Duración válida: `listener.connect_timeout`. La anotación por Ingress tiene precedencia; una duración inválida pasa a revisar.
+proxy-cookie-domain	revisar	Reescritura de cookies del upstream no implementada; revisar.
+proxy-cookie-path	revisar	Reescritura de cookies del upstream no implementada; revisar.
+proxy-headers-hash-bucket-size	revisar	Hash de cabeceras de proxy no modelado; revisar.
+proxy-headers-hash-max-size	revisar	Hash de cabeceras de proxy no modelado; revisar.
+proxy-next-upstream	revisar	Política de reintentos nginx: EQProxy tiene `retries`/`retry_non_idempotent`; trasladar a mano.
+proxy-next-upstream-timeout	revisar	Timeout de reintentos no modelado; revisar.
+proxy-next-upstream-tries	revisar	Número de reintentos no modelado; revisar.
+proxy-protocol-header-timeout	no traducida	Opción reconocida del ConfigMap de ingress-nginx sin equivalente directo en EQProxy; se conserva en el informe para revisión manual, no se emite al TOML.
+proxy-read-timeout	convertida	`listener.backend_read_timeout`: pausa entre lecturas del upstream (cabecera y cuerpo); la anotación por Ingress tiene precedencia.
+proxy-real-ip-cidr	convertida	`listener.real_ip_cidrs` + `real_ip_recursive`: solo peers de confianza; requiere `enable-real-ip` y valida IPv4/IPv6. Una lista amplia se acepta solo si es explícita y se advierte del riesgo.
+proxy-redirect-from	revisar	Reescritura de redirects no implementada; revisar.
+proxy-request-buffering	revisar	Buffering de petición nginx: EQProxy no expone este control; revisar.
+proxy-send-timeout	convertida	`listener.backend_send_timeout`: pausa entre escrituras al upstream; la anotación por Ingress tiene precedencia.
+proxy-set-headers	revisar	Cabeceras adicionales al upstream: usar `set_headers` por regla; revisar.
+proxy-ssl-location-only	revisar	TLS al backend por localización no cableado; revisar.
+proxy-stream-next-upstream	revisar	Opciones de stream no traducidas; revisar.
+proxy-stream-next-upstream-timeout	revisar	Opciones de stream no traducidas; revisar.
+proxy-stream-next-upstream-tries	revisar	Opciones de stream no traducidas; revisar.
+proxy-stream-responses	revisar	Opciones de stream no traducidas; revisar.
+proxy-stream-timeout	revisar	Opciones de stream no se traducen a un listener HTTP; revisar.
+relative-redirects	revisar	Redirects relativos no cableados; revisar.
+retry-non-idempotent	revisar	Reintentos no idempotentes: EQProxy tiene `retry_non_idempotent` por backend; revisar.
+reuse-port	revisar	reuse-port nginx no modelado; revisar.
+server-name-hash-bucket-size	revisar	Hash de server_name no modelado; revisar.
+server-name-hash-max-size	revisar	Hash de server_name no modelado; revisar.
+server-snippet	rechazada	Snippet NGINX: EQProxy no lo ejecuta ni traduce; no se copia al TOML.
+server-tokens	revisar	Cabecera Server no cableada; revisar.
+service-upstream	revisar	Uso del DNS del Service: el importador ya usa DNS cuando faltan Endpoints; revisar el caso concreto.
+skip-access-log-urls	revisar	Exclusión de URLs del access log no cableada; revisar.
+ssl-buffer-size	revisar	Buffer TLS no modelado; revisar.
+ssl-ciphers	revisar	Las cipher suites las gestiona rustls/aws-lc-rs; no hay traducción por ConfigMap.
+ssl-dh-param	revisar	DH params no aplican a rustls; revisar.
+ssl-ecdh-curve	revisar	Curva ECDH no configurable desde el importador; revisar.
+ssl-protocols	revisar	EQProxy fija TLS modernos y el certificado se monta a mano; `[listener.*.tls].min_version/max_version` se revisa, no se automatiza desde el ConfigMap.
+ssl-redirect	revisar	Redirección a TLS no cableada desde ConfigMap; revisar.
+ssl-reject-handshake	revisar	Rechazo de handshake TLS no modelado; revisar.
+ssl-session-cache	revisar	EQProxy no expone la caché de sesiones TLS por ConfigMap; revisar.
+ssl-session-cache-size	revisar	Tamaño de caché TLS no modelado; revisar.
+ssl-session-ticket-key	revisar	Clave de tickets TLS sensible y no modelada; no se copia.
+ssl-session-tickets	revisar	Tickets TLS no modelados; revisar.
+ssl-session-timeout	revisar	Timeout de sesión TLS no modelado; revisar.
+stream-access-log-path	revisar	Ruta de access log stream: revisar.
+stream-snippet	rechazada	Snippet NGINX de stream: EQProxy no lo ejecuta ni traduce; no se copia al TOML.
+strict-validate-path-type	revisar	Validación estricta de pathType no modelada; revisar.
+syslog-host	revisar	Syslog no modelado; revisar.
+syslog-port	revisar	Syslog no modelado; revisar.
+upstream-keepalive-connections	revisar	EQProxy usa un pool fijo de 64 conexiones idle por servidor; no se ajusta desde ConfigMap.
+upstream-keepalive-requests	revisar	Pool keepalive fijo; revisar.
+upstream-keepalive-time	revisar	Pool keepalive fijo; revisar.
+upstream-keepalive-timeout	revisar	Pool keepalive fijo; revisar.
+use-forwarded-headers	convertida	`listener.forwarded_headers = "replace"` solo con `enable-real-ip` + `proxy-real-ip-cidr`; sin lista no se reenvía identidad no confiable.
+use-geoip	revisar	GeoIP no modelado; revisar.
+use-geoip2	revisar	GeoIP2 no modelado; revisar.
+use-gzip	revisar	Compresión gzip: EQProxy puede comprimir por listener, pero el importador no la activa desde ConfigMap; revisar.
+use-http2	revisar	HTTP/2 se configura por listener/TLS, no desde ConfigMap; revisar.
+use-proxy-protocol	rechazada	PROXY protocol no se activa desde una clave sin allowlist de orígenes confiables: hacerlo permitiría suplantación. Se revisa y se configura manualmente con `[listener.*].proxy_receive` + `proxy_allow`.
+variables-hash-bucket-size	revisar	Hash de variables no modelado; revisar.
+variables-hash-max-size	revisar	Hash de variables no modelado; revisar.
+whitelist-source-range	revisar	Lista de CIDR: EQProxy tiene reglas `ip`, pero el importador no la aplica desde ConfigMap; revisar.
+worker-cpu-affinity	revisar	Afinidad de CPU no modelada; revisar.
+worker-processes	revisar	Número de workers no modelado; revisar.
+worker-shutdown-timeout	revisar	Shutdown de workers no modelado; revisar.

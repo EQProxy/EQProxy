@@ -1,0 +1,27 @@
+== after 2026-12-13T21:04:01Z ==
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/vda3       503G  155G  328G  33% /
+Filesystem       Inodes   IUsed    IFree IUse% Mounted on
+/dev/vda3      33488896 2341919 31146977    7% /
+== eqproxy ==
+340574 /opt/eqproxy-test/bin/eqproxy run --config /opt/eqproxy-prod/eqproxy.toml
+383118 /root/eqproxy-trf/target/release/eqproxy run --config /tmp/stick-ne73zsbh/eq.toml --metrics-interval 1h
+395169 /root/eqproxy-trf/target/release/eqproxy run --config /tmp/stick-iys28cj1/eq.toml --metrics-interval 1h
+395490 /root/eqproxy-trf/target/release/eqproxy run --config /tmp/stick-vvzfd_p4/eq.toml --metrics-interval 1h
+396083 /root/eqproxy-trf/target/release/eqproxy run --config /tmp/stick-rqvt5c3d/eq.toml --metrics-interval 1h
+397288 /root/eqproxy-trf/target/release/eqproxy run --config /tmp/stick-jbg5yo07/eq.toml --metrics-interval 1h
+== failed ==
+● apache2.service            loaded failed failed The Apache HTTP Server
+● apt-daily.service          loaded failed failed Daily apt download activities
+● exyonq-healthcheck.service loaded failed failed ExyonQ and PHP-FPM healthcheck
+● mariadb.service            loaded failed failed MariaDB 10.11.14 database server
+== docker ==
+TYPE            TOTAL     ACTIVE    SIZE      RECLAIMABLE
+Images          47        3         15.47GB   12.14GB (78%)
+Containers      4         4         3.469MB   0B (0%)
+Local Volumes   21        1         9.024GB   4.366GB (48%)
+Build Cache     167       53        8.675GB   0B
+== tools ==
+cargo 1.100.0 (3acc79c0c 2026-11-05)
+cargo 1.100.0-nightly (3c0b53475 2026-09-04)
+cargo-fuzz 0.13.2

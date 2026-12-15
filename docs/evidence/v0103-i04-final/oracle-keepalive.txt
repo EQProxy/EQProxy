@@ -1,0 +1,6 @@
+CFG /tmp/tmpb45d61yc.toml
+{
+  "same_connection_fast_ok": "HTTP/1.1 200 OK",
+  "same_connection_slow_big": "HTTP/1.1 200 OK",
+  "same_connection_fast_big": "HTTP/1.1 502 bad gateway"
+}

@@ -1,0 +1,25 @@
+# Generado por `eqproxy config import`.
+# Revise el informe de conversión antes de usarlo en producción.
+schema_version = 1
+
+[backend.normal_8080]
+server = "normal.edge.svc.cluster.local:8080"
+
+[backend.tcp-app_9000]
+server = "tcp-app.default.svc.cluster.local:9000"
+
+[listener.ingress_0_0_0_0_80]
+listen = "0.0.0.0:80"
+mode = "http"
+backend = "normal_8080"
+
+[[listener.ingress_0_0_0_0_80.rules]]
+name = "normal.example.test/"
+use_backend = "normal_8080"
+path_prefix = "/"
+host = "normal.example.test"
+
+[listener.tcp_9000]
+listen = "0.0.0.0:9000"
+mode = "tcp"
+backend = "tcp-app_9000"

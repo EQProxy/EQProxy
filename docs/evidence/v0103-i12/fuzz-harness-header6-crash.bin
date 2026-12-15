@@ -1,0 +1,7 @@
+¥piVersion: networking.k8s.io/v1
+kind: Ingress
+metss.kubernetes.io/rewrite-tcrget: "/v2/$1/$2"
+spec:
+  rules:
+    - host: regex.example.test
+      http: {paths: [{path: /api/(.*)/(.*), pathType: Prefix, backend: {service: {name: api, port: {number: 74}}}}]}

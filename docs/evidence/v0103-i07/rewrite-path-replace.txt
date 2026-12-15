@@ -1,0 +1,15 @@
+# rewrite-target fix — whole-path replacement
+# Input Ingress: path /api Prefix, rewrite-target /v2
+# Imported rule:
+[[listener.ingress_0_0_0_0_80.rules]]
+name = "shared.example.com/api"
+use_backend = "web_8080"
+path_prefix = "/api"
+host = "shared.example.com"
+rewrite = { path_replace = "/v2" }
+
+# Real local backend observed request line:
+# GET /api/users?x=1  -> upstream: GET /v2?x=1 HTTP/1.1
+# (before fix EQProxy sent /v2/users?x=1; ingress-nginx 1.13.3 sent /v2?x=1)
+
+Binary: 3ffeb42dc30d23728ce9666db81e08949f5714ae31e454fc5f1e3d82d47b6c08 (macOS arm64 release)

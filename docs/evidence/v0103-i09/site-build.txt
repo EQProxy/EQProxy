@@ -1,0 +1,6 @@
+Source: /Volumes/Lexar/Cursor/Web ExyonQ/site/docs/eqproxy/migration/04-ingress-nginx.md
+Command: python3 site/tools/build-docs.py
+Output: 40 pages in .../site/dist-docs
+Generated: site/dist-docs/eqproxy.dev/migration/ingress-nginx/index.html:208
+  <blockquote><p><strong>EQProxy is not a Kubernetes controller.</strong> ...
+Deployment: NOT PUBLISHED (live eqproxy.dev still shows the previous page).

@@ -1,0 +1,115 @@
+{
+  "cases": [
+    {
+      "case": "rewrite_query",
+      "host": "app.i07.test",
+      "path": "/api?x=1",
+      "ingress_nginx": {
+        "status": 200,
+        "location": null,
+        "x_backend": "api",
+        "content_type": "application/octet-stream",
+        "body": "backend=api path=/v2?x=1\n",
+        "body_sha256": "445be5b66c8f1998b69654ab381fe9f2535d637b91a26c39ebe304292c9cca1a"
+      },
+      "eqproxy": {
+        "status": 200,
+        "location": null,
+        "x_backend": "api",
+        "content_type": "application/octet-stream",
+        "body": "backend=api path=/v2?x=1\n",
+        "body_sha256": "445be5b66c8f1998b69654ab381fe9f2535d637b91a26c39ebe304292c9cca1a"
+      },
+      "equal": true
+    },
+    {
+      "case": "rewrite_exact",
+      "host": "app.i07.test",
+      "path": "/api",
+      "ingress_nginx": {
+        "status": 200,
+        "location": null,
+        "x_backend": "api",
+        "content_type": "application/octet-stream",
+        "body": "backend=api path=/v2\n",
+        "body_sha256": "20ea47367f99a93d013f17dbfefcebbe920729721d3b376da89f409301008612"
+      },
+      "eqproxy": {
+        "status": 200,
+        "location": null,
+        "x_backend": "api",
+        "content_type": "application/octet-stream",
+        "body": "backend=api path=/v2\n",
+        "body_sha256": "20ea47367f99a93d013f17dbfefcebbe920729721d3b376da89f409301008612"
+      },
+      "equal": true
+    },
+    {
+      "case": "health_default",
+      "host": "app.i07.test",
+      "path": "/health",
+      "ingress_nginx": {
+        "status": 200,
+        "location": null,
+        "x_backend": "default",
+        "content_type": "application/octet-stream",
+        "body": "backend=default path=/health\n",
+        "body_sha256": "e9400fcba163b2338c35566710be90cab6c82186c358a020b2119c170180ceb9"
+      },
+      "eqproxy": {
+        "status": 200,
+        "location": null,
+        "x_backend": "default",
+        "content_type": "application/octet-stream",
+        "body": "backend=default path=/health\n",
+        "body_sha256": "e9400fcba163b2338c35566710be90cab6c82186c358a020b2119c170180ceb9"
+      },
+      "equal": true
+    },
+    {
+      "case": "redirect_permanent",
+      "host": "other.i07.test",
+      "path": "/anything?q=2",
+      "ingress_nginx": {
+        "status": 301,
+        "location": "https://example.test/target",
+        "x_backend": null,
+        "content_type": "text/html",
+        "body": "<html>\r\n<head><title>301 Moved Permanently</title></head>\r\n<body>\r\n<center><h1>301 Moved Permanently</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n",
+        "body_sha256": "9e17cb15dd75bbbd5dbb984eda674863c3b10ab72613cf8a39a00c3e11a8492a"
+      },
+      "eqproxy": {
+        "status": 301,
+        "location": "https://example.test/target",
+        "x_backend": null,
+        "content_type": "text/plain",
+        "body": "",
+        "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "equal": false
+    },
+    {
+      "case": "unknown_host_default",
+      "host": "missing.i07.test",
+      "path": "/unknown",
+      "ingress_nginx": {
+        "status": 200,
+        "location": null,
+        "x_backend": "default",
+        "content_type": "application/octet-stream",
+        "body": "backend=default path=/unknown\n",
+        "body_sha256": "ef5242a0c2b16e013f9d33cde12add6920ae5c69e45d44db97d00a9a52d884b0"
+      },
+      "eqproxy": {
+        "status": 200,
+        "location": null,
+        "x_backend": "default",
+        "content_type": "application/octet-stream",
+        "body": "backend=default path=/unknown\n",
+        "body_sha256": "ef5242a0c2b16e013f9d33cde12add6920ae5c69e45d44db97d00a9a52d884b0"
+      },
+      "equal": true
+    }
+  ],
+  "all_equal": false
+}

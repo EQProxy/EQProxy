@@ -1,0 +1,11 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: badregex
+  annotations:
+    nginx.ingress.kubernetes.io/use-regex: "true"
+    nginx.ingress.kubernetes.io/rewrite-target: "/x/$9"
+spec:
+  rules:
+    - host: badregex.example.test
+      http: {paths: [{path: "(?P<broken", pathType: Prefix, backend: {service: {name: web, port: {number: 80}}}}]}

@@ -199,8 +199,8 @@ enum ConfigCommand {
     /// Converts a reference-proxy configuration (Phase 8, CE6/Q9/CE8):
     /// nginx, `HAProxy`, ingress-nginx, Envoy or Caddy → eqproxy.toml plus a report
     /// that classifies every source directive. Exit 0 = clean conversion,
-    /// 2 = converted with rejected or degraded directives (read the report),
-    /// 1 = the source could not be read or produced an invalid configuration
+    /// 2 = report written with rejected/degraded directives (the TOML may be
+    /// omitted when no usable object remains), 1 = input/execution error
     Import {
         /// Source dialect; omit to detect it from the file
         #[arg(
@@ -233,6 +233,11 @@ enum ConfigCommand {
         /// Dynamic file for `@file` references (with `--from traefik-labels`)
         #[arg(long, value_name = "FILE")]
         file: Option<PathBuf>,
+        /// Optional ingress-nginx controller log/events supplied by the
+        /// operator. Used only to attach contextual evidence to a snippet
+        /// diagnostic; it is never required and no cluster is contacted.
+        #[arg(long, value_name = "FILE")]
+        controller_log: Option<PathBuf>,
     },
 }
 
@@ -295,6 +300,7 @@ async fn config_command(command: ConfigCommand) -> u8 {
             static_config,
             labels,
             file,
+            controller_log,
         } => import(
             from.as_deref(),
             &input,
@@ -304,6 +310,7 @@ async fn config_command(command: ConfigCommand) -> u8 {
             static_config.as_deref(),
             labels.as_deref(),
             file.as_deref(),
+            controller_log.as_deref(),
         ),
     }
 }
@@ -1297,6 +1304,7 @@ fn import(
     static_path: Option<&Path>,
     labels_path: Option<&Path>,
     file_path: Option<&Path>,
+    controller_log: Option<&Path>,
 ) -> u8 {
     let text = match std::fs::read_to_string(input) {
         Ok(text) => text,
@@ -1319,6 +1327,13 @@ fn import(
         (_, text) => text,
     };
     let file_text = match (file_path, read_optional(file_path, "dynamic file")) {
+        (Some(_), None) => return 1,
+        (_, text) => text,
+    };
+    let controller_evidence = match (
+        controller_log,
+        read_optional(controller_log, "controller log"),
+    ) {
         (Some(_), None) => return 1,
         (_, text) => text,
     };
@@ -1352,11 +1367,16 @@ fn import(
         eprintln!("error: --include-root only applies to nginx configurations");
         return 1;
     }
+    if controller_evidence.is_some() && source != eqproxy_config::import::Source::Ingress {
+        eprintln!("error: --controller-log only applies to ingress-nginx configurations");
+        return 1;
+    }
     let options = eqproxy_config::import::ImportOptions {
         include_root,
         traefik_static: static_text.as_deref(),
         traefik_docker: labels_text.as_deref(),
         traefik_file: file_text.as_deref(),
+        controller_evidence: controller_evidence.as_deref(),
     };
     let (outcome, degraded) =
         match eqproxy_config::import::convert_with_options_and_degraded(source, &text, options) {
@@ -1367,7 +1387,17 @@ fn import(
                     input.display(),
                     source.as_str()
                 );
-                return 1;
+                if let Some(report) = &err.report {
+                    match report_path {
+                        Some(path) => {
+                            if let Err(e) = atomic_write(path, report.as_bytes()) {
+                                eprintln!("error: cannot write {}: {e}", path.display());
+                            }
+                        }
+                        None => print!("{report}"),
+                    }
+                }
+                return if err.rejected_only { 2 } else { 1 };
             }
         };
     let report = eqproxy_config::import::report_with_paths(
@@ -2150,7 +2180,9 @@ fn action_summary(action: &eqproxy_net::RouteAction, host: &str, req_path: &str)
             };
             format!("split [{}] ({selection})", parts.join(", "))
         }
-        eqproxy_net::RouteAction::Redirect { status, location } => {
+        eqproxy_net::RouteAction::Redirect {
+            status, location, ..
+        } => {
             let rendered = eqproxy_core::rules::render_location(location, host, req_path)
                 .unwrap_or_else(|why| format!("(invalid template: {why})"));
             format!("redirect {status} -> {rendered:?}")
@@ -3444,12 +3476,30 @@ fn resolve_with(
                 })?;
                 // The rewrite applies to the forwarded request on both
                 // forwarding actions (`use_backend` and `split`).
-                let rewrite = || {
-                    rule.rewrite.as_ref().map(|rewrite| eqproxy_net::ResolvedRewrite {
+                let rewrite = || -> Result<Option<eqproxy_net::ResolvedRewrite>, String> {
+                    let Some(rewrite) = rule.rewrite.as_ref() else {
+                        return Ok(None);
+                    };
+                    let path_regex_replace = if let Some(template) = &rewrite.path_regex_replace {
+                        let pattern = rule.path_regex.as_deref().ok_or_else(|| {
+                            format!(
+                                "listener.{name}.rules[{i}].rewrite.path_regex_replace needs path_regex"
+                            )
+                        })?;
+                        Some(
+                            eqproxy_core::expectation::RegexReplacement::parse(pattern, template)
+                                .map_err(|why| format!("listener.{name}.rules[{i}]: {why}"))?,
+                        )
+                    } else {
+                        None
+                    };
+                    Ok(Some(eqproxy_net::ResolvedRewrite {
                         matched_prefix: rule.path_prefix.clone().unwrap_or_default(),
                         path_prefix_rewrite: rewrite.path_prefix_rewrite.clone(),
+                        path_replace: rewrite.path_replace.clone(),
+                        path_regex_replace,
                         host_rewrite: rewrite.host_rewrite.clone(),
-                    })
+                    }))
                 };
                 let action = if let Some(backend_name) = &rule.use_backend {
                     let target = backends.get(backend_name).ok_or_else(|| {
@@ -3459,7 +3509,7 @@ fn resolve_with(
                     })?;
                     eqproxy_net::RouteAction::Backend {
                         backend: Arc::clone(target),
-                        rewrite: rewrite(),
+                        rewrite: rewrite()?,
                     }
                 } else if let Some(targets) = &rule.split {
                     // Weighted traffic split (B-I11): one SWRR state for
@@ -3481,7 +3531,7 @@ fn resolve_with(
                         .collect::<Result<Vec<_>, String>>()?;
                     eqproxy_net::RouteAction::Split {
                         targets: Arc::new(eqproxy_net::SplitTargets::new(resolved)),
-                        rewrite: rewrite(),
+                        rewrite: rewrite()?,
                         hash: rule
                             .hash_policy
                             .as_ref()
@@ -3498,6 +3548,11 @@ fn resolve_with(
                     eqproxy_net::RouteAction::Redirect {
                         status: redirect.status.unwrap_or(301),
                         location: redirect.location.clone(),
+                        body: redirect.body.clone().unwrap_or_default(),
+                        content_type: redirect
+                            .content_type
+                            .clone()
+                            .unwrap_or_else(|| "text/plain".to_owned()),
                     }
                 } else if let Some(direct) = &rule.direct_response {
                     eqproxy_net::RouteAction::Direct {
@@ -3607,6 +3662,12 @@ fn resolve_with(
                     rule: compiled,
                     action,
                     headers,
+                    overrides: eqproxy_net::RouteOverrides {
+                        connect_timeout: rule.connect_timeout,
+                        read_timeout: rule.backend_read_timeout,
+                        send_timeout: rule.backend_send_timeout,
+                        response_head_bytes: rule.response_head_bytes,
+                    },
                 });
             }
             resolved = resolved.with_routes(routes).with_maps(Arc::clone(&maps));
@@ -3626,7 +3687,12 @@ fn resolve_with(
                 max_headers: listener.limits.max_headers,
                 max_body_bytes: listener.limits.max_body_bytes,
                 stream_buffer_bytes: listener.limits.stream_buffer_bytes,
+                response_head_bytes: listener.limits.response_head_bytes,
             });
+            resolved = resolved.with_backend_timeouts(
+                listener.backend_read_timeout,
+                listener.backend_send_timeout,
+            );
             // WASM request filter (B-I5/B-E4, ADR-0031): compiled here, so a
             // bad module rejects the snapshot (check/apply) instead of
             // failing per request. Relative paths resolve from the config
@@ -3687,6 +3753,19 @@ fn resolve_with(
                     eqproxy_net::proxy::ForwardedMode::Replace
                 }
             });
+            if !listener.real_ip_cidrs.is_empty() {
+                let trusted = eqproxy_core::expectation::IpAllowlist::parse(&listener.real_ip_cidrs)
+                    .map_err(|why| format!("listener.{name}.real_ip_cidrs: {why}"))?;
+                let header = listener
+                    .real_ip_header
+                    .clone()
+                    .unwrap_or_else(|| "X-Forwarded-For".to_owned());
+                resolved = resolved.with_real_ip(eqproxy_net::proxy::RealIpPolicy {
+                    header,
+                    trusted,
+                    recursive: listener.real_ip_recursive,
+                });
+            }
             // Response compression (B-N6/H6): validated here so the runtime
             // receives exactly the grammar the gate accepted.
             if listener.compression.gzip || listener.compression.brotli {

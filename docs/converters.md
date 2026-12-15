@@ -11,8 +11,50 @@ reparte esas líneas en cuatro columnas.
 | con aviso | `Info` / `Review` | no bloquea el arranque: la directiva no afecta al TOML (`Info`) o su traducción es aproximada y hay que leerla antes de cambiar (`Review`). |
 | rechazadas | `Gap` / `Rejected` | EQProxy no tiene equivalente (`Gap`) o el valor no se puede traducir tal cual (`Rejected`). |
 
-«Con degradación» y «con aviso» forman juntas la columna **revisar**: las cuatro
-columnas de clasificación de la cabecera suman las directivas clasificadas.
+«Con degradación» y «con aviso» forman juntas la columna **revisar**: las
+categorías exclusivas de la cabecera —convertidas, revisadas, rechazadas e
+ignoradas— suman exactamente las **directivas leídas**.
+
+### Qué cuenta la cabecera (I-12)
+
+Una **ocurrencia** es una directiva identificada por su **recurso/contexto y su
+clave**: `Ingress <namespace>/<nombre>` más la anotación, o el nombre del
+ConfigMap más la clave. La misma anotación en dos Ingress o namespaces cuenta
+dos veces; la misma clave en un Ingress y en el ConfigMap cuenta dos veces. Una
+ocurrencia con varias notas o diagnósticos cuenta **una vez**, con el veredicto
+más severo (`Rejected` > `Gap` > `Degraded` > `Review` > `Info` > `Done`); las
+notas adicionales se conservan en el detalle y no engordan el total.
+
+- **Convertidas:** la ocurrencia es `Done` y no tiene un diagnóstico más severo.
+- **Revisadas:** `Info`, `Review` o `Degraded` como veredicto primario; la
+  cabecera separa el subtotal `Degraded`.
+- **Rechazadas:** `Gap` o `Rejected`; el valor no tiene equivalente o no se
+  puede traducir. Una regla omitida por un snippet/regex cuenta como ocurrencia
+  revisada/rechazada según su nota, y no se inventa una conversión.
+- **Ignoradas:** reservada para una decisión explícita del importador; hoy vale
+  **0** y se imprime para que la suma nunca pierda una fila.
+- **Claves desconocidas** se revisan, no se convierten. **YAML inválido o un
+  error de entrada** no producen un total inventado: si el parser no identificó
+  directivas, la cabecera declara `0` y el CLI termina con el código de error
+  normal. Una entrada solo rechazada conserva su informe y no escribe TOML
+  (exit 2).
+
+La cabecera imprime además **notas/diagnósticos emitidos**, que puede ser mayor
+que las directivas leídas, y la identidad de la suma:
+
+```text
+- Directivas leídas: **9** · clasificadas: **9** — convertidas **4** · con degradación **0** · con aviso **4** · rechazadas **1** · ignoradas **0**
+- Notas/diagnósticos emitidos: **9** (varias notas de una misma directiva no se suman a las leídas)
+- Tiempo del informe: **0.066 ms** (reloj monotónico: desde el inicio de `render` hasta justo antes de sustituir esta cifra; no incluye parseo, validación, TOML, sustitución de rutas ni escritura)
+- Suma de categorías: **9** = leídas **9** (convertidas + revisadas + rechazadas + ignoradas)
+```
+
+El tiempo usa un reloj monotónico y se mide **solo** la construcción del
+contenido del informe: empieza al entrar en el renderer y termina justo antes de
+sustituir su propio valor. No incluye la lectura del fichero, el parseo del
+origen, la generación/validación del TOML, la sustitución de rutas de entrada y
+salida ni la escritura a disco. No es una duración de la importación completa ni
+del tráfico.
 
 ## Qué se considera una degradación
 
@@ -178,14 +220,22 @@ import: nginx.conf (nginx) → eqproxy.toml: 4 converted, 1 degraded (proxy_ssl_
 ## Códigos de salida
 
 - `0`: conversión limpia: ninguna directiva rechazada y **ninguna degradada**.
-- `2`: el fichero de origen es válido y el TOML se escribe, pero hay directivas
-  rechazadas o degradadas; el resumen y el informe las nombran y la
+- `2`: el fichero de origen es válido y el informe se escribe, pero hay
+  directivas rechazadas o degradadas; el resumen y el informe las nombran y la
   configuración **no es equivalente** (en el caso degradado, no lo es en
-  seguridad) sin resolverlas o aceptarlas por escrito. Es el mismo código para
-  los dos casos porque la acción del operador es la misma: leer el informe antes
-  de cambiar; el resumen distingue cuál de los dos motivó la salida.
-- `1`: no se escribió nada (entrada ilegible, sintaxis inválida o la salida no
-  valida con el propio parser de EQProxy).
+  seguridad) sin resolverlas o aceptarlas por escrito. Se escribe TOML solo si
+  queda algún objeto independiente utilizable; si todos los objetos se
+  rechazan, el informe se escribe y **no** se escribe TOML. Es el mismo código
+  para los dos casos porque la acción del operador es la misma: leer el informe
+  antes de cambiar.
+- `1`: error de entrada o de ejecución (entrada ilegible, sintaxis inválida o la
+  salida no valida con el propio parser de EQProxy).
+
+Los diagnósticos de snippets incluyen línea y fragmento redactado: el informe
+es datos de configuración y debe protegerse como tal. `--controller-log <fichero>`
+es opcional y solo para ingress-nginx: asocia una línea que contenga el
+`namespace/nombre` y la clave completa con ese diagnóstico; no contacta el
+clúster, no es obligatorio y no convierte la línea en prueba de la causa.
 
 ## Qué cubre la conversión
 

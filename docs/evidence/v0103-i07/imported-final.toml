@@ -1,0 +1,64 @@
+# Generado por `eqproxy config import`.
+# Revise el informe de conversión antes de usarlo en producción.
+schema_version = 1
+
+[backend.api_8080]
+server = "api.i07.svc.cluster.local:8080"
+
+[backend.api_8080_2]
+server = "api.i07.svc.cluster.local:8080"
+
+[backend.api_8080_3]
+server = "api.i07.svc.cluster.local:8080"
+
+[backend.api_8080_4]
+server = "api.i07.svc.cluster.local:8080"
+
+[backend.default_8080]
+server = "default.i07.svc.cluster.local:8080"
+
+[backend.default_8080_2]
+server = "default.i07.svc.cluster.local:8080"
+
+[listener.ingress_0_0_0_0_80]
+listen = "0.0.0.0:80"
+mode = "http"
+backend = "api_8080_3"
+
+[[listener.ingress_0_0_0_0_80.rules]]
+name = "app.i07.test/api/users"
+use_backend = "default_8080"
+path_prefix = "/api/users"
+host = "app.i07.test"
+
+[[listener.ingress_0_0_0_0_80.rules]]
+name = "app.i07.test/health"
+use_backend = "default_8080_2"
+path_prefix = "/health"
+host = "app.i07.test"
+
+[[listener.ingress_0_0_0_0_80.rules]]
+name = "app.i07.test/api"
+use_backend = "api_8080_2"
+path_prefix = "/api"
+host = "app.i07.test"
+rewrite = { path_replace = "/v2" }
+
+[[listener.ingress_0_0_0_0_80.rules]]
+name = "capture.i07.test/api(/|$)(.*)"
+use_backend = "api_8080"
+path_regex = "(?i)/api(/|$)(.*)"
+host = "capture.i07.test"
+rewrite = { path_regex_replace = "/$2" }
+
+[[listener.ingress_0_0_0_0_80.rules]]
+name = "independent.i07.test/"
+use_backend = "api_8080_3"
+path_prefix = "/"
+host = "independent.i07.test"
+
+[[listener.ingress_0_0_0_0_80.rules]]
+name = "other.i07.test/"
+path_prefix = "/"
+host = "other.i07.test"
+redirect = { status = 301, location = "https://example.test/target", body = "<html>\r\n<head><title>301 Moved Permanently</title></head>\r\n<body>\r\n<center><h1>301 Moved Permanently</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n", content_type = "text/html" }

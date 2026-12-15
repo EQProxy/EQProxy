@@ -1,0 +1,29 @@
+Candidate images built from the 0.10.3 working tree on the native hosts.
+Not pushed to GHCR or Docker Hub. Local registry on the maintainer Mac:
+localhost:5001/exyonq/eqproxy:0.10.3-candidate
+
+linux/amd64 (Netcup, docker 29.6.1):
+  local image ID: sha256:bf75b77c4e8e8d275f61bb1b628170e6a3549e83beb6547faa5ceda2fecf052a
+  size: 22800433 bytes
+  image binary SHA-256: 8ea26c91453900540bd89b3f55d52b3229e25cfcf7ca15149a2e9d25257036d1
+  image tar SHA-256: b0fe79288ad3e9fed436cfc73c9f44578dc9dfb3e58a47badaf9a4ad3b122f5d
+  local manifest digest: sha256:34dc4155f5eb98bdc317160609ff50a535db01975e957c71d78cb719cf4df363
+
+linux/arm64 (Oracle, docker 29.1.3):
+  local image ID: sha256:6aefdb1929a4396f3364c7824ca2e6123371d8add8372655f17ab6b944546fc4
+  size: 20641908 bytes
+  image binary SHA-256: a770555dce6c6dc169c58b8e7afc62d17549973c0a7ff815189e757b97aaac5d
+  image tar SHA-256: c19a20be9b0d60bd73a51406f1454f3cb5710cf75b8745e6f7969d67d836a3fa
+  local manifest digest: sha256:5df616ebb0f93012ac96d93e688e1b50753fdb4d3ecf68553d3ea90ada950038
+
+Local multiarch candidate index (OCI image index):
+  ref: localhost:5001/exyonq/eqproxy:0.10.3-candidate
+  digest: sha256:ecbd119db862593543a906825a7d80005a73808f4652240a4c2f52834a647be9
+  platforms: linux/amd64, linux/arm64
+  published: NO
+
+Labels on both image configs:
+  org.opencontainers.image.version=0.10.3
+  org.opencontainers.image.revision=worktree-c42c80b8ec895e7a6097a2b97e6f5cf25812dc64e92e2376a3c166c7a9fab789
+  org.opencontainers.image.created=2026-12-15T18:20:00Z
+  org.opencontainers.image.base.digest=sha256:2e22ccbdda930c47e6b315a6a41a7480c595fc0a0ddfadda0fad58b1edb86e54

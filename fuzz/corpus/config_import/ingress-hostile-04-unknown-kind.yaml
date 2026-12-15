@@ -1,0 +1,4 @@
+apiVersion: example.test/v1
+kind: UnknownObject
+metadata: {name: x}
+spec: {foo: [1, 2, {bar: baz}]}

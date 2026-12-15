@@ -1,0 +1,4 @@
+- one
+- two
+- kind: Ingress
+  metadata: {name: seq}

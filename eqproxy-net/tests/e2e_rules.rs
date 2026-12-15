@@ -139,6 +139,7 @@ fn rule(spec: RuleSpec, name: &str, server: SocketAddr) -> ResolvedRoute {
             rewrite: None,
         },
         headers: None,
+        overrides: eqproxy_net::RouteOverrides::default(),
     }
 }
 
@@ -150,6 +151,7 @@ fn rule_action(spec: RuleSpec, action: RouteAction) -> ResolvedRoute {
         rule: Rule::compile(&spec).expect("rule compiles"),
         action,
         headers: None,
+        overrides: eqproxy_net::RouteOverrides::default(),
     }
 }
 
@@ -161,6 +163,8 @@ fn rewrite_with(
     ResolvedRewrite {
         matched_prefix: matched_prefix.to_owned(),
         path_prefix_rewrite: Some(path_prefix_rewrite.to_owned()),
+        path_replace: None,
+        path_regex_replace: None,
         host_rewrite: host_rewrite.map(str::to_owned),
     }
 }
@@ -231,6 +235,265 @@ async fn request_body(proxy: SocketAddr, head: &str) -> String {
         .map_or_else(Default::default, |(_, body)| body.to_owned())
 }
 
+/// Backend that optionally waits before answering and can send a large
+/// response header; used to exercise the per-rule timeout/buffer overrides.
+async fn start_scripted_backend(delay: Duration, big_header: bool) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind scripted backend");
+    let addr = listener.local_addr().expect("addr scripted backend");
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let mut total = 0usize;
+                while total < buf.len() {
+                    match socket.read(&mut buf[total..]).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => total += n,
+                    }
+                    if buf[..total].windows(4).any(|w| w == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                tokio::time::sleep(delay).await;
+                let header = if big_header {
+                    format!("X-Big: {}\r\n", "a".repeat(3000))
+                } else {
+                    String::new()
+                };
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\n{header}Content-Length: 2\r\nConnection: close\r\n\r\nok"
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+            });
+        }
+    });
+    addr
+}
+
+/// Whole-path replace and regex capture rewrites reach the backend with the
+/// documented query preservation (B-I6 annotation shapes).
+#[tokio::test]
+async fn path_replace_and_regex_capture_rewrites_reach_the_backend() {
+    use eqproxy_core::expectation::RegexReplacement;
+
+    let (origin, seen) = start_recording_backend("api").await;
+    let replace = ResolvedRewrite {
+        matched_prefix: "/api".to_owned(),
+        path_prefix_rewrite: None,
+        path_replace: Some("/v2".to_owned()),
+        path_regex_replace: None,
+        host_rewrite: None,
+    };
+    let capture = ResolvedRewrite {
+        matched_prefix: String::new(),
+        path_prefix_rewrite: None,
+        path_replace: None,
+        path_regex_replace: Some(
+            RegexReplacement::parse("(?i)/cap(/|$)(.*)", "/$2").expect("regex rewrite"),
+        ),
+        host_rewrite: None,
+    };
+    let routes = vec![
+        ResolvedRoute {
+            rule: Rule::compile(&RuleSpec {
+                name: "replace".to_owned(),
+                path_prefix: Some("/api".to_owned()),
+                ..RuleSpec::default()
+            })
+            .expect("rule compiles"),
+            action: RouteAction::Backend {
+                backend: Arc::new(ResolvedBackend::single("api", origin)),
+                rewrite: Some(replace),
+            },
+            headers: None,
+            overrides: eqproxy_net::RouteOverrides::default(),
+        },
+        ResolvedRoute {
+            rule: Rule::compile(&RuleSpec {
+                name: "capture".to_owned(),
+                path_regex: Some("(?i)/cap(/|$)(.*)".to_owned()),
+                ..RuleSpec::default()
+            })
+            .expect("rule compiles"),
+            action: RouteAction::Backend {
+                backend: Arc::new(ResolvedBackend::single("api", origin)),
+                rewrite: Some(capture),
+            },
+            headers: None,
+            overrides: eqproxy_net::RouteOverrides::default(),
+        },
+    ];
+    let (proxy, handle, serve) = start_proxy(
+        routing_listener("127.0.0.1:0".parse().expect("addr"), origin, routes),
+        Arc::new(Metrics::default()),
+    )
+    .await;
+    let response = request_response(proxy, &get("rule.test", "/api/users?x=1")).await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    let response = request_response(proxy, &get("rule.test", "/CAP/users?x=1")).await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    let heads = seen.lock().await.clone();
+    assert!(
+        heads.iter().any(|head| head.contains("GET /v2?x=1")),
+        "{heads:?}"
+    );
+    assert!(
+        heads.iter().any(|head| head.contains("GET /users?x=1")),
+        "{heads:?}"
+    );
+    handle.trigger();
+    serve.await.expect("serve ends");
+}
+
+/// A redirect rule can carry the ingress-nginx HTML body and its
+/// `text/html` content type without contacting a backend.
+#[tokio::test]
+async fn redirect_action_sends_the_configured_body_and_content_type() {
+    let fallback = start_identity_backend("fallback").await;
+    let mut redirect_route = rule_action(
+        RuleSpec {
+            name: "redirect".to_owned(),
+            path_prefix: Some("/old".to_owned()),
+            ..RuleSpec::default()
+        },
+        RouteAction::Redirect {
+            status: 301,
+            location: "https://example.test/new".to_owned(),
+            body: "<html>moved</html>".to_owned(),
+            content_type: "text/html".to_owned(),
+        },
+    );
+    redirect_route.overrides = eqproxy_net::RouteOverrides::default();
+    let routes = vec![redirect_route];
+    let (proxy, handle, serve) = start_proxy(
+        routing_listener("127.0.0.1:0".parse().expect("addr"), fallback, routes),
+        Arc::new(Metrics::default()),
+    )
+    .await;
+    let response = request_response(proxy, &get("rule.test", "/old/x")).await;
+    assert!(response.starts_with("HTTP/1.1 301"), "{response}");
+    assert!(
+        response.contains("location: https://example.test/new"),
+        "{response}"
+    );
+    assert!(response.contains("content-type: text/html"), "{response}");
+    assert!(response.ends_with("<html>moved</html>"), "{response}");
+    handle.trigger();
+    serve.await.expect("serve ends");
+}
+
+/// A per-rule read timeout applies to its own route on one listener; the
+/// other route keeps the listener/global value.
+#[tokio::test]
+async fn route_read_timeout_override_is_scoped_to_its_rule() {
+    let origin = start_scripted_backend(Duration::from_secs(2), false).await;
+    let fast = || eqproxy_net::RouteOverrides {
+        read_timeout: Some(Duration::from_secs(1)),
+        ..Default::default()
+    };
+    let slow = eqproxy_net::RouteOverrides {
+        read_timeout: Some(Duration::from_secs(5)),
+        ..Default::default()
+    };
+    let routes = vec![
+        ResolvedRoute {
+            rule: Rule::compile(&RuleSpec {
+                name: "fast".to_owned(),
+                path_prefix: Some("/fast".to_owned()),
+                ..RuleSpec::default()
+            })
+            .expect("rule compiles"),
+            action: RouteAction::Backend {
+                backend: Arc::new(ResolvedBackend::single("fast", origin)),
+                rewrite: None,
+            },
+            headers: None,
+            overrides: fast(),
+        },
+        ResolvedRoute {
+            rule: Rule::compile(&RuleSpec {
+                name: "slow".to_owned(),
+                path_prefix: Some("/slow".to_owned()),
+                ..RuleSpec::default()
+            })
+            .expect("rule compiles"),
+            action: RouteAction::Backend {
+                backend: Arc::new(ResolvedBackend::single("slow", origin)),
+                rewrite: None,
+            },
+            headers: None,
+            overrides: slow,
+        },
+    ];
+    let (proxy, handle, serve) = start_proxy(
+        routing_listener("127.0.0.1:0".parse().expect("addr"), origin, routes),
+        Arc::new(Metrics::default()),
+    )
+    .await;
+    let fast_response = request_response(proxy, &get("rule.test", "/fast/x")).await;
+    assert!(fast_response.starts_with("HTTP/1.1 504"), "{fast_response}");
+    let slow_response = request_response(proxy, &get("rule.test", "/slow/x")).await;
+    assert!(slow_response.starts_with("HTTP/1.1 200"), "{slow_response}");
+    handle.trigger();
+    serve.await.expect("serve ends");
+}
+
+/// A per-rule response-head buffer rejects a header too large for its route
+/// while another route on the same listener accepts it.
+#[tokio::test]
+async fn route_response_head_buffer_override_is_scoped_to_its_rule() {
+    let origin = start_scripted_backend(Duration::ZERO, true).await;
+    let routes = vec![
+        ResolvedRoute {
+            rule: Rule::compile(&RuleSpec {
+                name: "small".to_owned(),
+                path_prefix: Some("/small".to_owned()),
+                ..RuleSpec::default()
+            })
+            .expect("rule compiles"),
+            action: RouteAction::Backend {
+                backend: Arc::new(ResolvedBackend::single("small", origin)),
+                rewrite: None,
+            },
+            headers: None,
+            overrides: eqproxy_net::RouteOverrides {
+                response_head_bytes: Some(1024),
+                ..Default::default()
+            },
+        },
+        ResolvedRoute {
+            rule: Rule::compile(&RuleSpec {
+                name: "large".to_owned(),
+                path_prefix: Some("/large".to_owned()),
+                ..RuleSpec::default()
+            })
+            .expect("rule compiles"),
+            action: RouteAction::Backend {
+                backend: Arc::new(ResolvedBackend::single("large", origin)),
+                rewrite: None,
+            },
+            headers: None,
+            overrides: eqproxy_net::RouteOverrides {
+                response_head_bytes: Some(4096),
+                ..Default::default()
+            },
+        },
+    ];
+    let (proxy, handle, serve) = start_proxy(
+        routing_listener("127.0.0.1:0".parse().expect("addr"), origin, routes),
+        Arc::new(Metrics::default()),
+    )
+    .await;
+    let small = request_response(proxy, &get("rule.test", "/small/x")).await;
+    assert!(small.starts_with("HTTP/1.1 502"), "{small}");
+    let large = request_response(proxy, &get("rule.test", "/large/x")).await;
+    assert!(large.starts_with("HTTP/1.1 200"), "{large}");
+    handle.trigger();
+    serve.await.expect("serve ends");
+}
+
 /// Header actions end to end (B-N4/B-I4/B-E17): the backend sees the
 /// set/add/del results and the client the response marker, with
 /// `$remote_addr`/`$host`/`$scheme` rendered per request. A rule can
@@ -261,6 +524,7 @@ async fn header_actions_apply_to_request_and_response() {
                 auth: None,
                 mirror: None,
             }),
+            overrides: eqproxy_net::RouteOverrides::default(),
         },
         ResolvedRoute {
             rule: Rule::compile(&RuleSpec {
@@ -272,6 +536,8 @@ async fn header_actions_apply_to_request_and_response() {
             action: RouteAction::Redirect {
                 status: 302,
                 location: "/new".to_owned(),
+                body: String::new(),
+                content_type: "text/plain".to_owned(),
             },
             headers: Some(ResolvedHeaders {
                 set: Vec::new(),
@@ -283,6 +549,7 @@ async fn header_actions_apply_to_request_and_response() {
                 auth: None,
                 mirror: None,
             }),
+            overrides: eqproxy_net::RouteOverrides::default(),
         },
     ];
     let cfg = routing_listener("127.0.0.1:0".parse().expect("addr"), echo, routes)
@@ -349,6 +616,7 @@ async fn cors_preflight_is_local_and_responses_carry_headers() {
             auth: None,
             mirror: None,
         }),
+        overrides: eqproxy_net::RouteOverrides::default(),
     }];
     let cfg = routing_listener("127.0.0.1:0".parse().expect("addr"), echo, routes);
     let metrics = Arc::new(Metrics::default());
@@ -442,6 +710,7 @@ async fn rate_limit_rejects_over_the_limit_explicitly() {
             auth: None,
             mirror: None,
         }),
+        overrides: eqproxy_net::RouteOverrides::default(),
     }];
     let cfg = routing_listener("127.0.0.1:0".parse().expect("addr"), echo, routes);
     let metrics = Arc::new(Metrics::default());
@@ -520,6 +789,7 @@ async fn affinity_cookie_and_source_pin_clients_to_a_server() {
                 rewrite: None,
             },
             headers: None,
+            overrides: eqproxy_net::RouteOverrides::default(),
         },
         ResolvedRoute {
             rule: Rule::compile(&RuleSpec {
@@ -533,6 +803,7 @@ async fn affinity_cookie_and_source_pin_clients_to_a_server() {
                 rewrite: None,
             },
             headers: None,
+            overrides: eqproxy_net::RouteOverrides::default(),
         },
     ];
     let cfg = routing_listener("127.0.0.1:0".parse().expect("addr"), a, routes);
@@ -944,6 +1215,8 @@ async fn redirect_action_answers_locally_with_rendered_location() {
         RouteAction::Redirect {
             status: 308,
             location: "https://$host$request_uri".to_owned(),
+            body: String::new(),
+            content_type: "text/plain".to_owned(),
         },
     )];
     let cfg = routing_listener("127.0.0.1:0".parse().expect("addr"), fallback, routes);
@@ -1058,6 +1331,8 @@ async fn action_order_and_fallback_are_unchanged() {
             RouteAction::Redirect {
                 status: 301,
                 location: "/moved$request_uri".to_owned(),
+                body: String::new(),
+                content_type: "text/plain".to_owned(),
             },
         ),
         rule_action(
@@ -1159,6 +1434,7 @@ fn auth_rule(
             auth: Some(auth),
             mirror: None,
         }),
+        overrides: eqproxy_net::RouteOverrides::default(),
     }
 }
 
@@ -1357,6 +1633,7 @@ async fn split_traffic_shares_requests_by_weight_across_backends() {
             hash: None,
         },
         headers: None,
+        overrides: eqproxy_net::RouteOverrides::default(),
     };
     let target = |name: &str, addr: SocketAddr, weight: u32| eqproxy_net::SplitTarget {
         backend: Arc::new(ResolvedBackend::single(name, addr)),
@@ -1426,6 +1703,7 @@ async fn canary_by_cookie_and_header_overrides_route_to_the_canary() {
             rewrite: None,
         },
         headers: None,
+        overrides: eqproxy_net::RouteOverrides::default(),
     };
     let routes = vec![
         to_canary(RuleSpec {
@@ -1518,6 +1796,7 @@ async fn map_condition_consults_hot_data_and_swaps_in_hot() {
             rewrite: None,
         },
         headers: None,
+        overrides: eqproxy_net::RouteOverrides::default(),
     }];
     let cfg = routing_listener("127.0.0.1:0".parse().expect("addr"), stable, routes)
         .with_maps(Arc::new(registry));
@@ -1621,6 +1900,7 @@ fn hash_split_rule(targets: Vec<eqproxy_net::SplitTarget>, key: &str) -> Resolve
             hash: Some(eqproxy_net::HashPolicy::parse(key).expect("hash key parses")),
         },
         headers: None,
+        overrides: eqproxy_net::RouteOverrides::default(),
     }
 }
 
@@ -1756,6 +2036,7 @@ async fn request_mirror_copies_the_request_and_never_changes_the_client_answer()
             ))),
             ..ResolvedHeaders::default()
         }),
+        overrides: eqproxy_net::RouteOverrides::default(),
     };
 
     let cfg = routing_listener(

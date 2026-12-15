@@ -1,0 +1,67 @@
+apiVersion: v1
+items:
+- apiVersion: networking.k8s.io/v1
+  kind: Ingress
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"networking.k8s.io/v1","kind":"Ingress","metadata":{"annotations":{"nginx.ingress.kubernetes.io/rewrite-target":"/v2"},"name":"rewrite-subpath","namespace":"i07r"},"spec":{"ingressClassName":"nginx","rules":[{"host":"rewrite.i07r.test","http":{"paths":[{"backend":{"service":{"name":"api","port":{"number":8080}}},"path":"/api","pathType":"Prefix"}]}}]}}
+      nginx.ingress.kubernetes.io/rewrite-target: /v2
+    creationTimestamp: "2026-12-11T19:19:03Z"
+    generation: 1
+    name: rewrite-subpath
+    namespace: i07r
+    resourceVersion: "697"
+    uid: 0ba44109-fd9f-4aef-b02f-00ced7e2ff40
+  spec:
+    ingressClassName: nginx
+    rules:
+    - host: rewrite.i07r.test
+      http:
+        paths:
+        - backend:
+            service:
+              name: api
+              port:
+                number: 8080
+          path: /api
+          pathType: Prefix
+  status:
+    loadBalancer: {}
+kind: List
+metadata:
+  resourceVersion: ""
+apiVersion: v1
+items:
+- apiVersion: v1
+  kind: Service
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"v1","kind":"Service","metadata":{"annotations":{},"name":"api","namespace":"i07r"},"spec":{"ports":[{"port":8080,"targetPort":8080}],"selector":{"app":"api"}}}
+    creationTimestamp: "2026-12-11T19:18:06Z"
+    name: api
+    namespace: i07r
+    resourceVersion: "483"
+    uid: 83377e72-6e65-4dca-957c-40adbe11bb5d
+  spec:
+    clusterIP: 10.96.228.144
+    clusterIPs:
+    - 10.96.228.144
+    internalTrafficPolicy: Cluster
+    ipFamilies:
+    - IPv4
+    ipFamilyPolicy: SingleStack
+    ports:
+    - port: 8080
+      protocol: TCP
+      targetPort: 8080
+    selector:
+      app: api
+    sessionAffinity: None
+    type: ClusterIP
+  status:
+    loadBalancer: {}
+kind: List
+metadata:
+  resourceVersion: ""

@@ -1,0 +1,5 @@
+cargo fmt --all -- --check: exit 0
+cargo clippy --workspace --all-targets -- -D warnings: exit 0
+cargo test -p eqproxy-net --test e2e_http2 --test e2e_http3 --test e2e_limits --test e2e_upstream_timeouts: 42 passed, 0 failed (16+16+7+3)
+veyra audit . --profile standard: ACCEPTED, exit 0, .veyra/evidence/20261214T190355Z/ (tools 1291.97s; geiger INCONCLUSIVE)
+bash .github/scripts/rust-audit-gate.sh: PASS, exit 0, report/rust-audit-20261214-201930.md (6 baseline high, 0 new/extra/stale)

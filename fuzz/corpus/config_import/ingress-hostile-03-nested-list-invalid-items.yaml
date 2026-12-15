@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: List
+items:
+  - kind: List
+    items:
+      - kind: Ingress
+        metadata: {name: nested}
+        spec: {rules: []}
+  - kind: List
+    items: not-a-list
+  - {}
+  - null

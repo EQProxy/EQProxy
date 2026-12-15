@@ -273,6 +273,10 @@ pub struct ResolvedRewrite {
     pub matched_prefix: String,
     /// Literal replacement for the matched prefix (`""` strips it).
     pub path_prefix_rewrite: Option<String>,
+    /// Whole-path replacement (query preserved); wins over the prefix form.
+    pub path_replace: Option<String>,
+    /// Regex rewrite with capture expansion (`$1`, `$2`, …).
+    pub path_regex_replace: Option<eqproxy_core::expectation::RegexReplacement>,
     /// Exact upstream `Host` value.
     pub host_rewrite: Option<String>,
 }
@@ -830,7 +834,12 @@ pub enum RouteAction {
         hash: Option<HashPolicy>,
     },
     /// Answer locally: 3xx + `Location` (template rendered per request).
-    Redirect { status: u16, location: String },
+    Redirect {
+        status: u16,
+        location: String,
+        body: String,
+        content_type: String,
+    },
     /// Answer locally: the configured response, no backend contacted.
     Direct {
         status: u16,
@@ -847,11 +856,14 @@ pub enum RouteDecision<'a> {
         backend: &'a Arc<ResolvedBackend>,
         rewrite: Option<&'a ResolvedRewrite>,
         headers: Option<&'a ResolvedHeaders>,
+        overrides: RouteOverrides,
     },
     /// Serve a local 3xx with a `Location` template.
     Redirect {
         status: u16,
         location: &'a str,
+        body: &'a str,
+        content_type: &'a str,
         headers: Option<&'a ResolvedHeaders>,
     },
     /// Serve a local response.
@@ -872,6 +884,18 @@ pub struct ResolvedRoute {
     pub action: RouteAction,
     /// Header actions of the matched rule (B-N4/B-I4/B-E17).
     pub headers: Option<ResolvedHeaders>,
+    /// Per-route overrides of listener-level dataplane settings.
+    pub overrides: RouteOverrides,
+}
+
+/// Per-request/stream settings that a rule may override without mutating the
+/// listener (I-04 route precedence). `None` inherits the listener value.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RouteOverrides {
+    pub connect_timeout: Option<std::time::Duration>,
+    pub read_timeout: Option<std::time::Duration>,
+    pub send_timeout: Option<std::time::Duration>,
+    pub response_head_bytes: Option<usize>,
 }
 
 /// Message limits and per-stream buffer sizing resolved for one listener
@@ -883,12 +907,14 @@ pub struct ResolvedRoute {
 /// the section additive instead of a breaking change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ResolvedLimits {
-    /// Maximum message head (request and response), bytes.
+    /// Maximum request head, bytes; upstream responses use `response_head_bytes`.
     pub max_head_bytes: usize,
     /// Maximum header fields per message.
     pub max_headers: usize,
     /// Maximum request body, bytes; `None` = unlimited.
     pub max_body_bytes: Option<std::num::NonZeroU64>,
+    /// Maximum response head from the upstream, bytes (`proxy_buffer_size`).
+    pub response_head_bytes: usize,
     /// Internal stream pipe, bytes; `None` = protocol default.
     pub stream_buffer_bytes: Option<usize>,
 }
@@ -900,6 +926,58 @@ impl Default for ResolvedLimits {
             max_headers: crate::http1::MAX_HEADERS,
             max_body_bytes: None,
             stream_buffer_bytes: None,
+            response_head_bytes: crate::http1::MAX_HEAD_BYTES,
+        }
+    }
+}
+
+/// Trusted real-client-IP policy (nginx `real_ip_recursive` /
+/// `proxy-real-ip-cidr`). Only a peer inside `trusted` may contribute
+/// identity headers; a direct, untrusted client can never spoof one.
+#[derive(Debug, Clone)]
+pub struct RealIpPolicy {
+    pub header: String,
+    pub trusted: eqproxy_core::expectation::IpAllowlist,
+    pub recursive: bool,
+}
+
+impl RealIpPolicy {
+    /// Resolves the effective client address from the configured chain.
+    /// Malformed entries are ignored; an all-trusted chain falls back to the
+    /// peer, never to an attacker-controlled leftmost value.
+    #[must_use]
+    pub fn client_ip(
+        &self,
+        peer: std::net::IpAddr,
+        headers: &[(String, String)],
+    ) -> std::net::IpAddr {
+        if !self.trusted.contains(peer) {
+            return peer;
+        }
+        let Some((_, value)) = headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(&self.header))
+        else {
+            return peer;
+        };
+        let chain: Vec<std::net::IpAddr> = value
+            .split(',')
+            .filter_map(|part| part.trim().parse::<std::net::IpAddr>().ok())
+            .collect();
+        if chain.is_empty() {
+            return peer;
+        }
+        if self.recursive {
+            for candidate in chain.iter().rev() {
+                if !self.trusted.contains(*candidate) {
+                    return *candidate;
+                }
+            }
+            // Every hop is a trusted proxy: the leftmost one is the only
+            // remaining observation; use it rather than the socket peer.
+            chain[0]
+        } else {
+            chain.last().copied().unwrap_or(peer)
         }
     }
 }
@@ -941,6 +1019,12 @@ pub struct ResolvedListener {
     pub maxconn: u32,
     pub connect_timeout: Duration,
     pub idle_timeout: Duration,
+    /// Pause between successive upstream reads (nginx `proxy_read_timeout`).
+    /// `ZERO` = disabled, falls back to `idle_timeout`.
+    pub backend_read_timeout: Duration,
+    /// Pause between successive upstream writes (nginx `proxy_send_timeout`).
+    /// `ZERO` = disabled, falls back to `idle_timeout`.
+    pub backend_send_timeout: Duration,
     /// Client phase (`http` only): request head. Also covers the
     /// client TLS handshake (A11).
     pub client_header_timeout: Duration,
@@ -964,6 +1048,8 @@ pub struct ResolvedListener {
     pub proxy_receive: Option<eqproxy_core::expectation::IpAllowlist>,
     /// `X-Forwarded-For`/`X-Real-IP` handling (B-N4).
     pub forwarded_headers: ForwardedMode,
+    /// Trusted real-IP chain resolution (nginx `real_ip_*`). `None` = peer only.
+    pub real_ip: Option<RealIpPolicy>,
     /// Custom response for the "no server available" class (C9).
     pub local_response: Option<LocalResponse>,
     /// Custom error pages (B-H15/B-E18/B-N14, ADR-0045). Empty = built-in
@@ -988,6 +1074,44 @@ pub struct ResolvedListener {
 }
 
 impl ResolvedListener {
+    /// Effective timeout for one upstream read operation.
+    #[must_use]
+    pub fn upstream_read_timeout(&self) -> Duration {
+        if self.backend_read_timeout.is_zero() {
+            self.idle_timeout
+        } else {
+            self.backend_read_timeout
+        }
+    }
+
+    /// Effective timeout for one upstream write operation.
+    #[must_use]
+    pub fn upstream_send_timeout(&self) -> Duration {
+        if self.backend_send_timeout.is_zero() {
+            self.idle_timeout
+        } else {
+            self.backend_send_timeout
+        }
+    }
+
+    /// Effective timeout for reading the upstream response head.
+    #[must_use]
+    pub fn upstream_response_head_timeout(&self) -> Duration {
+        if self.backend_read_timeout.is_zero() {
+            self.server_header_timeout
+        } else {
+            self.backend_read_timeout
+        }
+    }
+
+    /// Sets the separate upstream read/send timeouts.
+    #[must_use]
+    pub fn with_backend_timeouts(mut self, read: Duration, send: Duration) -> Self {
+        self.backend_read_timeout = read;
+        self.backend_send_timeout = send;
+        self
+    }
+
     /// Builds a listener with a single-server backend (compat 0.1.0).
     /// Use [`Self::with_backend`] for balancing/TLS/PROXY and
     /// Attaches the ACME HTTP-01 board to this listener.
@@ -1118,6 +1242,8 @@ impl ResolvedListener {
             maxconn,
             connect_timeout,
             idle_timeout,
+            backend_read_timeout: Duration::ZERO,
+            backend_send_timeout: Duration::ZERO,
             client_header_timeout,
             server_header_timeout,
             max_stream_duration: Duration::ZERO,
@@ -1126,6 +1252,7 @@ impl ResolvedListener {
             quic: false,
             proxy_receive: None,
             forwarded_headers: ForwardedMode::Off,
+            real_ip: None,
             local_response: None,
             error_pages: crate::error_pages::ErrorPages::default(),
             compression: None,
@@ -1135,6 +1262,13 @@ impl ResolvedListener {
             maps: Arc::new(eqproxy_core::maps::MapRegistry::new()),
             access: None,
         }
+    }
+
+    /// Attaches a trusted real-client-IP policy.
+    #[must_use]
+    pub fn with_real_ip(mut self, policy: RealIpPolicy) -> Self {
+        self.real_ip = Some(policy);
+        self
     }
 
     /// Attaches the process-wide access-log sink (ADR-0020).
@@ -1235,6 +1369,8 @@ impl ResolvedListener {
                     RouteDecision::Redirect {
                         status: redirect.status,
                         location: &redirect.location,
+                        body: "",
+                        content_type: "text/plain",
                         headers: None,
                     },
                     None,
@@ -1259,6 +1395,7 @@ impl ResolvedListener {
                     backend,
                     rewrite: None,
                     headers: None,
+                    overrides: RouteOverrides::default(),
                 },
                 None,
             );
@@ -1270,6 +1407,7 @@ impl ResolvedListener {
                     backend,
                     rewrite: rewrite.as_ref(),
                     headers,
+                    overrides: route.overrides,
                 },
                 RouteAction::Split {
                     targets,
@@ -1288,11 +1426,19 @@ impl ResolvedListener {
                         backend,
                         rewrite: rewrite.as_ref(),
                         headers,
+                        overrides: route.overrides,
                     }
                 }
-                RouteAction::Redirect { status, location } => RouteDecision::Redirect {
+                RouteAction::Redirect {
+                    status,
+                    location,
+                    body,
+                    content_type,
+                } => RouteDecision::Redirect {
                     status: *status,
                     location,
+                    body,
+                    content_type,
                     headers,
                 },
                 RouteAction::Direct {
@@ -2557,6 +2703,7 @@ fn report_passive(backend: &ResolvedBackend, addr: &Endpoint) {
 struct DialOpts<'a> {
     ctx: RetryContext,
     affinity_cookie: Option<&'a str>,
+    connect_timeout: Duration,
     use_pool: bool,
     /// `true` for `mode = "http"`: only an HTTP listener may speak HTTP/2 to
     /// the backend (a TCP tunnel relays bytes untouched).
@@ -2652,7 +2799,7 @@ async fn dial_with_retries<'a>(
         match connect_backend_to(
             DialTimeouts {
                 name: &cfg.name,
-                connect: cfg.connect_timeout,
+                connect: opts.connect_timeout,
                 idle: cfg.idle_timeout,
                 http: opts.http,
                 limits: HeadLimits {
@@ -2737,6 +2884,7 @@ pub async fn connect_backend<'a>(
         DialOpts {
             ctx: RetryContext::non_idempotent(),
             affinity_cookie: None,
+            connect_timeout: cfg.connect_timeout,
             use_pool: false,
             http: false,
         },
@@ -2769,6 +2917,7 @@ pub struct BackendConn {
 ///# Errors
 ///
 ///Returns `OutboundError` when both the pool checkout and the dial fail.
+#[allow(clippy::too_many_arguments)] // one call site; the fields map 1:1 to DialOpts
 pub async fn checkout_or_connect<'a>(
     cfg: &ResolvedListener,
     backend: &'a ResolvedBackend,
@@ -2777,6 +2926,7 @@ pub async fn checkout_or_connect<'a>(
     metrics: &Arc<Metrics>,
     ctx: RetryContext,
     affinity_cookie: Option<&str>,
+    connect_timeout: Duration,
 ) -> Result<(BackendConn, ActiveGuard<'a>), OutboundError> {
     // Pool checkout runs on the very pick that would be dialed (inside
     // `dial_with_retries`): one request, one pick, one connection (B-H7).
@@ -2791,6 +2941,7 @@ pub async fn checkout_or_connect<'a>(
         DialOpts {
             ctx,
             affinity_cookie,
+            connect_timeout,
             use_pool: true,
             http: true,
         },
@@ -4187,5 +4338,66 @@ mod tests {
         let h3 = usize::try_from(crate::http3::MAX_CONCURRENT_STREAMS).expect("fits");
         assert!(MAX_PROCESS_STREAMS >= 2 * h2);
         assert!(MAX_PROCESS_STREAMS >= 2 * h3);
+    }
+}
+
+#[cfg(test)]
+mod real_ip_tests {
+    use super::RealIpPolicy;
+
+    fn policy(trusted: &[&str], recursive: bool) -> RealIpPolicy {
+        RealIpPolicy {
+            header: "X-Forwarded-For".to_owned(),
+            trusted: eqproxy_core::expectation::IpAllowlist::parse(
+                &trusted
+                    .iter()
+                    .map(|entry| (*entry).to_owned())
+                    .collect::<Vec<_>>(),
+            )
+            .expect("trusted CIDRs"),
+            recursive,
+        }
+    }
+
+    fn headers(value: &str) -> Vec<(String, String)> {
+        vec![("x-forwarded-for".to_owned(), value.to_owned())]
+    }
+
+    #[test]
+    fn untrusted_peer_cannot_spoof_the_identity() {
+        let policy = policy(&["10.0.0.0/8"], true);
+        assert_eq!(
+            policy.client_ip("203.0.113.9".parse().expect("ip"), &headers("198.51.100.1")),
+            "203.0.113.9".parse::<std::net::IpAddr>().expect("ip")
+        );
+    }
+
+    #[test]
+    fn trusted_peer_uses_the_first_untrusted_hop_from_the_right() {
+        let policy = policy(&["10.0.0.0/8"], true);
+        let headers = headers("203.0.113.9, 10.1.2.3");
+        assert_eq!(
+            policy.client_ip("10.0.0.5".parse().expect("ip"), &headers),
+            "203.0.113.9".parse::<std::net::IpAddr>().expect("ip")
+        );
+    }
+
+    #[test]
+    fn non_recursive_uses_the_rightmost_hop() {
+        let policy = policy(&["10.0.0.0/8"], false);
+        let headers = headers("203.0.113.9, 10.1.2.3");
+        assert_eq!(
+            policy.client_ip("10.0.0.5".parse().expect("ip"), &headers),
+            "10.1.2.3".parse::<std::net::IpAddr>().expect("ip")
+        );
+    }
+
+    #[test]
+    fn malformed_chain_falls_back_to_the_peer() {
+        let policy = policy(&["10.0.0.0/8"], true);
+        assert_eq!(
+            policy.client_ip("10.0.0.5".parse().expect("ip"), &headers("not-an-ip")),
+            "10.0.0.5".parse::<std::net::IpAddr>().expect("ip")
+        );
     }
 }

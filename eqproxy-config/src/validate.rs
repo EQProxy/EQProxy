@@ -1270,6 +1270,45 @@ fn check_listener_forwarded(
     let section = format!("[listener.{name}]");
     let field = |suffix: &str| format!("listener.{name}.{suffix}");
 
+    if let Some(header) = &listener.real_ip_header
+        && (header.trim().is_empty() || header.bytes().any(|b| b < 0x21 || b == 0x7f))
+    {
+        err(
+            field("real_ip_header"),
+            "real_ip_header must be a non-empty HTTP header name without controls".to_owned(),
+            "real_ip_header = \"X-Forwarded-For\"".to_owned(),
+            &section,
+        );
+    }
+    if !listener.real_ip_cidrs.is_empty() {
+        if listener.mode != ListenerMode::Http {
+            err(
+                field("real_ip_cidrs"),
+                "real_ip_cidrs is only meaningful in mode = \"http\"".to_owned(),
+                "mode = \"http\" or remove real_ip_cidrs".to_owned(),
+                &section,
+            );
+        }
+        if let Err(why) = eqproxy_core::expectation::IpAllowlist::parse(&listener.real_ip_cidrs) {
+            err(
+                field("real_ip_cidrs"),
+                why,
+                "real_ip_cidrs = [\"10.0.0.0/8\", \"2001:db8::/32\"]".to_owned(),
+                &section,
+            );
+        }
+    }
+    if !(1024..=1_048_576).contains(&listener.limits.response_head_bytes) {
+        err(
+            field("limits.response_head_bytes"),
+            format!(
+                "{} is outside 1024..=1048576 bytes",
+                listener.limits.response_head_bytes
+            ),
+            "limits.response_head_bytes = 16384".to_owned(),
+            &section,
+        );
+    }
     if listener.forwarded_headers != ForwardedHeaders::Off && listener.mode != ListenerMode::Http {
         err(
             field("forwarded_headers"),
@@ -1807,11 +1846,50 @@ fn check_rule_action(
                 &section,
             );
         }
-        if rewrite.path_prefix_rewrite.is_none() && rewrite.host_rewrite.is_none() {
+        if rewrite.path_prefix_rewrite.is_none()
+            && rewrite.path_replace.is_none()
+            && rewrite.path_regex_replace.is_none()
+            && rewrite.host_rewrite.is_none()
+        {
             err(
                 rule_field("rewrite"),
                 "rewrite sets no field".to_owned(),
-                "path_prefix_rewrite = \"/v2\" or host_rewrite = \"internal\"".to_owned(),
+                "path_prefix_rewrite = \"/v2\", path_replace = \"/v2\" or host_rewrite = \"internal\""
+                    .to_owned(),
+                &section,
+            );
+        }
+        if rewrite.path_regex_replace.is_some() && rule.path_regex.is_none() {
+            err(
+                rule_field("rewrite.path_regex_replace"),
+                "path_regex_replace needs the rule's path_regex".to_owned(),
+                "path_regex = \"/api(/|$)(.*)\" plus rewrite.path_regex_replace = \"/$2\""
+                    .to_owned(),
+                &section,
+            );
+        }
+        let set_fields = usize::from(rewrite.path_prefix_rewrite.is_some())
+            + usize::from(rewrite.path_replace.is_some())
+            + usize::from(rewrite.path_regex_replace.is_some())
+            + usize::from(rewrite.host_rewrite.is_some());
+        if set_fields > 1 {
+            err(
+                rule_field("rewrite"),
+                "set exactly one rewrite action".to_owned(),
+                "path_prefix_rewrite, path_replace, path_regex_replace or host_rewrite".to_owned(),
+                &section,
+            );
+        }
+        if let Some(replacement) = &rewrite.path_replace
+            && (!(replacement.starts_with('/'))
+                || replacement
+                    .bytes()
+                    .any(|b| b <= 0x20 || b == 0x7f || b == b'?' || b == b'#'))
+        {
+            err(
+                rule_field("rewrite.path_replace"),
+                "not a valid path".to_owned(),
+                "path_replace = \"/v2\" (starts with /; no spaces, ? or #)".to_owned(),
                 &section,
             );
         }
@@ -3347,6 +3425,8 @@ mod tests {
                     idle_timeout: Duration::from_secs(60),
                     client_header_timeout: Duration::from_secs(5),
                     server_header_timeout: Duration::from_secs(30),
+                    backend_read_timeout: Duration::ZERO,
+                    backend_send_timeout: Duration::ZERO,
                     max_stream_duration: Duration::ZERO,
                     limits: crate::schema::LimitsConfig::default(),
                     tls: None,
@@ -3354,6 +3434,9 @@ mod tests {
                     proxy_receive: false,
                     proxy_allow: Vec::new(),
                     forwarded_headers: ForwardedHeaders::default(),
+                    real_ip_cidrs: Vec::new(),
+                    real_ip_header: None,
+                    real_ip_recursive: false,
                     local_response: None,
                     compression: crate::schema::CompressionConfig::default(),
                     plugin: None,
@@ -5659,5 +5742,36 @@ server = "127.0.0.1:9000"
             "a TCP plane must not silently ignore an ACL list: {:?}",
             without_socket.errors
         );
+    }
+
+    #[test]
+    fn dataplane_timeout_buffer_and_real_ip_bounds_are_validated() {
+        let base = "schema_version = 1\n[backend.api]\nserver = \"127.0.0.1:9000\"\n";
+        let bad_cidr = check_source(&format!(
+            "{base}[listener.web]\nlisten = \"127.0.0.1:8080\"\nmode = \"http\"\nbackend = \"api\"\nreal_ip_cidrs = [\"not-a-cidr\"]\n"
+        ));
+        assert!(
+            bad_cidr
+                .errors
+                .iter()
+                .any(|e| e.field.as_deref() == Some("listener.web.real_ip_cidrs")),
+            "{:?}",
+            bad_cidr.errors
+        );
+        let bad_buffer = check_source(&format!(
+            "{base}[listener.web]\nlisten = \"127.0.0.1:8080\"\nmode = \"http\"\nbackend = \"api\"\n[listener.web.limits]\nresponse_head_bytes = 16\n"
+        ));
+        assert!(
+            bad_buffer
+                .errors
+                .iter()
+                .any(|e| e.field.as_deref() == Some("listener.web.limits.response_head_bytes")),
+            "{:?}",
+            bad_buffer.errors
+        );
+        let good = check_source(&format!(
+            "{base}[listener.web]\nlisten = \"127.0.0.1:8080\"\nmode = \"http\"\nbackend = \"api\"\nbackend_read_timeout = \"5s\"\nbackend_send_timeout = \"7s\"\nreal_ip_cidrs = [\"10.0.0.0/8\"]\nreal_ip_header = \"X-Forwarded-For\"\nreal_ip_recursive = true\n[listener.web.limits]\nresponse_head_bytes = 4096\n"
+        ));
+        assert!(good.is_valid(), "{:?}", good.errors);
     }
 }

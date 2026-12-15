@@ -112,7 +112,8 @@ pub(super) fn convert(conv: &mut Conv, text: &str) -> Result<(), ImportError> {
 /// A one-line summary used as the directive label of a structural node.
 fn summarize(value: &Value) -> String {
     match value {
-        Value::Scalar(text) => text.clone(),
+        Value::Scalar(text) | Value::Number(text) => text.clone(),
+        Value::Bool(value) => value.to_string(),
         Value::Seq(items) => format!("[{} elementos]", items.len()),
         Value::Map(entries) => format!("{{{} claves}}", entries.len()),
         Value::Null => String::new(),

@@ -1,0 +1,36 @@
+# Generado por `eqproxy config import`.
+# Revise el informe de conversión antes de usarlo en producción.
+schema_version = 1
+
+[backend.api_8080]
+server = "api.i07.svc.cluster.local:8080"
+
+[backend.api_8080_2]
+server = "api.i07.svc.cluster.local:8080"
+
+[backend.default_8080]
+server = "default.i07.svc.cluster.local:8080"
+
+[listener.ingress_0_0_0_0_80]
+listen = "0.0.0.0:80"
+mode = "http"
+backend = "default_8080"
+
+[[listener.ingress_0_0_0_0_80.rules]]
+name = "app.i07.test/health"
+use_backend = "default_8080"
+path_prefix = "/health"
+host = "app.i07.test"
+
+[[listener.ingress_0_0_0_0_80.rules]]
+name = "app.i07.test/api"
+use_backend = "api_8080"
+path_prefix = "/api"
+host = "app.i07.test"
+rewrite = { path_prefix_rewrite = "/v2" }
+
+[[listener.ingress_0_0_0_0_80.rules]]
+name = "other.i07.test/"
+path_prefix = "/"
+host = "other.i07.test"
+redirect = { status = 301, location = "https://example.test/target" }

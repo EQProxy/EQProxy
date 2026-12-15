@@ -1,0 +1,5 @@
+apiVersion: [
+kind: Ingress
+metadata: : : {name: broken
+  annotations:
+   - nope

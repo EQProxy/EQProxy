@@ -1,0 +1,12 @@
+# ingress-nginx regex captures -> EQProxy
+# Ingress: use-regex true, path /api(/|$)(.*), rewrite-target /$2
+[[listener.ingress_0_0_0_0_80.rules]]
+name = "capture.example.test/api(/|$)(.*)"
+use_backend = "web_8080"
+path_regex = "(?i)/api(/|$)(.*)"
+host = "capture.example.test"
+rewrite = { path_regex_replace = "/$2" }
+
+# Real local backend observed:
+# GET /API/users?x=1  -> upstream GET /users?x=1 HTTP/1.1
+# query preserved; case-insensitive match; $2 expands.

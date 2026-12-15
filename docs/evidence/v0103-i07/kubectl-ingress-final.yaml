@@ -1,0 +1,183 @@
+apiVersion: v1
+items:
+- apiVersion: networking.k8s.io/v1
+  kind: Ingress
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"networking.k8s.io/v1","kind":"Ingress","metadata":{"annotations":{"nginx.ingress.kubernetes.io/rewrite-target":"/$2","nginx.ingress.kubernetes.io/use-regex":"true"},"name":"api-capture","namespace":"i07"},"spec":{"ingressClassName":"nginx","rules":[{"host":"capture.i07.test","http":{"paths":[{"backend":{"service":{"name":"api","port":{"number":8080}}},"path":"/api(/|$)(.*)","pathType":"ImplementationSpecific"}]}}]}}
+      nginx.ingress.kubernetes.io/rewrite-target: /$2
+      nginx.ingress.kubernetes.io/use-regex: "true"
+    creationTimestamp: "2026-12-11T17:44:41Z"
+    generation: 1
+    name: api-capture
+    namespace: i07
+    resourceVersion: "1021"
+    uid: 75c39e99-5967-4278-af7d-46628e85261a
+  spec:
+    ingressClassName: nginx
+    rules:
+    - host: capture.i07.test
+      http:
+        paths:
+        - backend:
+            service:
+              name: api
+              port:
+                number: 8080
+          path: /api(/|$)(.*)
+          pathType: ImplementationSpecific
+  status:
+    loadBalancer:
+      ingress:
+      - hostname: localhost
+- apiVersion: networking.k8s.io/v1
+  kind: Ingress
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"networking.k8s.io/v1","kind":"Ingress","metadata":{"annotations":{"nginx.ingress.kubernetes.io/rewrite-target":"/v2"},"name":"api-rewrite","namespace":"i07"},"spec":{"ingressClassName":"nginx","rules":[{"host":"app.i07.test","http":{"paths":[{"backend":{"service":{"name":"api","port":{"number":8080}}},"path":"/api","pathType":"Prefix"}]}}]}}
+      nginx.ingress.kubernetes.io/rewrite-target: /v2
+    creationTimestamp: "2026-12-11T17:44:29Z"
+    generation: 1
+    name: api-rewrite
+    namespace: i07
+    resourceVersion: "1027"
+    uid: 9684bc15-4a06-4d84-beb1-8dfb1dee3f7a
+  spec:
+    ingressClassName: nginx
+    rules:
+    - host: app.i07.test
+      http:
+        paths:
+        - backend:
+            service:
+              name: api
+              port:
+                number: 8080
+          path: /api
+          pathType: Prefix
+  status:
+    loadBalancer:
+      ingress:
+      - hostname: localhost
+- apiVersion: networking.k8s.io/v1
+  kind: Ingress
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"networking.k8s.io/v1","kind":"Ingress","metadata":{"annotations":{},"name":"api-users","namespace":"i07"},"spec":{"ingressClassName":"nginx","rules":[{"host":"app.i07.test","http":{"paths":[{"backend":{"service":{"name":"default","port":{"number":8080}}},"path":"/api/users","pathType":"Prefix"}]}}]}}
+    creationTimestamp: "2026-12-11T17:44:41Z"
+    generation: 1
+    name: api-users
+    namespace: i07
+    resourceVersion: "1018"
+    uid: 9a617398-83a1-4441-967a-840615f0a966
+  spec:
+    ingressClassName: nginx
+    rules:
+    - host: app.i07.test
+      http:
+        paths:
+        - backend:
+            service:
+              name: default
+              port:
+                number: 8080
+          path: /api/users
+          pathType: Prefix
+  status:
+    loadBalancer:
+      ingress:
+      - hostname: localhost
+- apiVersion: networking.k8s.io/v1
+  kind: Ingress
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"networking.k8s.io/v1","kind":"Ingress","metadata":{"annotations":{},"name":"health-default","namespace":"i07"},"spec":{"ingressClassName":"nginx","rules":[{"host":"app.i07.test","http":{"paths":[{"backend":{"service":{"name":"default","port":{"number":8080}}},"path":"/health","pathType":"Prefix"}]}}]}}
+    creationTimestamp: "2026-12-11T17:44:29Z"
+    generation: 1
+    name: health-default
+    namespace: i07
+    resourceVersion: "1019"
+    uid: 553037bb-1dfa-4bf9-84fb-4ba6412ec301
+  spec:
+    ingressClassName: nginx
+    rules:
+    - host: app.i07.test
+      http:
+        paths:
+        - backend:
+            service:
+              name: default
+              port:
+                number: 8080
+          path: /health
+          pathType: Prefix
+  status:
+    loadBalancer:
+      ingress:
+      - hostname: localhost
+- apiVersion: networking.k8s.io/v1
+  kind: Ingress
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"networking.k8s.io/v1","kind":"Ingress","metadata":{"annotations":{},"name":"independent","namespace":"i07"},"spec":{"ingressClassName":"nginx","rules":[{"host":"independent.i07.test","http":{"paths":[{"backend":{"service":{"name":"api","port":{"number":8080}}},"path":"/","pathType":"Prefix"}]}}]}}
+    creationTimestamp: "2026-12-11T17:44:41Z"
+    generation: 1
+    name: independent
+    namespace: i07
+    resourceVersion: "1029"
+    uid: 75bbd78d-a10e-4b97-90a9-f0e7584c496f
+  spec:
+    ingressClassName: nginx
+    rules:
+    - host: independent.i07.test
+      http:
+        paths:
+        - backend:
+            service:
+              name: api
+              port:
+                number: 8080
+          path: /
+          pathType: Prefix
+  status:
+    loadBalancer:
+      ingress:
+      - hostname: localhost
+- apiVersion: networking.k8s.io/v1
+  kind: Ingress
+  metadata:
+    annotations:
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"networking.k8s.io/v1","kind":"Ingress","metadata":{"annotations":{"nginx.ingress.kubernetes.io/permanent-redirect":"https://example.test/target"},"name":"other-redirect","namespace":"i07"},"spec":{"ingressClassName":"nginx","rules":[{"host":"other.i07.test","http":{"paths":[{"backend":{"service":{"name":"api","port":{"number":8080}}},"path":"/","pathType":"Prefix"}]}}]}}
+      nginx.ingress.kubernetes.io/permanent-redirect: https://example.test/target
+    creationTimestamp: "2026-12-11T17:44:29Z"
+    generation: 1
+    name: other-redirect
+    namespace: i07
+    resourceVersion: "1020"
+    uid: ebb351e1-9aa9-49ce-8654-c0cfc52eb4ca
+  spec:
+    ingressClassName: nginx
+    rules:
+    - host: other.i07.test
+      http:
+        paths:
+        - backend:
+            service:
+              name: api
+              port:
+                number: 8080
+          path: /
+          pathType: Prefix
+  status:
+    loadBalancer:
+      ingress:
+      - hostname: localhost
+kind: List
+metadata:
+  resourceVersion: ""

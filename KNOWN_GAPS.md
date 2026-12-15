@@ -2,12 +2,12 @@
 
 Language: **English**.
 
-**What this page answers:** what the published v0.10.2 does not do, or does not
+**What this page answers:** what the v0.10.3 release does not do, or does not
 prove yet, so a trial on a staging config starts from an honest list. It is not
 a roadmap; the reasons and the rejected alternatives are in the linked ADRs.
-Last reviewed 2026-12-06 against commit `3fc17b5`, the `v0.10.2` tag target
-([release record](docs/release-0.10.2.md)); `v0.10.1` was cut from `2ba60d6`
-and `v0.10.0` from `bdf88bb`.
+Last reviewed 2026-12-15 for the v0.10.3 tree
+([release record](docs/release-0.10.3.md)); `v0.10.2` was cut from `3fc17b5`,
+`v0.10.1` from `2ba60d6` and `v0.10.0` from `bdf88bb`.
 
 ## Out of scope by decision
 
@@ -20,7 +20,10 @@ and `v0.10.0` from `bdf88bb`.
   configured, resolved by DNS and health-checked
   ([ADR-0044](docs/adr/0044-no-native-service-discovery.md)).
 - **Kubernetes controller** — ingress-nginx objects are imported as files;
-  EQProxy does not watch the API server.
+  EQProxy does not watch the API server and does not reconcile Ingress. Running
+  EQProxy inside Kubernetes is supported, but changing an Ingress requires the
+  operator to export, import, read the report, validate and reload (SIGHUP or
+  the service manager); there is no automatic update.
 
 ## Implemented with narrower semantics
 
@@ -84,9 +87,9 @@ and `v0.10.0` from `bdf88bb`.
 - **A request field value that is not UTF-8 is a `400`**
   (EXT-M-05): the rule engine stores text and the forwarded bytes must match
   the decision. Upstream response bytes keep their exact bytes.
-- **No users outside the author yet.** v0.10.2 is not declared production
+- **No users outside the author yet.** v0.10.3 is not declared production
   ready; the Phase 9 gate is pending.
-- **The v0.10.2 release is Linux-only:** no Darwin binary is published, so macOS
+- **The v0.10.3 release is Linux-only:** no Darwin binary is published, so macOS
   users build from source. The macOS binaries verified locally during
   preparation were never shipped.
 

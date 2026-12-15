@@ -1,0 +1,200 @@
+[
+  {
+    "case": "rewrite_exact",
+    "host": "app.i07.test",
+    "path": "/api",
+    "ingress_nginx": {
+      "status": 200,
+      "location": null,
+      "content_type": "application/octet-stream",
+      "x_backend": "api",
+      "body": "backend=api path=/v2\n",
+      "body_sha256": "20ea47367f99a93d013f17dbfefcebbe920729721d3b376da89f409301008612"
+    },
+    "eqproxy": {
+      "status": 200,
+      "location": null,
+      "content_type": "application/octet-stream",
+      "x_backend": "api",
+      "body": "backend=api path=/v2\n",
+      "body_sha256": "20ea47367f99a93d013f17dbfefcebbe920729721d3b376da89f409301008612"
+    },
+    "equal": true
+  },
+  {
+    "case": "rewrite_query",
+    "host": "app.i07.test",
+    "path": "/api?x=1",
+    "ingress_nginx": {
+      "status": 200,
+      "location": null,
+      "content_type": "application/octet-stream",
+      "x_backend": "api",
+      "body": "backend=api path=/v2?x=1\n",
+      "body_sha256": "445be5b66c8f1998b69654ab381fe9f2535d637b91a26c39ebe304292c9cca1a"
+    },
+    "eqproxy": {
+      "status": 200,
+      "location": null,
+      "content_type": "application/octet-stream",
+      "x_backend": "api",
+      "body": "backend=api path=/v2?x=1\n",
+      "body_sha256": "445be5b66c8f1998b69654ab381fe9f2535d637b91a26c39ebe304292c9cca1a"
+    },
+    "equal": true
+  },
+  {
+    "case": "overlap_users",
+    "host": "app.i07.test",
+    "path": "/api/users?x=1",
+    "ingress_nginx": {
+      "status": 200,
+      "location": null,
+      "content_type": "application/octet-stream",
+      "x_backend": "default",
+      "body": "backend=default path=/api/users?x=1\n",
+      "body_sha256": "3dbfc5e32b6e4a9a3308759dcf4247f60c2716c6ebba8e369fdccc13f1b0156b"
+    },
+    "eqproxy": {
+      "status": 200,
+      "location": null,
+      "content_type": "application/octet-stream",
+      "x_backend": "default",
+      "body": "backend=default path=/api/users?x=1\n",
+      "body_sha256": "3dbfc5e32b6e4a9a3308759dcf4247f60c2716c6ebba8e369fdccc13f1b0156b"
+    },
+    "equal": true
+  },
+  {
+    "case": "health_default",
+    "host": "app.i07.test",
+    "path": "/health",
+    "ingress_nginx": {
+      "status": 200,
+      "location": null,
+      "content_type": "application/octet-stream",
+      "x_backend": "default",
+      "body": "backend=default path=/health\n",
+      "body_sha256": "e9400fcba163b2338c35566710be90cab6c82186c358a020b2119c170180ceb9"
+    },
+    "eqproxy": {
+      "status": 200,
+      "location": null,
+      "content_type": "application/octet-stream",
+      "x_backend": "default",
+      "body": "backend=default path=/health\n",
+      "body_sha256": "e9400fcba163b2338c35566710be90cab6c82186c358a020b2119c170180ceb9"
+    },
+    "equal": true
+  },
+  {
+    "case": "capture_case",
+    "host": "capture.i07.test",
+    "path": "/API/users?x=1",
+    "ingress_nginx": {
+      "status": 200,
+      "location": null,
+      "content_type": "application/octet-stream",
+      "x_backend": "api",
+      "body": "backend=api path=/users?x=1\n",
+      "body_sha256": "805778dbe1342267baa89cc0f67c3f393928bab369169a34abbee6ff94cce17d"
+    },
+    "eqproxy": {
+      "status": 200,
+      "location": null,
+      "content_type": "application/octet-stream",
+      "x_backend": "api",
+      "body": "backend=api path=/users?x=1\n",
+      "body_sha256": "805778dbe1342267baa89cc0f67c3f393928bab369169a34abbee6ff94cce17d"
+    },
+    "equal": true
+  },
+  {
+    "case": "capture_lower",
+    "host": "capture.i07.test",
+    "path": "/api/users?x=1",
+    "ingress_nginx": {
+      "status": 200,
+      "location": null,
+      "content_type": "application/octet-stream",
+      "x_backend": "api",
+      "body": "backend=api path=/users?x=1\n",
+      "body_sha256": "805778dbe1342267baa89cc0f67c3f393928bab369169a34abbee6ff94cce17d"
+    },
+    "eqproxy": {
+      "status": 200,
+      "location": null,
+      "content_type": "application/octet-stream",
+      "x_backend": "api",
+      "body": "backend=api path=/users?x=1\n",
+      "body_sha256": "805778dbe1342267baa89cc0f67c3f393928bab369169a34abbee6ff94cce17d"
+    },
+    "equal": true
+  },
+  {
+    "case": "independent_host",
+    "host": "independent.i07.test",
+    "path": "/",
+    "ingress_nginx": {
+      "status": 200,
+      "location": null,
+      "content_type": "application/octet-stream",
+      "x_backend": "api",
+      "body": "backend=api path=/\n",
+      "body_sha256": "2dba248fd079b6e07c9f13f3be18636c141cf8cbf5d3de1ddce103c0cff391cf"
+    },
+    "eqproxy": {
+      "status": 200,
+      "location": null,
+      "content_type": "application/octet-stream",
+      "x_backend": "api",
+      "body": "backend=api path=/\n",
+      "body_sha256": "2dba248fd079b6e07c9f13f3be18636c141cf8cbf5d3de1ddce103c0cff391cf"
+    },
+    "equal": true
+  },
+  {
+    "case": "redirect_permanent",
+    "host": "other.i07.test",
+    "path": "/anything?q=2",
+    "ingress_nginx": {
+      "status": 301,
+      "location": "https://example.test/target",
+      "content_type": "text/html",
+      "x_backend": null,
+      "body": "<html>\r\n<head><title>301 Moved Permanently</title></head>\r\n<body>\r\n<center><h1>301 Moved Permanently</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n",
+      "body_sha256": "9e17cb15dd75bbbd5dbb984eda674863c3b10ab72613cf8a39a00c3e11a8492a"
+    },
+    "eqproxy": {
+      "status": 301,
+      "location": "https://example.test/target",
+      "content_type": "text/html",
+      "x_backend": null,
+      "body": "<html>\r\n<head><title>301 Moved Permanently</title></head>\r\n<body>\r\n<center><h1>301 Moved Permanently</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n",
+      "body_sha256": "9e17cb15dd75bbbd5dbb984eda674863c3b10ab72613cf8a39a00c3e11a8492a"
+    },
+    "equal": true
+  },
+  {
+    "case": "unknown_host_default",
+    "host": "missing.i07.test",
+    "path": "/unknown",
+    "ingress_nginx": {
+      "status": 200,
+      "location": null,
+      "content_type": "application/octet-stream",
+      "x_backend": "api",
+      "body": "backend=api path=/unknown\n",
+      "body_sha256": "9e0ebf64e16fba01674552c6dc29685f2fbc2585d605e57ce9fa903f2052b42d"
+    },
+    "eqproxy": {
+      "status": 200,
+      "location": null,
+      "content_type": "application/octet-stream",
+      "x_backend": "api",
+      "body": "backend=api path=/unknown\n",
+      "body_sha256": "9e0ebf64e16fba01674552c6dc29685f2fbc2585d605e57ce9fa903f2052b42d"
+    },
+    "equal": true
+  }
+]

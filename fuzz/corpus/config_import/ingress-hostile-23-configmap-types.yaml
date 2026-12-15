@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: ingress-nginx-controller, namespace: ingress-nginx}
+data:
+  proxy-body-size: true
+  proxy-read-timeout: [1, 2]
+  proxy-send-timeout: {x: y}
+  use-forwarded-headers: 1
+  enable-real-ip: null

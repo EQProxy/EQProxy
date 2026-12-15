@@ -41,3 +41,6 @@ path = "fuzz_targets/config_import.rs"
 test = false
 doc = false
 bench = false
+
+[patch.crates-io]
+quinn-proto = { path = "../vendor/quinn-proto" }

@@ -1919,6 +1919,11 @@ fn compact_json(value: &Json) -> String {
 fn yaml_to_json(value: &super::yaml::Value) -> Json {
     match value {
         super::yaml::Value::Null => Json::Null,
+        super::yaml::Value::Bool(value) => Json::Bool(*value),
+        super::yaml::Value::Number(text) => text.parse::<i64>().map_or_else(
+            |_| Json::String(text.clone()),
+            |number| Json::Number(number.into()),
+        ),
         super::yaml::Value::Scalar(text) => {
             if text == "true" {
                 Json::Bool(true)
@@ -1973,6 +1978,7 @@ mod tests {
                 traefik_static: Some(static_text),
                 traefik_docker: None,
                 traefik_file: None,
+                controller_evidence: None,
             },
         )
     }
@@ -1986,6 +1992,7 @@ mod tests {
                 traefik_static: Some(static_text),
                 traefik_docker: None,
                 traefik_file: None,
+                controller_evidence: None,
             },
         )
     }

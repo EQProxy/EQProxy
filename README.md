@@ -32,6 +32,14 @@ but a directive was refused or converted with less security than the source
 declared (the one-line summary names the degraded directives and the report
 explains each one), and **1** when nothing was written.
 
+**Kubernetes boundary.** For ingress-nginx, EQProxy imports Kubernetes objects
+from a **file** and translates each rule into a listener rule. It is **not a
+controller**: it does not watch the API server and does not reconcile an
+Ingress when the object changes. After a change, export the objects again,
+re-import, read the report, validate and reload the process (`SIGHUP` or the
+service manager's own mechanism); there is no automatic update. Running EQProxy
+inside Kubernetes is supported; watching and reconciling Ingress is not.
+
 ## Why you'd try this
 
 **You keep your config.** `config import` reads nginx, HAProxy,
@@ -56,14 +64,11 @@ JSON Schema for editor completion; `doctor` and the
 
 ## Status
 
-**v0.10.2 · pre-1.0 · not production-ready.** The published tag passed
-`cargo test --workspace --no-fail-fast` with **1024 passed, 0 failed** on
-native Netcup/amd64 and Oracle/arm64 (nextest: 1024 passed, 8 declared skips),
-across real HTTP/1.1, HTTP/2 and HTTP/3 dataplanes; there are still no users
-outside the author. The published artifact is `v0.10.2`
-([release record](docs/release-0.10.2.md)) with image index
-`sha256:d329338e…` and Scout 0 critical / 0 high / 0 medium / 0 low on both
-architectures.
+**v0.10.3 · pre-1.0 · not production-ready.** The 0.10.3 release record
+([docs/release-0.10.3.md](docs/release-0.10.3.md)) carries the gates, candidate
+evidence and publication procedure; the tag workflow publishes the binaries and
+image, and their checksums/digests are recorded there. There are still no users
+outside the author.
 Try it on a staging config and tell me what breaks:
 [KNOWN_GAPS.md](KNOWN_GAPS.md) · [open an issue](https://github.com/EQProxy/EQProxy/issues).
 
@@ -205,6 +210,7 @@ meaningful when the container is started with `run --config …`.
 | [Caddy migration](docs/caddy-migration.md) | What changes, the migration loop and the differential |
 | [Traefik migration](docs/traefik-migration.md) | Rules, priorities, middlewares, labels and `@file`/`@docker` references |
 | [Migration matrix](docs/migration/README.md) | 70/70 for the four original sources (HAProxy, nginx, ingress-nginx, Envoy) |
+| [ingress-nginx migration guide](docs/ingress-nginx-migration-guide.md) | Inventory, import, validate, shadow, cutover, rollback and retirement |
 | [Differential corpus](docs/differential-corpus.md) | 31/31 against the four original sources; Caddy/Traefik have separate evidence |
 | [SPEC.md](SPEC.md) · [THREAT_MODEL.md](THREAT_MODEL.md) | Goals, architecture, non-protections |
 | [docs/semantics.md](docs/semantics.md) | Per-feature semantics, limits and what EQProxy does **not** do |

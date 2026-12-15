@@ -685,6 +685,7 @@ async fn start_ruled_cached_proxy(
             }),
             ..ResolvedHeaders::default()
         }),
+        overrides: eqproxy_net::RouteOverrides::default(),
     }];
     let cfg = ResolvedListener::new(
         "web",

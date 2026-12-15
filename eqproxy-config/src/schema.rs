@@ -905,6 +905,12 @@ pub struct RewriteConfig {
     /// Replaces the rule's matched `path_prefix` in the forwarded target
     /// (literal, no regex; `""` strips the prefix). Query untouched.
     pub path_prefix_rewrite: Option<String>,
+    /// Replaces the whole forwarded path (query untouched), for nginx
+    /// `rewrite-target` semantics that discard the matched suffix.
+    pub path_replace: Option<String>,
+    /// Regex rewrite: the rule's `path_regex` is replaced with this template
+    /// (`$1`, `$2`, …), query untouched.
+    pub path_regex_replace: Option<String>,
     /// Exact value of the upstream `Host` header.
     pub host_rewrite: Option<String>,
 }
@@ -917,6 +923,11 @@ pub struct RedirectConfig {
     pub status: Option<u16>,
     /// Location template: literal text plus `$host`, `$uri`, `$request_uri`.
     pub location: String,
+    /// Body sent with the 3xx (default empty; ingress-nginx redirects send
+    /// its HTML page).
+    pub body: Option<String>,
+    /// `Content-Type` of that body (default `text/plain` when empty).
+    pub content_type: Option<String>,
 }
 
 /// Local response served without contacting a backend (v0.6 slice 2;
@@ -1037,6 +1048,33 @@ pub struct MapConfig {
 pub struct RuleConfig {
     /// Display name for `explain`/logs (default `"rule-N"`).
     pub name: Option<String>,
+    /// Route override: TCP/TLS connect timeout for this rule.
+    #[serde(
+        default,
+        deserialize_with = "duration::deserialize_optional",
+        serialize_with = "duration::serialize_optional"
+    )]
+    #[schemars(with = "Option<String>")]
+    pub connect_timeout: Option<Duration>,
+    /// Route override: upstream read timeout for this rule.
+    #[serde(
+        default,
+        deserialize_with = "duration::deserialize_optional",
+        serialize_with = "duration::serialize_optional"
+    )]
+    #[schemars(with = "Option<String>")]
+    pub backend_read_timeout: Option<Duration>,
+    /// Route override: upstream send timeout for this rule.
+    #[serde(
+        default,
+        deserialize_with = "duration::deserialize_optional",
+        serialize_with = "duration::serialize_optional"
+    )]
+    #[schemars(with = "Option<String>")]
+    pub backend_send_timeout: Option<Duration>,
+    /// Route override: response head buffer for this rule.
+    #[serde(default)]
+    pub response_head_bytes: Option<usize>,
     /// Action: backend that receives the matching requests.
     pub use_backend: Option<String>,
     /// Action: weighted traffic split across backends (B-I11 canary;
@@ -1373,9 +1411,22 @@ pub struct ListenerConfig {
     #[schemars(with = "String")]
     pub client_header_timeout: Duration,
     /// Server phase: maximum to receive the response head (`http` only).
+    /// Kept as the fallback when `backend_read_timeout` is not set.
     #[serde(default = "default_server_header_timeout", with = "duration")]
     #[schemars(with = "String")]
     pub server_header_timeout: Duration,
+    /// Maximum pause between successive reads from the upstream (nginx
+    /// `proxy_read_timeout`). `"0s"` = disabled and falls back to
+    /// `idle_timeout`; applies to the response head and body.
+    #[serde(default, with = "duration")]
+    #[schemars(with = "String")]
+    pub backend_read_timeout: Duration,
+    /// Maximum pause between successive writes to the upstream (nginx
+    /// `proxy_send_timeout`). `"0s"` = disabled and falls back to
+    /// `idle_timeout`; applies to the request head and body.
+    #[serde(default, with = "duration")]
+    #[schemars(with = "String")]
+    pub backend_send_timeout: Duration,
     /// Total duration cap for one forwarded exchange (`http` only;
     /// `"0s"` disables): request body + response head + response body.
     /// `max_stream_duration` (B-H11/B-E12) — complements `idle_timeout`:
@@ -1402,6 +1453,17 @@ pub struct ListenerConfig {
     /// `X-Forwarded-For`/`X-Real-IP` handling (`http` only; B-N4).
     #[serde(default)]
     pub forwarded_headers: ForwardedHeaders,
+    /// Trusted proxy CIDRs for real-client-IP resolution (nginx
+    /// `proxy-real-ip-cidr`). Empty = no header is trusted for identity.
+    #[serde(default)]
+    pub real_ip_cidrs: Vec<String>,
+    /// Header carrying the forwarded chain (default `X-Forwarded-For`).
+    #[serde(default)]
+    pub real_ip_header: Option<String>,
+    /// Walk the chain recursively, skipping trusted hops (nginx
+    /// `real_ip_recursive on`).
+    #[serde(default)]
+    pub real_ip_recursive: bool,
     /// Custom response when no server is available (C9 minimal).
     #[serde(default)]
     pub local_response: Option<LocalResponseConfig>,
@@ -1460,6 +1522,11 @@ pub struct LimitsConfig {
     /// 1024..=1048576.
     #[serde(default)]
     pub stream_buffer_bytes: Option<usize>,
+    /// Maximum **response** head from the upstream, bytes (nginx
+    /// `proxy_buffer_size`). Independent from the request-head bound;
+    /// default 16384, range 1024..=1048576.
+    #[serde(default = "default_max_head_bytes")]
+    pub response_head_bytes: usize,
 }
 
 impl Default for LimitsConfig {
@@ -1469,6 +1536,7 @@ impl Default for LimitsConfig {
             max_headers: default_max_headers(),
             max_body_bytes: None,
             stream_buffer_bytes: None,
+            response_head_bytes: default_max_head_bytes(),
         }
     }
 }

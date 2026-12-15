@@ -1,0 +1,122 @@
+# ingress-nginx annotations registry (bare key, verdict, conditions).
+# Source: kubernetes/ingress-nginx dbb11b92ddb77bee9c35e462479129354c84f939
+# Document: docs/user-guide/nginx-configuration/annotations.md
+# SHA-256: accd1f546187c8f0d997a53024549a207050c9a83c2cf9484a15a59e42810e46
+# Generated table: docs/ingress-nginx-annotations.md
+affinity	revisar	Modos `cookie`/`ip`: el importador solo avisa; configure `[backend.*.affinity]` a mano. Otros modos quedan sin equivalente.
+affinity-canary-behavior	revisar	Comportamiento de afinidad durante canary: no traducido; revisar con el split manual.
+affinity-mode	revisar	Modo de afinidad (balanced/persistent): no traducido; decida la política en `[backend.*.affinity]`.
+app-root	revisar	Redirección local: el importador no lee esta anotación. Créela como `[[listener.*.rules]].redirect` si necesita el mismo efecto.
+auth-cache-duration	revisar	Autenticación externa de ingress-nginx; el importador no emite la configuración de auth ni certificados de cliente. Revise y configure `[listener.*.rules].auth` o mTLS a mano.
+auth-cache-key	revisar	Autenticación externa de ingress-nginx; el importador no emite la configuración de auth ni certificados de cliente. Revise y configure `[listener.*.rules].auth` o mTLS a mano.
+auth-keepalive	revisar	Autenticación externa de ingress-nginx; el importador no emite la configuración de auth ni certificados de cliente. Revise y configure `[listener.*.rules].auth` o mTLS a mano.
+auth-keepalive-requests	revisar	Autenticación externa de ingress-nginx; el importador no emite la configuración de auth ni certificados de cliente. Revise y configure `[listener.*.rules].auth` o mTLS a mano.
+auth-keepalive-share-vars	revisar	Autenticación externa de ingress-nginx; el importador no emite la configuración de auth ni certificados de cliente. Revise y configure `[listener.*.rules].auth` o mTLS a mano.
+auth-keepalive-timeout	revisar	Autenticación externa de ingress-nginx; el importador no emite la configuración de auth ni certificados de cliente. Revise y configure `[listener.*.rules].auth` o mTLS a mano.
+auth-proxy-set-headers	revisar	Autenticación externa de ingress-nginx; el importador no emite la configuración de auth ni certificados de cliente. Revise y configure `[listener.*.rules].auth` o mTLS a mano.
+auth-realm	revisar	Autenticación externa de ingress-nginx; el importador no emite la configuración de auth ni certificados de cliente. Revise y configure `[listener.*.rules].auth` o mTLS a mano.
+auth-secret	revisar	Autenticación externa de ingress-nginx; el importador no emite la configuración de auth ni certificados de cliente. Revise y configure `[listener.*.rules].auth` o mTLS a mano.
+auth-secret-type	revisar	Autenticación externa de ingress-nginx; el importador no emite la configuración de auth ni certificados de cliente. Revise y configure `[listener.*.rules].auth` o mTLS a mano.
+auth-snippet	rechazada	Snippet NGINX embebido: EQProxy no lo ejecuta ni traduce; el Ingress se omite, no se emite ninguna ruta y el efecto (auth, cabeceras o restricciones) debe resolverse explícitamente antes del corte.
+auth-tls-error-page	revisar	Autenticación externa de ingress-nginx; el importador no emite la configuración de auth ni certificados de cliente. Revise y configure `[listener.*.rules].auth` o mTLS a mano.
+auth-tls-match-cn	revisar	Autenticación externa de ingress-nginx; el importador no emite la configuración de auth ni certificados de cliente. Revise y configure `[listener.*.rules].auth` o mTLS a mano.
+auth-tls-pass-certificate-to-upstream	revisar	Autenticación externa de ingress-nginx; el importador no emite la configuración de auth ni certificados de cliente. Revise y configure `[listener.*.rules].auth` o mTLS a mano.
+auth-tls-secret	revisar	Autenticación externa de ingress-nginx; el importador no emite la configuración de auth ni certificados de cliente. Revise y configure `[listener.*.rules].auth` o mTLS a mano.
+auth-tls-verify-client	revisar	Autenticación externa de ingress-nginx; el importador no emite la configuración de auth ni certificados de cliente. Revise y configure `[listener.*.rules].auth` o mTLS a mano.
+auth-tls-verify-depth	revisar	Autenticación externa de ingress-nginx; el importador no emite la configuración de auth ni certificados de cliente. Revise y configure `[listener.*.rules].auth` o mTLS a mano.
+auth-type	revisar	Autenticación externa de ingress-nginx; el importador no emite la configuración de auth ni certificados de cliente. Revise y configure `[listener.*.rules].auth` o mTLS a mano.
+auth-url	revisar	Autenticación externa de ingress-nginx; el importador no emite la configuración de auth ni certificados de cliente. Revise y configure `[listener.*.rules].auth` o mTLS a mano.
+backend-protocol	revisar	`AUTO_HTTP`/`HTTP` es informativo (HTTP/1.1 al backend); `GRPC`/`HTTPS` requieren `[backend.*.tls]` a mano; otros valores quedan sin equivalente.
+canary	revisar	Anotación oficial de ingress-nginx sin traducción automática en el importador; revise el valor y configúrela a mano si afecta al servicio.
+canary-by-cookie	revisar	Canary de ingress-nginx: no se traduce a reglas `split`/cabeceras/cookies; créelo a mano en `[[listener.*.rules]]`.
+canary-by-header	revisar	Canary de ingress-nginx: no se traduce a reglas `split`/cabeceras/cookies; créelo a mano en `[[listener.*.rules]]`.
+canary-by-header-pattern	revisar	Canary de ingress-nginx: no se traduce a reglas `split`/cabeceras/cookies; créelo a mano en `[[listener.*.rules]]`.
+canary-by-header-value	revisar	Canary de ingress-nginx: no se traduce a reglas `split`/cabeceras/cookies; créelo a mano en `[[listener.*.rules]]`.
+canary-weight	revisar	Canary de ingress-nginx: no se traduce a reglas `split`/cabeceras/cookies; créelo a mano en `[[listener.*.rules]]`.
+canary-weight-total	revisar	Canary de ingress-nginx: no se traduce a reglas `split`/cabeceras/cookies; créelo a mano en `[[listener.*.rules]]`.
+client-body-buffer-size	revisar	Comportamiento de buffering de nginx no modelado; EQProxy no expone estos knobs por Ingress.
+configuration-snippet	rechazada	Snippet NGINX embebido: EQProxy no lo ejecuta ni traduce; el Ingress se omite, no se emite ninguna ruta y el efecto (auth, cabeceras o restricciones) debe resolverse explícitamente antes del corte.
+connection-proxy-header	revisar	Cabeceras/reescritura no traducidas automáticamente; use `set_headers`/`del_headers`/`rewrite` en las reglas.
+cors-allow-credentials	revisar	CORS parcial: el importador solo emite `allow_origin`; el resto de campos de CORS hay que transcribirlos a mano.
+cors-allow-headers	revisar	CORS parcial: el importador solo emite `allow_origin`; el resto de campos de CORS hay que transcribirlos a mano.
+cors-allow-methods	revisar	CORS parcial: el importador solo emite `allow_origin`; el resto de campos de CORS hay que transcribirlos a mano.
+cors-allow-origin	convertida	Emite `[[listener.*.rules]].cors.allow_origin` con el valor literal; se aplica aunque `enable-cors` no esté presente.
+cors-expose-headers	revisar	CORS parcial: el importador solo emite `allow_origin`; el resto de campos de CORS hay que transcribirlos a mano.
+cors-max-age	revisar	CORS parcial: el importador solo emite `allow_origin`; el resto de campos de CORS hay que transcribirlos a mano.
+custom-headers	revisar	Cabeceras/reescritura no traducidas automáticamente; use `set_headers`/`del_headers`/`rewrite` en las reglas.
+custom-http-errors	revisar	El importador no puede leer el body del default backend; revisa la lista y añade `[[listener.*.error_pages]]` con body/file e `intercept = true`.
+default-backend	revisar	Backend por defecto del controlador: no se traduce; resuelva el servicio/endpoints y cree el fallback manualmente.
+denylist-source-range	revisar	Lista negra sin traducción directa: invierta la regla a la allowlist positiva (`ip`) a mano.
+enable-access-log	revisar	Log de acceso por Ingress: EQProxy solo tiene el sink global `[access_log]`; no hay anotación por Ingress.
+enable-cors	revisar	Con `"true"` activa `cors.allow_origin = "*"` (o el valor de `cors-allow-origin`), pero el reporte lo clasifica como **revisar** porque el comodín cambia la política CORS; con `"false"` no emite CORS. Revísalo antes de aplicar.
+enable-global-auth	revisar	Auth global del controlador: no se traduce; configure auth por listener/regla.
+enable-modsecurity	revisar	WAF/ModSecurity no implementado en el importador; use un plugin/filtro externo.
+enable-opentelemetry	revisar	Telemetría OpenTelemetry no implementada; no hay campo equivalente.
+enable-owasp-core-rules	revisar	WAF/ModSecurity no implementado en el importador; use un plugin/filtro externo.
+enable-rewrite-log	revisar	Log de rewrites: sin equivalente por Ingress; use `[access_log]` global.
+force-ssl-redirect	revisar	Fuerza TLS, pero la redirección HTTP → HTTPS no se emite como regla; créela explícitamente.
+from-to-www-redirect	revisar	Redirección local: el importador no lee esta anotación. Créela como `[[listener.*.rules]].redirect` si necesita el mismo efecto.
+http2-push-preload	revisar	HTTP/2 server push está obsoleto y EQProxy no lo implementa; no hay equivalente.
+limit-connections	revisar	EQProxy solo tiene `maxconn` por listener, no un límite por cliente/IP como ingress-nginx; revise el valor.
+limit-rps	convertida	Valor entero positivo: emite `[[listener.*.rules]].rate_limit rate = N, per = "1s"`; un valor no numérico pasa a revisar.
+load-balance	convertida	`round_robin`/`roundrobin` emite `balance = "roundrobin"`; `least_conn` emite `balance = "leastconn"`; otros valores quedan como rechazo sin equivalente.
+mirror-host	revisar	Mirror de peticiones no implementado en el importador; no hay campo equivalente.
+mirror-request-body	revisar	Mirror de peticiones no implementado en el importador; no hay campo equivalente.
+mirror-target	revisar	Mirror de peticiones no implementado en el importador; no hay campo equivalente.
+modsecurity-snippet	rechazada	Snippet NGINX embebido: EQProxy no lo ejecuta ni traduce; el Ingress se omite, no se emite ninguna ruta y el efecto (auth, cabeceras o restricciones) debe resolverse explícitamente antes del corte.
+modsecurity-transaction-id	revisar	WAF/ModSecurity no implementado en el importador; use un plugin/filtro externo.
+opentelemetry-trust-incoming-span	revisar	Telemetría OpenTelemetry no implementada; no hay campo equivalente.
+permanent-redirect	convertida	Emite una regla `redirect` 301 con `Location` y el body HTML de nginx (`text/html`); sólo cubre 301, no `permanent-redirect-code`.
+permanent-redirect-code	revisar	Redirección local: el importador no lee esta anotación. Créela como `[[listener.*.rules]].redirect` si necesita el mismo efecto.
+preserve-trailing-slash	revisar	Redirección local: el importador no lee esta anotación. Créela como `[[listener.*.rules]].redirect` si necesita el mismo efecto.
+proxy-body-size	convertida	Tamaño válido: `listener.limits.max_body_bytes` del primer Ingress que reclama la dirección; un tamaño no reconocido pasa a revisar. El límite es por listener, no por ruta.
+proxy-buffer-size	convertida	`listener.limits.response_head_bytes`: límite de la cabecera de respuesta del upstream.
+proxy-buffering	revisar	Comportamiento de buffering de nginx no modelado; EQProxy no expone estos knobs por Ingress.
+proxy-buffers-number	revisar	Comportamiento de buffering de nginx no modelado; EQProxy no expone estos knobs por Ingress.
+proxy-busy-buffers-size	revisar	Comportamiento de buffering de nginx no modelado; EQProxy no expone estos knobs por Ingress.
+proxy-connect-timeout	convertida	Duración válida: `listener.connect_timeout` del primer Ingress que reclama la dirección; una duración inválida pasa a revisar. El límite es por listener.
+proxy-cookie-domain	revisar	Manipulación de cookies del upstream no implementada; use reglas de cabeceras/reescritura a mano.
+proxy-cookie-path	revisar	Manipulación de cookies del upstream no implementada; use reglas de cabeceras/reescritura a mano.
+proxy-http-version	revisar	EQProxy habla HTTP/1.1 al backend por defecto; el cambio de versión del upstream no se traduce.
+proxy-max-temp-file-size	revisar	Comportamiento de buffering de nginx no modelado; EQProxy no expone estos knobs por Ingress.
+proxy-next-upstream	revisar	Política de reintentos de nginx: EQProxy tiene `retries` + `retry_non_idempotent`; traslade la política a mano.
+proxy-next-upstream-timeout	revisar	Timeout de reintentos: no hay campo equivalente exacto; configure `timeout`/retries y revise.
+proxy-next-upstream-tries	revisar	Número de reintentos: no se copia automáticamente; use `[backend.*].retries` y revise idempotencia.
+proxy-read-timeout	convertida	`listener.backend_read_timeout`: pausa entre lecturas del upstream, con precedencia sobre el ConfigMap.
+proxy-redirect-from	revisar	Manipulación de cookies del upstream no implementada; use reglas de cabeceras/reescritura a mano.
+proxy-redirect-to	revisar	Manipulación de cookies del upstream no implementada; use reglas de cabeceras/reescritura a mano.
+proxy-request-buffering	revisar	Comportamiento de buffering de nginx no modelado; EQProxy no expone estos knobs por Ingress.
+proxy-send-timeout	convertida	`listener.backend_send_timeout`: pausa entre escrituras al upstream, con precedencia sobre el ConfigMap.
+proxy-ssl-ciphers	revisar	TLS hacia el backend: configure `[backend.*.tls]` (verify, ca_file, server_name) a mano; los secretos de Kubernetes no se copian.
+proxy-ssl-name	revisar	TLS hacia el backend: configure `[backend.*.tls]` (verify, ca_file, server_name) a mano; los secretos de Kubernetes no se copian.
+proxy-ssl-protocols	revisar	TLS hacia el backend: configure `[backend.*.tls]` (verify, ca_file, server_name) a mano; los secretos de Kubernetes no se copian.
+proxy-ssl-secret	revisar	TLS hacia el backend: configure `[backend.*.tls]` (verify, ca_file, server_name) a mano; los secretos de Kubernetes no se copian.
+proxy-ssl-server-name	revisar	TLS hacia el backend: configure `[backend.*.tls]` (verify, ca_file, server_name) a mano; los secretos de Kubernetes no se copian.
+proxy-ssl-verify	revisar	TLS hacia el backend: configure `[backend.*.tls]` (verify, ca_file, server_name) a mano; los secretos de Kubernetes no se copian.
+proxy-ssl-verify-depth	revisar	TLS hacia el backend: configure `[backend.*.tls]` (verify, ca_file, server_name) a mano; los secretos de Kubernetes no se copian.
+rewrite-target	convertida	Valor literal: `rewrite.path_replace` sustituye la ruta completa y conserva la query; con `$1`/`$2` exige `use-regex` y emite `path_regex_replace`. El matching regex se aplica a todas las rutas del host, como el controller; revisa orden y límites.
+satisfy	revisar	Combinación `any`/`all` de auth y allowlist: EQProxy no modela esa composición; revísela a mano.
+server-alias	revisar	Hosts adicionales del server: el importador no los añade; cree reglas `host` separadas.
+server-snippet	rechazada	Snippet NGINX embebido: EQProxy no lo ejecuta ni traduce; el Ingress se omite, no se emite ninguna ruta y el efecto (auth, cabeceras o restricciones) debe resolverse explícitamente antes del corte.
+service-upstream	revisar	Uso del nombre de Service como upstream: el importador ya usa el DNS del Service cuando faltan Endpoints; revise el caso concreto.
+session-cookie-change-on-failure	revisar	Afinidad de sesión por cookie: el importador solo avisa; configure `[backend.*.affinity]` a mano.
+session-cookie-conditional-samesite-none	revisar	Afinidad de sesión por cookie: el importador solo avisa; configure `[backend.*.affinity]` a mano.
+session-cookie-domain	revisar	Afinidad de sesión por cookie: el importador solo avisa; configure `[backend.*.affinity]` a mano.
+session-cookie-expires	revisar	Afinidad de sesión por cookie: el importador solo avisa; configure `[backend.*.affinity]` a mano.
+session-cookie-max-age	revisar	Afinidad de sesión por cookie: el importador solo avisa; configure `[backend.*.affinity]` a mano.
+session-cookie-name	revisar	Afinidad de sesión por cookie: el importador solo avisa; configure `[backend.*.affinity]` a mano.
+session-cookie-path	revisar	Afinidad de sesión por cookie: el importador solo avisa; configure `[backend.*.affinity]` a mano.
+session-cookie-samesite	revisar	Afinidad de sesión por cookie: el importador solo avisa; configure `[backend.*.affinity]` a mano.
+session-cookie-secure	revisar	Afinidad de sesión por cookie: el importador solo avisa; configure `[backend.*.affinity]` a mano.
+ssl-ciphers	revisar	Las cipher suites las gestiona rustls/aws-lc-rs y no son configurables por listener; no hay traducción.
+ssl-passthrough	rechazada	Con `"true"` el Ingress se omite por completo (no hay rutas TLS/SNI sin terminar); el resto de sus anotaciones se diagnostica como no convertida. Alternativa: terminación TLS en EQProxy o un listener `tcp` manual.
+ssl-prefer-server-ciphers	revisar	rustls no expone la preferencia de cipher suites del servidor; no hay traducción.
+ssl-redirect	revisar	La redirección 80 → 443 es un listener/regla aparte; el conversor genera el listener que sirve tráfico, no el redirect.
+stream-snippet	rechazada	Snippet NGINX embebido: EQProxy no lo ejecuta ni traduce; el Ingress se omite, no se emite ninguna ruta y el efecto (auth, cabeceras o restricciones) debe resolverse explícitamente antes del corte.
+temporal-redirect	revisar	Redirección local: el importador no lee esta anotación. Créela como `[[listener.*.rules]].redirect` si necesita el mismo efecto.
+temporal-redirect-code	revisar	Redirección local: el importador no lee esta anotación. Créela como `[[listener.*.rules]].redirect` si necesita el mismo efecto.
+upstream-hash-by	revisar	Hash de upstream por variable: EQProxy tiene `hash_policy` en `split`, pero no se traduce desde esta anotación.
+upstream-vhost	revisar	Cabeceras/reescritura no traducidas automáticamente; use `set_headers`/`del_headers`/`rewrite` en las reglas.
+use-regex	convertida	Con `"true"` las rutas del host se emiten con `path_regex` case-insensitive; con `"false"` se mantienen prefijos literales. Afecta a todas las rutas del host, no solo a este Ingress; revisa el orden de reglas solapadas.
+whitelist-source-range	convertida	Lista de CIDR separada por comas: regla `ip` del listener. No se convierte en lista negra.
+x-forwarded-prefix	revisar	Cabeceras/reescritura no traducidas automáticamente; use `set_headers`/`del_headers`/`rewrite` en las reglas.

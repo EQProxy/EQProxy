@@ -1,0 +1,11 @@
+docs/ingress-nginx-migration-guide.md:4:un controller de Kubernetes**. No hace `watch`, no reconcilia Ingress ni crea
+docs/ingress-nginx-migration-guide.md:200:hay reconciliación ni “apply” remoto de Ingress. `config apply` es **estado
+docs/ingress-nginx-migration-guide.md:317:- **No es un controller:** sin watch/reconciliación; cada cambio exige
+docs/site-ingress-nginx-boundary.md:14:> **EQProxy is not a Kubernetes controller.** It imports ingress-nginx objects
+docs/site-ingress-nginx-boundary.md:15:> from a file; it does not watch the API server or reconcile an Ingress when
+README.md:37:controller**: it does not watch the API server and does not reconcile an
+README.md:41:inside Kubernetes is supported; watching and reconciling Ingress is not.
+KNOWN_GAPS.md:22:- **Kubernetes controller** — ingress-nginx objects are imported as files;
+KNOWN_GAPS.md:23:  EQProxy does not watch the API server and does not reconcile Ingress. Running
+eqproxy-config/src/import/report.rs:538:            "\n> **Frontera Kubernetes:** EQProxy importa objetos desde ficheros. No es un controller: no observa la API, no hace `watch` ni reconcilia Ingress. Cuando cambien los objetos, vuelva a exportar, importar, revisar este informe, validar y recargar el proceso (`SIGHUP` o el mecanismo de su servicio); no hay actualización automática.\n\n",
+eqproxy-config/src/import/report.rs:966:        assert!(report.contains("Frontera Kubernetes"), "{report}");

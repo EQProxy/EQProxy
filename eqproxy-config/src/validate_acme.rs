@@ -65,7 +65,7 @@ pub(crate) fn check(config: &Config, source: &str, file: &Path, result: &mut Che
         err(
             "acme.sets".to_owned(),
             "an [acme] section needs at least one [acme.sets.<name>]".to_owned(),
-            "[acme.sets.main] names = [\"example.com\"]".to_owned(),
+            "[acme.sets.main] names = [\"acme-test.exyonq.com\"]".to_owned(),
             "[acme]",
         );
     }
@@ -78,7 +78,7 @@ pub(crate) fn check(config: &Config, source: &str, file: &Path, result: &mut Che
             err(
                 format!("{prefix}.names"),
                 "a certificate set needs at least one DNS name".to_owned(),
-                "names = [\"example.com\", \"www.example.com\"]".to_owned(),
+                "names = [\"acme-test.exyonq.com\", \"www.acme-test.exyonq.com\"]".to_owned(),
                 &section,
             );
         }
@@ -93,7 +93,7 @@ pub(crate) fn check(config: &Config, source: &str, file: &Path, result: &mut Che
                 err(
                     format!("{prefix}.names"),
                     format!("\"{raw}\" is not a DNS name"),
-                    "names = [\"example.com\"]".to_owned(),
+                    "names = [\"acme-test.exyonq.com\"]".to_owned(),
                     &section,
                 );
                 continue;
@@ -276,11 +276,11 @@ acme = "main"
 server = "127.0.0.1:9000"
 [acme]
 directory = "https://acme-staging-v02.api.letsencrypt.org/directory"
-contact = ["ops@example.com"]
+contact = ["ops@acme-test.exyonq.com"]
 accept_terms = true
 storage = "/tmp/eqproxy-acme"
 [acme.sets.main]
-names = ["example.com"]
+names = ["acme-test.exyonq.com"]
 challenge = "http-01"
 "#;
 
@@ -293,7 +293,10 @@ challenge = "http-01"
     fn terms_and_wildcard_rules_are_enforced() {
         let no_terms = BASE.replace("accept_terms = true", "accept_terms = false");
         assert!(errors(&no_terms).iter().any(|e| e.contains("accept_terms")));
-        let wildcard = BASE.replace("names = [\"example.com\"]", "names = [\"*.example.com\"]");
+        let wildcard = BASE.replace(
+            "names = [\"acme-test.exyonq.com\"]",
+            "names = [\"*.acme-test.exyonq.com\"]",
+        );
         assert!(errors(&wildcard).iter().any(|e| e.contains("dns-01")));
     }
 
@@ -301,7 +304,10 @@ challenge = "http-01"
     fn dns_challenge_needs_a_provider() {
         let dns = BASE
             .replace("challenge = \"http-01\"", "challenge = \"dns-01\"")
-            .replace("names = [\"example.com\"]", "names = [\"*.example.com\"]");
+            .replace(
+                "names = [\"acme-test.exyonq.com\"]",
+                "names = [\"*.acme-test.exyonq.com\"]",
+            );
         assert!(errors(&dns).iter().any(|e| e.contains("dns")));
     }
 

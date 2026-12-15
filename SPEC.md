@@ -2,12 +2,12 @@
 
 Language: **English**.
 
-- Document version: 0.5 — state refreshed after v0.10.2
+- Document version: 0.5 — state refreshed for v0.10.3
 - Date: 2026-10-12 (created)
-- Project state: **v0.10.2 published (2026-12-06); not declared production
+- Project state: **v0.10.3 release (2026-12-15); not declared production
   ready (the Phase 9 hardening gate is pending).** §14 carries the per-area
   state and its evidence; the per-release reasoning is in
-  [docs/release-0.10.2.md](docs/release-0.10.2.md).
+  [docs/release-0.10.3.md](docs/release-0.10.3.md).
 
 ## 1. Purpose
 

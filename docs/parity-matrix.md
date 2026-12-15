@@ -1,8 +1,8 @@
 # EQProxy parity matrix — v0.9.5 (reference scope)
 
 - Status: **complete classification** of the reference scope, reviewed
-  2026-11-11 against the v0.9.5 tree and unchanged through **v0.10.2**
-  ([release record](release-0.10.2.md)). The 120 rows classify the four
+  2026-11-11 against the v0.9.5 tree and unchanged through **v0.10.3**
+  ([release record](release-0.10.3.md)). The 120 rows classify the four
   original references; Caddy and Traefik are importer-only sources with their
   own corpus/differential evidence and are not extra rows here.
 - References: HAProxy **3.4.6 LTS** (primary) / 3.0.29, nginx **1.27.1**
@@ -16,6 +16,10 @@
 - **2026-11-14 impact addendum:** rows A2, A3, A4, A7, A12, A17, C12, D7, D11,
   B-N2, B-N6, B-N7, B-N19, B-E4 and B-I10 are annotated in §7. Classes and counts
   are unchanged; the addendum adds no PASS.
+
+- **2026-12-13 annotation supplement:** §3.1 reviews 11 ingress-nginx
+  annotation rows (`0 E1`, `11 E2`); they are not part of the 120 capability
+  rows or their counts. The remaining annotations stay outside this matrix.
 
 This document is a **scope classification**, not a compatibility announcement:
 «compatibility not announced until demonstrated» (SPEC). The maintainer's
@@ -196,7 +200,7 @@ this is the mapping used to classify them without duplicating evidence.
 | B-I3 | Service discovery | **E3** | ADR-0044 (no native watch); hot DNS is E2 (`e2e_dns.rs`). Alternative: resolve the Service/Endpoints to addresses and let DNS re-resolve. |
 | B-I4 | PROXY and X-Forwarded-* | **E1** | Differential: `h1-xff-append`, `h2-xff-xri-replace`, `h4-xfp`, `h5`–`h8`. Difference: PROXY receive is E2 (allowlist); there is no `use-forwarded-headers` switch — the safe append/replace modes are explicit. |
 | B-I5 | Snippets | **E3** | ADR-0042. Alternative: native rules/headers, or a WASM plugin with declared capabilities. |
-| B-I6 | Redirects and rewrites | **E1** | Differential: `c6-redirect`, `c8-rewrite` (prefix). Difference: prefix rewrite only; no regex captures or `app-root`. |
+| B-I6 | Redirects and rewrites | **E1** | Differential: `c6-redirect`, `c8-rewrite` (prefix). Difference: literal whole-path replace and regex captures are supported and covered by importer/runtime tests plus I-07; `app-root` is not; regex matching is host-wide. |
 | B-I7 | Rate limiting | E2 | `rate_limit_rejects_over_the_limit_explicitly`. Difference: per-rule fixed window; no `global-rate-limit`/memcached. |
 | B-I8 | Affinity and sessions | E2 | `affinity_cookie_and_source_pin_clients_to_a_server`. Difference: cookie/source with fixed options; no `session-cookie-*` matrix. |
 | B-I9 | Authentication | E2 | `auth_basic_*`, `auth_subrequest_allows_on_2xx_and_fails_closed`, mTLS. Difference: basic, external subrequest and client certs; no `auth-url` annotation spelling. |
@@ -210,6 +214,37 @@ this is the mapping used to classify them without duplicating evidence.
 | B-I17 | Buffers, limits and retries | E2 | `e2e_limits.rs`, retry tests. Difference: configurable header/body caps; safe retries; no `proxy-next-upstream` condition matrix. |
 | B-I18 | UDP, WebSockets, compression | **E3** | ADR-0037 for UDP. E2: WebSockets (`e2e_http1.rs`, `e2e_ws_h2.rs`) and gzip/brotli; no zstd. |
 | B-I19 | Health checks | E2 | Active TCP/HTTP checks (`healthchecks_e2e`, `http_expect_check_marks_5xx_server_down`). Difference: EQProxy checks actively; Kubernetes readiness is not consumed. |
+
+### 3.1 Annotation supplement (reviewed subset)
+
+These rows are a **supplement** to the 120 capability rows above; they do not
+change the 120 reference count or its E1/E2/E3 arithmetic. Only annotations
+whose import and observable behaviour were actually reviewed appear here.
+**11 reviewed (`0 E1`, `11 E2`); the other annotations remain outside the
+scope of this supplement and are not classified.** The full 117-row inventory
+stays in [ingress-nginx-annotations.md](ingress-nginx-annotations.md); the
+ConfigMap 192 keys are a separate registry.
+
+| ID | Annotation | Class | Equivalent, limits and test |
+|---|---|---|---|
+| B-I-A1 | `nginx.ingress.kubernetes.io/cors-allow-origin` | E2 | Literal `cors.allow_origin`; no full `cors-*` matrix and no credentials helper. Test: `cors_preflight_is_local_and_responses_carry_headers`; import: `every_registry_conversion_really_emits_a_done_note`, `invalid_whitelist_fails_closed_instead_of_allowing_everyone`. |
+| B-I-A2 | `enable-cors` | E2 | `"true"` emits `allow_origin = "*"` (or `cors-allow-origin`), so the report keeps it as *review*: the wildcard changes the policy. Test: `cors_preflight_is_local_and_responses_carry_headers`. |
+| B-I-A3 | `limit-rps` | E2 | Per-rule fixed window, not nginx's leaky bucket; `limit-burst` is not emitted. Test: `rate_limit_rejects_over_the_limit_explicitly`. |
+| B-I-A4 | `load-balance` | E2 | `roundrobin`/`least_conn` map to the two EQProxy balancers; other algorithms are refused or reviewed. Test: `balancer_roundrobin`; import: `every_registry_conversion_really_emits_a_done_note`, `invalid_whitelist_fails_closed_instead_of_allowing_everyone`. |
+| B-I-A5 | `proxy-body-size` | E2 | Per-Ingress precedence reaches `limits.max_body_bytes`; over-limit requests get an explicit 413. Tests: `ingress_annotation_body_size_wins_over_the_global_configmap`, `declared_body_over_the_cap_is_refused_before_the_dial`. |
+| B-I-A6 | `proxy-read-timeout` | E2 | Per-route precedence; the route override is applied per request, not to the listener. Test: `route_read_timeout_override_is_scoped_to_its_rule`; I-04 evidence also covers Netcup/Oracle HTTP/1 and H2/H3 read. |
+| B-I-A7 | `proxy-buffer-size` | E2 | Per-route response-head buffer; too small a limit answers 502, the other route on the listener is unaffected. Test: `route_response_head_buffer_override_is_scoped_to_its_rule`; H2/H3 buffer only on macOS, Netcup/Oracle `NOT EXECUTED`. |
+| B-I-A8 | `whitelist-source-range` | E2 | Emitted as an IP allowlist; fail-closed on an unparsable range. Runtime IP conditions are covered by `rules_route_by_path_host_method_header_and_ip`; import by `every_registry_conversion_really_emits_a_done_note`, `invalid_whitelist_fails_closed_instead_of_allowing_everyone`. |
+| B-I-A9 | `rewrite-target` | E2 | Literal whole-path replace discards the suffix and keeps the query; `$1/$2` needs `use-regex` and emits `path_regex_replace`. Matching is host-wide regex when active. Test: `path_replace_and_regex_capture_rewrites_reach_the_backend`; import: `literal_rewrite_target_converts_to_a_whole_path_replace`, `use_regex_true_and_captures_become_path_regex`; differential evidence: I-07 9/9 and focused sub-path. |
+| B-I-A10 | `use-regex` | E2 | `"true"` emits case-insensitive `path_regex` for all routes of the host; pinned ordering/cost limits are EQProxy's, not nginx's. Test: `path_replace_and_regex_capture_rewrites_reach_the_backend`; import test above. |
+| B-I-A11 | `permanent-redirect` | E2 | Emits a 301 rule with the nginx HTML body and `text/html`; only 301, `permanent-redirect-code` is not handled. Test: `redirect_action_sends_the_configured_body_and_content_type`; import: `permanent_redirect_carries_the_nginx_body_and_content_type`; differential evidence: I-07 301 body/content-type equal. |
+
+An annotation whose only evidence is a TOML field is deliberately not in this
+table. In particular, `proxy-send-timeout` and `proxy-connect-timeout` have
+behavioural evidence in I-04 but no focused Rust test that proves the exact
+annotation-to-runtime path for this supplement, so they remain **unclassified
+here** rather than being turned into an E2 claim. H2/H3 buffer/send on
+Netcup/Oracle remain `NOT EXECUTED`.
 
 ## 4. Envoy API v3 (static bootstrap)
 

@@ -2,7 +2,7 @@
 
 **Current release: v0.10.3** (2026-12-15) —
 [release record](release-0.10.3.md) ·
-[production verdict](production-verdict.md) (last published verdict: v0.10.2) ·
+[production verdict](production-verdict.md) ·
 [CHANGELOG](../CHANGELOG.md).
 
 This folder holds two kinds of pages. **Reference** pages describe behaviour

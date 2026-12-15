@@ -1,0 +1,33 @@
+# v0.10.3 publication verification (executed 2026-12-15)
+commit: 23de6430873681076d413b3099e399b783d3feb4
+tag: v0.10.3 (SSH-signed, object 8983a4569d889382c26dd24a15f19df36ca1a0f0)
+main: 23de643 at publication; sync-main success; post-publication docs commit separate
+workflow: run 49635261620 attempt 2, success
+  https://github.com/EQProxy/EQProxy/actions/runs/49635261620
+release: https://github.com/EQProxy/EQProxy/releases/tag/v0.10.3
+  published 2026-12-15T21:36:45Z, 10 assets
+published image index (GHCR and Docker Hub):
+  sha256:bbbffefa391e9bfdd84d5106bfbbcde9676df6279e0974f8f0c85c377dab5d52
+  tags: ghcr.io/eqproxy/eqproxy:0.10.3, :latest, :0.10.3-candidate;
+        exyonq/eqproxy:0.10.3, :latest
+  linux/amd64 manifest: sha256:3ec14365d75c2169bbc14474eb83415ca0dbef46063387f459f08b08a4b01b27
+  linux/arm64 manifest: sha256:0d9450dd9d42a6adbdf692cd84dbdaad1aabb6b8144e486d4c1a8d977b717dfd
+  Scout: 0C 0H 0M 0L both
+candidate (workflow attempt 2, not local): sha256:bbbffefa...
+local candidate index (never published): sha256:ecbd119db862593543a906825a7d80005a73808f4652240a4c2f52834a647be9
+release assets: 10; SHA256SUMS.txt verified 9/9 after download; GitHub asset digests match
+  eqproxy-linux-amd64 28e68cd95c42e25fd8cabdb755942c401b086104185b180b1cddc24d0988201e
+  eqproxy-linux-arm64 8a682db06681e4026b4ec55b393299b1035da6aca11ab1690730dabd2f7d4db1
+  eqproxy-0.10.3-src.tar.gz 3ee48b08f3be3e1758b18d7d1b706bfe5afa406f2bca4e65d9d59d1c58e07450
+  eqproxy-cli.cdx.json da912f203a2fb75b99d414ed233236a0dddba098a62176cf2b67203dbbcd93ea
+  eqproxy-config.cdx.json a4e4682020f4c88efaae909693e66f367537e9a52e10149b266098e3d812902d
+  eqproxy-core.cdx.json 6e329e8e761baf1dac224abdead959fa7b3abf19ebc779907eff5c47db14f97a
+  eqproxy-net.cdx.json ade53ec9f1850e6d1dcf9eeaa5b6ab5cfa6ee5cccd2dcc3824b0f1778ee905fc
+  SCOUT-0.10.3-linux-amd64.md 18f9694c7ad0a7f29572cba2beda90de4465df87495c8b389eb0bc6a5c046a60
+  SCOUT-0.10.3-linux-arm64.md 3c88f943385c1bcc6a112f62e4c6081f8773ff4159569b0302e963b0945cbc68
+  SHA256SUMS.txt 258a2db3502168e280794fd12d717f45325927f280af3419005b3121c053e49d
+binaries: downloaded from release, run on native hosts -> "eqproxy 0.10.3"; checksums match
+SBOMs: 4/4 CycloneDX 1.3, component version 0.10.3 (cli 242, config 51, core 30, net 212 components)
+re-pull/replay: GHCR + Docker Hub, amd64 + arm64 -> --version, ALPN h2, reject h3 TCP, config apply, live HTTP 200
+first attempt failure: admin ACL E2E (exit 100) at 2026-12-15T21:03:54Z, Netcup dpkg lock held by unattended-upgr PID 2185392; Redis stop-sigterm since 2026-12-13 06:51:23 CET. Ordered shutdown + RDB backup allowed unattended-upgrades to finish; rerun attempt 2 passed ACL on amd64 and arm64.
+operational note: Netcup mariadb.service remains failed from the 2026-12-13 event; not touched by release work.

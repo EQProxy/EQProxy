@@ -179,11 +179,20 @@ git log origin/main..HEAD --format=%b | grep -iE '^co-authored-by:'
 
 ## Releases
 
-### v0.10.3 release record
+### Latest published release — v0.10.3
 
-The v0.10.3 cut is recorded in [docs/release-0.10.3.md](docs/release-0.10.3.md):
-commit, tag, workflow run, assets, binary checksums, image index and Scout
-results. The section below is the previous published release, kept as history.
+`v0.10.3` was published `2026-12-15T21:36:45Z` from the annotated, SSH-signed
+tag `v0.10.3` over commit `23de6430873681076d413b3099e399b783d3feb4`. Workflow
+run [49635261620](https://github.com/EQProxy/EQProxy/actions/runs/49635261620)
+attempt 2 completed `success`. The GitHub Release
+[v0.10.3](https://github.com/EQProxy/EQProxy/releases/tag/v0.10.3) carries ten
+assets: the two Linux binaries, source tarball, four CycloneDX SBOMs, two Scout
+reports and `SHA256SUMS.txt`; the downloaded checksums verify 9/9. The image
+index `sha256:bbbffefa391e9bfdd84d5106bfbbcde9676df6279e0974f8f0c85c377dab5d52`
+is on GHCR and Docker Hub behind `:0.10.3` and `:latest`, with Scout
+0C/0H/0M/0L on both architectures. The full record and verification are in
+[docs/release-0.10.3.md](docs/release-0.10.3.md). The section below is the
+previous published release, kept as history.
 
 ### Previous published release — v0.10.2
 

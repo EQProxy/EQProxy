@@ -1,6 +1,7 @@
-Candidate images built from the 0.10.3 working tree on the native hosts.
-Not pushed to GHCR or Docker Hub. Local registry on the maintainer Mac:
-localhost:5001/exyonq/eqproxy:0.10.3-candidate
+Historical candidate images built from the 0.10.3 working tree on the native
+hosts; these local indexes were not pushed. The release workflow later rebuilt
+and published its own candidate/published index (see publication.txt). Local
+registry on the maintainer Mac: localhost:5001/exyonq/eqproxy:0.10.3-candidate
 
 linux/amd64 (Netcup, docker 29.6.1):
   local image ID: sha256:bf75b77c4e8e8d275f61bb1b628170e6a3549e83beb6547faa5ceda2fecf052a

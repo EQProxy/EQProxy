@@ -64,10 +64,12 @@ JSON Schema for editor completion; `doctor` and the
 
 ## Status
 
-**v0.10.3 · pre-1.0 · not production-ready.** The 0.10.3 release record
-([docs/release-0.10.3.md](docs/release-0.10.3.md)) carries the gates, candidate
-evidence and publication procedure; the tag workflow publishes the binaries and
-image, and their checksums/digests are recorded there. There are still no users
+**v0.10.3 · pre-1.0 · not production-ready.** Published 2026-12-15
+([release record](docs/release-0.10.3.md)): GitHub release
+[v0.10.3](https://github.com/EQProxy/EQProxy/releases/tag/v0.10.3), image index
+`sha256:bbbffefa…` on GHCR and Docker Hub behind `:0.10.3` and `:latest`, Scout
+0 critical / 0 high / 0 medium / 0 low on both architectures, and ten release
+assets with `SHA256SUMS.txt` verified after download. There are still no users
 outside the author.
 Try it on a staging config and tell me what breaks:
 [KNOWN_GAPS.md](KNOWN_GAPS.md) · [open an issue](https://github.com/EQProxy/EQProxy/issues).

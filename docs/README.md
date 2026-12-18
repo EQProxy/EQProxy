@@ -35,6 +35,7 @@ install. The current artifact is the one linked above and in the root
 | [ingress-nginx-configmap.md](ingress-nginx-configmap.md) | 192 ConfigMap options with generated verdicts, real conversions and limits |
 | [ingress-nginx-migration-guide.md](ingress-nginx-migration-guide.md) | Operator guide: inventory, import, validate, shadow, cutover, rollback and retirement |
 | [evidence/v0104-diagnostics.md](evidence/v0104-diagnostics.md) | v0.10.4 (D-01…D-10): explain/diff/journeys, error contract, import trace, apply observability, static gate and audits; 2026-12-19 Linux D-09 traces (aarch64 and amd64) |
+| [evidence/v0104-fuzz-lock.md](evidence/v0104-fuzz-lock.md) | v0.10.4 follow-up: fuzz workspace lock refreshed to the Wasmtime 50.0.5 set, effective versions and checks |
 | [evidence/v0104-release/README.md](evidence/v0104-release/README.md) | v0.10.4 release evidence index: publication record, gates, asset hashes and verification |
 | [evidence/v0103-i04-configmap.md](evidence/v0103-i04-configmap.md) | I-04: 192 ConfigMap rows, real body/timeout conversions and Dylint repair |
 | [evidence/v0103-i05-types.md](evidence/v0103-i05-types.md) | I-05: YAML types, string validation and h2/route remanentes |

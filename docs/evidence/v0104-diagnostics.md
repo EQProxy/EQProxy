@@ -29,7 +29,13 @@ runs are kept as prior evidence where relevant.
   `1f6ab43de32287776537ac5c2745292958ca62ee0e9bdeb58ae3fc8f32d4ac49`; the D-09
   gate path was not modified by the D-02 follow-up, and per the owner's
   instruction D-09 was not re-run by routine. That trace is therefore prior-tree
-  evidence for an unchanged path, not a trace of the final binary.
+  evidence for an unchanged path, not a trace of the final binary. Linux
+  traces of the published `v0.10.4` release binaries were added on 2026-12-19:
+  aarch64 on `oracle-quasar`
+  ([raw/bind-trace-linux.txt](v0104-diagnostics/raw/bind-trace-linux.txt)) and
+  amd64 on `netcup-bench`
+  ([raw/bind-trace-linux-amd64.txt](v0104-diagnostics/raw/bind-trace-linux-amd64.txt)),
+  both with `strace 6.8`; see §7.
 - Working tree: the modified and new files listed by `git status --short`
   (including `docs/evidence/v0104-diagnostics/` raw runs and the local-only
   `scripts/evidence/0104-bind-trace/` harness); `git diff --check` exit 0.
@@ -224,6 +230,19 @@ frame and JSON shape). Those are not directive/value errors and are not
 treated as missing positions. With that clarification D-02 and the roadmap are
 **CERRADO / 10/10**.
 
+**Follow-up verification (2026-12-19).** The release record had an obsolete
+sentence claiming the YAML nested-flow column stayed `null`; it was corrected
+in `docs/release-0.10.4.md` and `docs/production-verdict.md`. On tag code the
+test `yaml_nested_flow_errors_report_original_columns` passes (7 cases,
+including `1:24` for a map inside a sequence). The published `v0.10.4`
+`eqproxy-linux-arm64` binary (SHA-256 `8e63cabc…`) reports
+`error: /tmp/d02-a.yaml:1:24 …` for `root: { a: [x, { b: y, c }] }` and
+`error: /tmp/d02-b.yaml:1:20 …` for `clave: [{ ñ: "ok", 错误 }]`; with `--json`
+the error carries `"line": 1, "column": 24`. No case was found in the tag where
+a YAML nested-flow parse error with a recoverable position returns a `null`
+column (`YamlError` stores `column: usize` and envoy/ingress/traefik attach
+`Some(err.location())`), so no code change was needed.
+
 ## 4. D-03 — unreachable rules and disabled split targets
 
 `check_rule_shadowing` in `eqproxy-config/src/validate.rs` warns when a later
@@ -357,6 +376,33 @@ confused with them. Tests: `eqproxy-cli/tests/static_gate_e2e.rs` (6 passed):
 now assert `archivo:línea:columna`, field, code and cause. Port-released-after-
 exit remains an additional assertion, not the proof of "never opened".
 
+**Linux trace (follow-up 2026-12-19).** On `oracle-quasar` (aarch64, Ubuntu
+24.04, kernel 7.0.0-1013-oracle) with `strace 6.8` (`strace -f -e
+trace=bind,listen -o strace.log <binary> run --config eqproxy.toml
+--metrics-interval 1h`), the published `v0.10.4` release asset
+`eqproxy-linux-arm64` — SHA-256
+`8e63cabc182b4998d9937430440f37b2c78279aa51ca3cbb6da920b7c0de7e7d`, matching
+`SHA256SUMS.txt` — was exercised with the same valid control and five invalid
+cases ([raw/bind-trace-linux.txt](v0104-diagnostics/raw/bind-trace-linux.txt),
+local-only harness `scripts/evidence/0104-bind-trace/run_cases_linux.py`).
+Valid control: exit 0, **4 syscalls** (`bind`+`listen` on `127.0.0.1:55579`
+and `127.0.0.1:33713`), port released afterwards. Each invalid case: exit 1,
+the located actionable error (`…:7:1` E_TLS; `…:6:1` E_LISTENER_ADDRESS;
+`…:5:1` E_BACKEND; `…:14:1` E_MAP twice), **0 bind/listen syscalls**, and the
+configured port bindable after exit. Overall: OK.
+
+**Linux trace — amd64 (follow-up 2026-12-19).** On `netcup-bench` (x86_64,
+Ubuntu, kernel 6.8.0-147-generic) with `strace 6.8`, the published `v0.10.4`
+release asset `eqproxy-linux-amd64` — SHA-256
+`f33fa9245acba5b56efae7f359e4348e4efe64849848dbff17d68e597d10ecd8`, matching
+`SHA256SUMS.txt` — was exercised with the same harness and cases
+([raw/bind-trace-linux-amd64.txt](v0104-diagnostics/raw/bind-trace-linux-amd64.txt)).
+Valid control: exit 0, **4 syscalls** (`bind`+`listen` on `127.0.0.1:40415`
+and `127.0.0.1:56723`), port released afterwards. Each invalid case: exit 1,
+the located actionable error (`…:7:1` E_TLS; `…:6:1` E_LISTENER_ADDRESS;
+`…:5:1` E_BACKEND; `…:14:1` E_MAP twice), **0 bind/listen syscalls**, and the
+configured port bindable after exit. Overall: OK.
+
 ## 8. Audits and memory
 
 - **Rust Audit** (leg 2): `bash .github/scripts/rust-audit-gate.sh` — see §9
@@ -489,13 +535,16 @@ exit remains an additional assertion, not the proof of "never opened".
   `--input`, etc.) were made explicit and tested. An error inside an nginx
   `include`d file points at the `include` directive in the requesting file and
   names the included file in the message.
-- **D-01 / D-09** remain closed. The D-09 trace was observed on macOS with the
-  Mach-O interpose harness because DTrace was refused by SIP; no Linux `bind`
-  trace was executed, and the harness itself is local-only under
-  `scripts/evidence/0104-bind-trace/` (not a shipped feature). The trace was
-  captured with the earlier 2026-12-18 debug binary before the D-02 follow-up;
-  the D-09 gate path was not modified afterwards and D-09 was not re-run by
-  routine.
+- **D-01 / D-09** remain closed. The D-09 trace was first observed on macOS
+  with the Mach-O interpose harness because DTrace was refused by SIP; that
+  trace was captured with the earlier 2026-12-18 debug binary before the D-02
+  follow-up. On 2026-12-19 Linux traces with the published v0.10.4 release
+  binaries were added: aarch64 on `oracle-quasar` (`eqproxy-linux-arm64`,
+  SHA-256 `8e63cabc…`, §7 raw/bind-trace-linux.txt) and amd64 on `netcup-bench`
+  (`eqproxy-linux-amd64`, SHA-256 `f33fa924…`, §7
+  raw/bind-trace-linux-amd64.txt), both with `strace 6.8`: valid control 4
+  syscalls, five failures 0 syscalls, in both architectures. The harness is
+  local-only under `scripts/evidence/0104-bind-trace/` (not a shipped feature).
 - Audits (final tree, 2026-12-18): Veyra Proof **ACCEPTED** (exit 0,
   `.veyra/evidence/20261218T170629Z/`) with `cargo-geiger` **INCONCLUSIVE** (not
   a pass); Rust Audit **PASS** (exit 0, report in §9). Both ran on the exact

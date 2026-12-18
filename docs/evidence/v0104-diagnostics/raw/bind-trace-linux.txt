@@ -1,0 +1,81 @@
+# D-09 Linux bind/listen trace (v0.10.4)
+date: 2026-12-19 (Europe/Madrid)
+host: oracle-quasar (aarch64, Ubuntu 24.04, kernel 7.0.0-1013-oracle)
+binary source: published release asset eqproxy-linux-arm64 from https://github.com/EQProxy/EQProxy/releases/tag/v0.10.4
+binary sha256: 8e63cabc182b4998d9937430440f37b2c78279aa51ca3cbb6da920b7c0de7e7d (matches release SHA256SUMS.txt)
+harness (local-only): scripts/evidence/0104-bind-trace/run_cases_linux.py
+method: strace -f -e trace=bind,listen -o strace.log <binary> run --config eqproxy.toml --metrics-interval 1h
+
+platform: linux
+kernel: Linux vnic-quasar 7.0.0-1013-oracle #13~24.04.1-Ubuntu SMP PREEMPT Fri Sep 25 09:43:58 UTC 2026 aarch64
+arch: aarch64
+tracer: strace -- version 6.8
+binary: /tmp/eqproxy-v0.10.4-linux-arm64
+binary sha256 before cases: 8e63cabc182b4998d9937430440f37b2c78279aa51ca3cbb6da920b7c0de7e7d
+expected published eqproxy-linux-arm64 sha256: 8e63cabc182b4998d9937430440f37b2c78279aa51ca3cbb6da920b7c0de7e7d
+binary matches published release asset: True
+=== case valid-two-listeners ===
+command: strace -f -e trace=bind,listen -o strace.log /tmp/eqproxy-v0.10.4-linux-arm64 run --config eqproxy.toml --metrics-interval 1h
+exit_code: 0
+stderr:
+  INFO listener web listening on 127.0.0.1:55579
+  INFO admin listening on 127.0.0.1:33713 (routes: /api/v1/status, /metrics (read-only))
+  INFO shutdown signal received; draining connections
+  METRICS client[accepted=0 active=0 completed=0 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=0] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=0 proxied=0] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=0 reload_failures=0 last_swap_us=0 apply_ok=0 apply_invalid=0 apply_rejected=0 apply_precondition=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0] (final)
+  shutdown complete
+bind/listen syscalls observed during execution: 4
+  1355700 bind(9, {sa_family=AF_INET, sin_port=htons(55579), sin_addr=inet_addr("127.0.0.1")}, 16) = 0
+  1355700 listen(9, 128)                  = 0
+  1355700 bind(10, {sa_family=AF_INET, sin_port=htons(33713), sin_addr=inet_addr("127.0.0.1")}, 16) = 0
+  1355700 listen(10, 128)                 = 0
+port 55579 bindable after exit: True
+criterion: OK
+=== case unreadable-cert ===
+command: strace -f -e trace=bind,listen -o strace.log /tmp/eqproxy-v0.10.4-linux-arm64 run --config eqproxy.toml --metrics-interval 1h
+exit_code: 1
+stderr:
+  configuration error in /tmp/eqproxy-bindtrace-linux-unreadable-cert-ascerykl/eqproxy.toml:7:1 — field `listener.web.tls.cert` [E_TLS]: "/nonexistent/eqproxy-cert.pem": could not read /nonexistent/eqproxy-cert.pem — No such file or directory (os error 2)
+    example: cert = "/path/to/cert.pem" (readable PEM, relative to the config file)
+bind/listen syscalls observed during execution: 0
+port 43857 bindable after exit: True
+criterion: OK
+=== case duplicate-ports ===
+command: strace -f -e trace=bind,listen -o strace.log /tmp/eqproxy-v0.10.4-linux-arm64 run --config eqproxy.toml --metrics-interval 1h
+exit_code: 1
+stderr:
+  configuration error in /tmp/eqproxy-bindtrace-linux-duplicate-ports-hdac19wc/eqproxy.toml:6:1 — field `listener.b.listen` [E_LISTENER_ADDRESS]: listener "a" and listener "b" both listen on 127.0.0.1:44535; two listeners cannot share one address
+    example: give each listener its own port, e.g. listen = "127.0.0.1:8081"
+  invalid config: 1 error(s) in /tmp/eqproxy-bindtrace-linux-duplicate-ports-hdac19wc/eqproxy.toml
+bind/listen syscalls observed during execution: 0
+port 44535 bindable after exit: True
+criterion: OK
+=== case dangling-backend ===
+command: strace -f -e trace=bind,listen -o strace.log /tmp/eqproxy-v0.10.4-linux-arm64 run --config eqproxy.toml --metrics-interval 1h
+exit_code: 1
+stderr:
+  configuration error in /tmp/eqproxy-bindtrace-linux-dangling-backend-7_pakrx4/eqproxy.toml:5:1 — field `listener.web.backend` [E_BACKEND]: backend "missing" does not exist
+    example: backend = "missing" requires a [backend.missing] section with server = "127.0.0.1:9000"
+  invalid config: 1 error(s) in /tmp/eqproxy-bindtrace-linux-dangling-backend-7_pakrx4/eqproxy.toml
+bind/listen syscalls observed during execution: 0
+port 39451 bindable after exit: True
+criterion: OK
+=== case empty-map-without-default ===
+command: strace -f -e trace=bind,listen -o strace.log /tmp/eqproxy-v0.10.4-linux-arm64 run --config eqproxy.toml --metrics-interval 1h
+exit_code: 1
+stderr:
+  configuration error in /tmp/eqproxy-bindtrace-linux-empty-map-without-default-e4dip3la/eqproxy.toml:14:1 — field `maps.m.entries` [E_MAP]: the map has no entries and no default: every lookup would miss
+    example: entries = { acme = "vip" } (or default = "free")
+  invalid config: 1 error(s) in /tmp/eqproxy-bindtrace-linux-empty-map-without-default-e4dip3la/eqproxy.toml
+bind/listen syscalls observed during execution: 0
+port 42269 bindable after exit: True
+criterion: OK
+=== case missing-map-file ===
+command: strace -f -e trace=bind,listen -o strace.log /tmp/eqproxy-v0.10.4-linux-arm64 run --config eqproxy.toml --metrics-interval 1h
+exit_code: 1
+stderr:
+  configuration error in /tmp/eqproxy-bindtrace-linux-missing-map-file-y3jvh1re/eqproxy.toml:14:1 — field `maps.m.file` [E_MAP]: cannot be read: No such file or directory (os error 2)
+    example: file = "tenants.map" (readable, relative to the config file)
+bind/listen syscalls observed during execution: 0
+port 51011 bindable after exit: True
+criterion: OK
+overall: OK

@@ -31,17 +31,21 @@ is marked **NOT EXECUTED**, never counted as a pass.
 | D-04 | `config import --explain`: per-directive trace (`walked`, entries with severity/units/reason), text and JSON | `eqproxy-config/src/import/mod.rs`, `eqproxy-cli/src/main.rs` |
 | D-05 | `eqproxy_config_apply_total{result}` and `GET /api/v1/status.config_apply` (`serving_previous`, last failure, totals); invalid/rejected keep serving; counters monotonic | `eqproxy-core/src/metrics.rs`, `eqproxy-net/src/apply_state.rs`, `eqproxy-net/src/admin.rs`, `eqproxy-cli/src/main.rs` |
 | D-06/D-08 | Traffic-oriented `config diff --journey`; versioned `--json` for validate/explain/diff/import with published JSON Schema | `eqproxy-cli/src/main.rs`, `docs/config-{explain,json}.md`, `docs/config-json.schema.json` |
-| D-09 | Static configuration failures detected before listener binds; bind/listen observation on macOS (no Linux trace) | `eqproxy-cli/src/main.rs`, `eqproxy-cli/tests/static_gate_e2e.rs`, `docs/evidence/v0104-diagnostics/raw/bind-trace.txt` |
+| D-09 | Static configuration failures detected before listener binds; bind/listen observation on macOS; Linux aarch64 and amd64 traces with the published `v0.10.4` binaries added in the 2026-12-19 follow-up | `eqproxy-cli/src/main.rs`, `eqproxy-cli/tests/static_gate_e2e.rs`, `docs/evidence/v0104-diagnostics/raw/bind-trace.txt`, `docs/evidence/v0104-diagnostics/raw/bind-trace-linux.txt`, `docs/evidence/v0104-diagnostics/raw/bind-trace-linux-amd64.txt` |
 | Security dependency patch | `Cargo.lock` Wasmtime 50.0.4 → 50.0.5, Cranelift 0.137.4 → 0.137.5, Pulley 50.0.4 → 50.0.5 for RUSTSEC-2026-0691/0692/0693 | `Cargo.lock`, `supply-chain/config.toml` |
 | Test-only stabilization | Health dead-server assertion waits up to 3 s for the transition; HTTP/1 test helper connect timeout 2 s → 5 s under coverage. No production change | `eqproxy-net/src/health.rs` (test module), `eqproxy-net/tests/e2e_http1.rs` |
 
 Deliberate limits remain: D-02 keeps `location: null` for errors without a
-real source position and the YAML nested-flow column stays `null`; the D-09
-`bind` trace is macOS-only and was taken with an earlier debug binary (no
-Linux trace); `cargo-geiger` is INCONCLUSIVE; the Wasmtime 50.0.5 update is
-limited to the root `Cargo.lock` — the independent `fuzz` workspace lock still
-pins Wasmtime 50.0.1 and its refresh is a separate task, not part of this
-release.
+real source position; YAML nested-flow parse errors covered by the import
+tests report their original source columns. The D-09 `bind` trace was first
+taken on macOS with an earlier debug binary; Linux aarch64 and amd64 traces
+with the published `v0.10.4` binaries were added in the 2026-12-19 follow-up
+(`docs/evidence/v0104-diagnostics/raw/bind-trace-linux.txt`,
+`docs/evidence/v0104-diagnostics/raw/bind-trace-linux-amd64.txt`). `cargo-geiger` is
+INCONCLUSIVE. The Wasmtime 50.0.5 update in the release commit is limited to
+the root `Cargo.lock`; the independent `fuzz` workspace lock is refreshed to
+Wasmtime 50.0.5 / Cranelift 0.137.5 / Pulley 50.0.5 in the 2026-12-19
+follow-up (`docs/evidence/v0104-fuzz-lock.md`, working tree).
 
 ## 2. Version and documentation state
 
@@ -186,7 +190,20 @@ the executed evidence for those binaries.
   licenses ok, sources ok` after the Wasmtime 50.0.5 patch.
 - D-09 bind trace: macOS Mach-O interposer, 4 events for the valid control and
   0 for the five static failures; taken with an earlier debug binary; no Linux
-  trace.
+  trace at that time.
+- Follow-up 2026-12-19 (working tree): Linux D-09 traces under `strace 6.8`
+  on `oracle-quasar` (aarch64) with the published `eqproxy-linux-arm64`
+  (SHA-256 `8e63cabc…`) and on `netcup-bench` (amd64) with the published
+  `eqproxy-linux-amd64` (SHA-256 `f33fa924…`). In both: valid control exit 0
+  with 4 bind/listen syscalls; the five static failures exit 1 with 0
+  bind/listen syscalls and the port bindable. Raw:
+  `docs/evidence/v0104-diagnostics/raw/bind-trace-linux.txt` and
+  `docs/evidence/v0104-diagnostics/raw/bind-trace-linux-amd64.txt`.
+- Follow-up 2026-12-19 (working tree): `fuzz/Cargo.lock` refreshed to Wasmtime
+  50.0.5 / Cranelift 0.137.5 / Pulley 50.0.5 (plus the advisory-driven lock
+  updates) with `cargo metadata --locked`, `cargo check --bins --locked`, the
+  three `cargo +nightly fuzz build` targets and `cargo audit --file
+  fuzz/Cargo.lock` passing; see `docs/evidence/v0104-fuzz-lock.md`.
 - Local `cargo vet --locked` on the release commit: **exit 0**, `Vetting
   Succeeded (316 exempted)`; `git diff --check 2fd7879..HEAD`: exit 0;
   `check-release-notes.py --version 0.10.4`: OK.
@@ -215,10 +232,13 @@ the executed evidence for those binaries.
 ### Limits not claimed
 
 - **NOT claimed:** production readiness. `cargo-geiger` is INCONCLUSIVE; the
-  bind trace is macOS-only; no Linux bind trace.
-- The Wasmtime 50.0.5 update covers the root `Cargo.lock`; the independent
-  `fuzz` workspace lock still pins Wasmtime 50.0.1 / Cranelift 0.137.1 / Pulley
-  50.0.1 and its refresh remains a separate task.
+  macOS bind trace used an earlier debug binary, and the Linux aarch64 and
+  amd64 traces with the published binaries were added in the 2026-12-19
+  follow-up.
+- The Wasmtime 50.0.5 update in the release commit covers the root `Cargo.lock`;
+  the independent `fuzz` workspace lock pinned Wasmtime 50.0.1 / Cranelift
+  0.137.1 / Pulley 50.0.1 at the tag and is refreshed to the 50.0.5 set in the
+  2026-12-19 follow-up (working tree, not in the tag).
 - The release workflow's image and binary journeys ran on both native hosts;
   the local post-publication checks in §7 and §8 are additional, not a
   substitute.
@@ -345,3 +365,23 @@ and refreshed `README.md`, `docs/README.md`, `SPEC.md`, `KNOWN_GAPS.md`,
 `docs/production-verdict.md`, and left `artifacts/` local. GitHub `main` now
 describes the published 0.10.4 artifact; the tag's source tree and release
 assets remain as cut.
+
+### Follow-up 2026-12-19 (working tree, not committed)
+
+- The obsolete D-02 sentence was corrected in this page and in
+  `docs/production-verdict.md`: YAML nested-flow parse errors covered by the
+  import tests report their original source columns (test
+  `yaml_nested_flow_errors_report_original_columns`, run on the tag code: 1
+  passed; released-binary probes report `1:24` and `1:20`). `location: null`
+  remains for errors without a real source position.
+- Linux D-09 traces added: aarch64 on `oracle-quasar` with the published
+  `eqproxy-linux-arm64` (SHA-256 `8e63cabc…`, raw
+  `docs/evidence/v0104-diagnostics/raw/bind-trace-linux.txt`) and amd64 on
+  `netcup-bench` with the published `eqproxy-linux-amd64` (SHA-256
+  `f33fa924…`, raw
+  `docs/evidence/v0104-diagnostics/raw/bind-trace-linux-amd64.txt`): in both,
+  valid control 4 bind/listen syscalls, five static failures 0.
+- `fuzz/Cargo.lock` refreshed to Wasmtime 50.0.5 / Cranelift 0.137.5 / Pulley
+  50.0.5 (and the advisory-driven updates) with the workspace checks in
+  `docs/evidence/v0104-fuzz-lock.md`; root `Cargo.lock` and manifests were not
+  changed.

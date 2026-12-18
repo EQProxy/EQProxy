@@ -34,9 +34,11 @@ tag or release is not a production declaration.
 - **Supply chain:** `cargo deny` passed; `cargo vet --locked` passed with 316
   exempted crates (the version exemptions for Cranelift 0.137.5, Pulley 50.0.5
   and Wasmtime 50.0.5 included). Those are **exemptions, not audits**; no new
-  audit claims are made. The root `Cargo.lock` updates Wasmtime to 50.0.5 for
-  RUSTSEC-2026-0691/0692/0693; the independent `fuzz` workspace lock is not
-  refreshed in this release and its update is a separate pending task.
+  audit claims are made. The release commit updates the root `Cargo.lock` to
+  Wasmtime 50.0.5 for RUSTSEC-2026-0691/0692/0693; the 2026-12-19 follow-up
+  refreshes the independent `fuzz` workspace lock to the same set (plus the
+  advisory-driven lock updates) and `cargo audit --file fuzz/Cargo.lock` exits
+  0. See [evidence/v0104-fuzz-lock.md](evidence/v0104-fuzz-lock.md).
 - **Images:** built natively on `netcup-bench` (amd64) and `oracle-quasar`
   (arm64), promoted by digest, re-pulled from GHCR and Docker Hub on both
   architectures and replayed with real validation, config apply and live HTTP
@@ -50,9 +52,14 @@ tag or release is not a production declaration.
   `/api/v1/status.config_apply` with `serving_previous`; static configuration
   failures are detected before listener sockets.
 - **Limits under test:** D-02 keeps `location: null` for errors without a real
-  source position and the YAML nested-flow column stays `null`; D-03
-  unreachable-rule warnings stay conservative; D-09's bind trace is macOS-only
-  (earlier debug binary), with no Linux trace.
+  source position; YAML nested-flow parse errors covered by the import tests
+  report their original source columns; D-03 unreachable-rule warnings stay
+  conservative; D-09's macOS bind trace used an earlier debug binary, and
+  Linux aarch64 and amd64 traces with the published `v0.10.4` binaries were
+  added in the 2026-12-19 follow-up (valid control 4 bind/listen syscalls,
+  five static failures 0 in both;
+  [evidence/v0104-diagnostics/raw/bind-trace-linux.txt](evidence/v0104-diagnostics/raw/bind-trace-linux.txt),
+  [evidence/v0104-diagnostics/raw/bind-trace-linux-amd64.txt](evidence/v0104-diagnostics/raw/bind-trace-linux-amd64.txt)).
 - **Tests:** on the macOS preparation tree `cargo test --workspace` reported
   1,191 passed, 0 failed, 8 ignored; on the tagged Linux tree the guard's
   unprivileged and root runs and the linux job each reported 1,192 passed, 0
@@ -77,8 +84,10 @@ tag or release is not a production declaration.
   checksum is published and verified, not a reproducibility proof.
 - **geiger is INCONCLUSIVE**, so unsafe-count coverage is a lower bound; the
   cargo-vet exemptions are not audits.
-- **The fuzz workspace lock** still pins Wasmtime 50.0.1; the advisory update
-  is limited to the root lockfile and the fuzz refresh remains pending.
+- **The fuzz workspace lock** pinned Wasmtime 50.0.1 in the released tag; the
+  2026-12-19 follow-up refreshes `fuzz/Cargo.lock` to Wasmtime 50.0.5 /
+  Cranelift 0.137.5 / Pulley 50.0.5 (and advisory fixes) in the working tree,
+  pending commit. The fuzz crate remains local tooling, not a shipped artifact.
 
 ## Release gates that did run
 
@@ -92,6 +101,8 @@ tag or release is not a production declaration.
 | Veyra `audit . --profile standard` | macOS workspace | ACCEPTED |
 | Rust Audit gate | macOS workspace | PASS |
 | Admin socket ACL E2E | native amd64 + arm64 | success |
+| D-09 bind/listen trace | macOS (earlier debug) + Linux aarch64 `oracle-quasar` and amd64 `netcup-bench` with published binaries | 4 events valid / 0 events five failures; OK on both architectures |
+| Fuzz workspace lock and targets (2026-12-19 follow-up) | macOS workspace | `cargo audit` exit 0; three targets build |
 | Docker Scout both architectures | published candidate index | 0 critical / 0 high / 0 medium / 0 low |
 | Release workflow `50373367466` attempt 1 | native hosts + GitHub | success |
 

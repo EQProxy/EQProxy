@@ -241,9 +241,18 @@ fn walk_routes(
     Ok(())
 }
 
+#[allow(clippy::too_many_lines)]
 pub(super) fn convert(conv: &mut Conv, text: &str) -> Result<(), ImportError> {
-    let root: Value = serde_json::from_str(text)
-        .map_err(|error| json_error(format!("JSON inválido: {error}")))?;
+    let root: Value = serde_json::from_str(text).map_err(|error| {
+        let line = error.line();
+        let column = error.column();
+        let error = json_error(format!("JSON inválido: {error}"));
+        if line > 0 {
+            error.at(line, Some(column))
+        } else {
+            error
+        }
+    })?;
     let servers = root
         .pointer("/apps/http/servers")
         .and_then(Value::as_object)

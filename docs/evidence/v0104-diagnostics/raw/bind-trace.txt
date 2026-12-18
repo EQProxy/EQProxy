@@ -1,0 +1,73 @@
+platform: darwin; interposer: /Volumes/Lexar/Cursor/EQProxy/scripts/evidence/0104-bind-trace/bindtrace.dylib
+binary sha256 before cases: 1f6ab43de32287776537ac5c2745292958ca62ee0e9bdeb58ae3fc8f32d4ac49
+=== case valid-two-listeners ===
+binary: /Volumes/Lexar/Cursor/EQProxy/target/debug/eqproxy
+sha256: 1f6ab43de32287776537ac5c2745292958ca62ee0e9bdeb58ae3fc8f32d4ac49
+exit_code: 0
+stderr:
+  INFO listener web listening on 127.0.0.1:53643
+  INFO admin listening on 127.0.0.1:53644 (routes: /api/v1/status, /metrics (read-only))
+  INFO shutdown signal received; draining connections
+  METRICS client[accepted=0 active=0 completed=0 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=0] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=0 proxied=0] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=0 reload_failures=0 last_swap_us=0 apply_ok=0 apply_invalid=0 apply_rejected=0 apply_precondition=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0] (final)
+  shutdown complete
+bind/listen events observed during execution: 4
+  pid=7388 bind fd=9 addr=inet 127.0.0.1:53643
+  pid=7388 listen fd=9 addr=(no-address)
+  pid=7388 bind fd=10 addr=inet 127.0.0.1:53644
+  pid=7388 listen fd=10 addr=(no-address)
+port 53643 bindable after exit: True
+criterion: OK
+=== case unreadable-cert ===
+binary: /Volumes/Lexar/Cursor/EQProxy/target/debug/eqproxy
+sha256: 1f6ab43de32287776537ac5c2745292958ca62ee0e9bdeb58ae3fc8f32d4ac49
+exit_code: 1
+stderr:
+  configuration error in /var/folders/7z/2dgl35v966d7hs3w_jbg8klr0000gn/T/eqproxy-bindtrace-unreadable-cert-dko5dp6l/eqproxy.toml:7:1 — field `listener.web.tls.cert` [E_TLS]: "/nonexistent/eqproxy-cert.pem": could not read /nonexistent/eqproxy-cert.pem — No such file or directory (os error 2)
+    example: cert = "/path/to/cert.pem" (readable PEM, relative to the config file)
+bind/listen events observed during execution: 0
+port 53645 bindable after exit: True
+criterion: OK
+=== case duplicate-ports ===
+binary: /Volumes/Lexar/Cursor/EQProxy/target/debug/eqproxy
+sha256: 1f6ab43de32287776537ac5c2745292958ca62ee0e9bdeb58ae3fc8f32d4ac49
+exit_code: 1
+stderr:
+  configuration error in /var/folders/7z/2dgl35v966d7hs3w_jbg8klr0000gn/T/eqproxy-bindtrace-duplicate-ports-pwvql9uo/eqproxy.toml:6:1 — field `listener.b.listen` [E_LISTENER_ADDRESS]: listener "a" and listener "b" both listen on 127.0.0.1:53646; two listeners cannot share one address
+    example: give each listener its own port, e.g. listen = "127.0.0.1:8081"
+  invalid config: 1 error(s) in /var/folders/7z/2dgl35v966d7hs3w_jbg8klr0000gn/T/eqproxy-bindtrace-duplicate-ports-pwvql9uo/eqproxy.toml
+bind/listen events observed during execution: 0
+port 53646 bindable after exit: True
+criterion: OK
+=== case dangling-backend ===
+binary: /Volumes/Lexar/Cursor/EQProxy/target/debug/eqproxy
+sha256: 1f6ab43de32287776537ac5c2745292958ca62ee0e9bdeb58ae3fc8f32d4ac49
+exit_code: 1
+stderr:
+  configuration error in /var/folders/7z/2dgl35v966d7hs3w_jbg8klr0000gn/T/eqproxy-bindtrace-dangling-backend-57aygrv5/eqproxy.toml:5:1 — field `listener.web.backend` [E_BACKEND]: backend "missing" does not exist
+    example: backend = "missing" requires a [backend.missing] section with server = "127.0.0.1:9000"
+  invalid config: 1 error(s) in /var/folders/7z/2dgl35v966d7hs3w_jbg8klr0000gn/T/eqproxy-bindtrace-dangling-backend-57aygrv5/eqproxy.toml
+bind/listen events observed during execution: 0
+port 53647 bindable after exit: True
+criterion: OK
+=== case empty-map-without-default ===
+binary: /Volumes/Lexar/Cursor/EQProxy/target/debug/eqproxy
+sha256: 1f6ab43de32287776537ac5c2745292958ca62ee0e9bdeb58ae3fc8f32d4ac49
+exit_code: 1
+stderr:
+  configuration error in /var/folders/7z/2dgl35v966d7hs3w_jbg8klr0000gn/T/eqproxy-bindtrace-empty-map-without-default-1gjt_c36/eqproxy.toml:14:1 — field `maps.m.entries` [E_MAP]: the map has no entries and no default: every lookup would miss
+    example: entries = { acme = "vip" } (or default = "free")
+  invalid config: 1 error(s) in /var/folders/7z/2dgl35v966d7hs3w_jbg8klr0000gn/T/eqproxy-bindtrace-empty-map-without-default-1gjt_c36/eqproxy.toml
+bind/listen events observed during execution: 0
+port 53648 bindable after exit: True
+criterion: OK
+=== case missing-map-file ===
+binary: /Volumes/Lexar/Cursor/EQProxy/target/debug/eqproxy
+sha256: 1f6ab43de32287776537ac5c2745292958ca62ee0e9bdeb58ae3fc8f32d4ac49
+exit_code: 1
+stderr:
+  configuration error in /var/folders/7z/2dgl35v966d7hs3w_jbg8klr0000gn/T/eqproxy-bindtrace-missing-map-file-_2mcscnf/eqproxy.toml:14:1 — field `maps.m.file` [E_MAP]: cannot be read: No such file or directory (os error 2)
+    example: file = "tenants.map" (readable, relative to the config file)
+bind/listen events observed during execution: 0
+port 53649 bindable after exit: True
+criterion: OK
+overall: OK

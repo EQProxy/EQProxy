@@ -3,6 +3,81 @@
 Language: **English**. Format follows "Keep a Changelog" (Added / Changed /
 Fixed); versions are `vMAJOR.MINOR.PATCH` git tags.
 
+## [v0.10.4] — 2026-12-18
+
+### Added
+
+- **`config explain` names the decision and its source (D-01).** The report
+  evaluates rules in order and stops at the first match (later rules are
+  reported as not evaluated), gives each evaluated rule its failed predicate
+  and `archivo:línea:columna`, and names the winning rule or fallback
+  (`backend`, `redirect`, `default_response`) with its source location, the
+  chosen backend/pool and server. `--json` carries the same decision as a
+  stable object.
+- **Configuration error contract with exact locations and stable codes
+  (D-02, D-07, D-10).** Schema and semantic errors carry
+  `archivo:línea:columna`, field path, a stable `E_*` code, cause and example;
+  `docs/config-errors.md` publishes the contract, the accepted
+  `schema_version` range (N-1 rule) and the breaking-change policy, with
+  golden tests pinning ten representative messages. Import errors carry
+  `input:line[:column]` when the importer knows the position (nginx/Caddy/
+  YAML/JSON) and never invent one otherwise.
+- **Unreachable rules and disabled split targets warn (D-03).** A rule that
+  can never win because an earlier rule's proven conditions subsume it is
+  reported with both rule names and lines; a split target left at weight 0 is
+  reported as disabled. The migration corpus produces no shadowing warning.
+- **`config import --explain` traces every walked directive (D-04).** Outcome
+  carries a `trace` (`walked`, `entries` with context, directive, severity,
+  units and reason) built from the same notes as the report; the text and
+  `--json` forms explain each classification, and an internal guard refuses a
+  trace that hides a walked unit.
+- **A failed apply leaves a consultable trail (D-05).**
+  `eqproxy_config_apply_total{result="ok|invalid|rejected|precondition"}` counts
+  every attempt monotonically; `GET /api/v1/status` exposes `config_apply`
+  (`serving_previous`, `last_result`, last failure `code`/`message`/`seconds_ago`
+  and the totals). An invalid or rejected candidate keeps the previous
+  generation serving, the failure is logged once, and a later successful
+  apply never resets the counters.
+- **Traffic-oriented `config diff --journey` (D-06).** The diff classifies
+  added/removed/changed rules (conditions, actions, rewrites, headers, split
+  weight-only changes), affected backends/pools, TLS and limits/timeouts;
+  named journeys are evaluated on both sides with the same engine as
+  `config explain` and reported unchanged or changed.
+- **Stable `--json` for validate, explain, diff and import (D-08).** All four
+  commands emit one versioned JSON object on stdout (errors use the flat
+  `code/file/line/column/field/cause/example` shape; exit codes stay 0/2/1),
+  with the schema published in `docs/config-json.schema.json`.
+- **Static failures are decided before sockets open (D-09).** Unreadable
+  certificates, duplicate ports, dangling references and empty maps are
+  reported with actionable errors and a non-zero exit before any listener is
+  bound; the port is reusable afterwards.
+
+### Changed
+
+- **Explain and traffic share one evaluator and one first-match decision.**
+  `Rule::matches` and `Rule::explain` are one `Rule::evaluate`; the dataplane
+  and `config explain`/`diff --journey` both call
+  `ResolvedListener::first_matching_route`. A real-proxy differential test
+  covers m1/m2/m3/m12 and the route metric attributes the winning rule even
+  when two rules reach the same backend.
+- **Resolution errors are located.** Unreadable certificates, keys, CAs, map
+  files, error-page files and admin secret files now report
+  `archivo:línea:columna`, field, stable code, cause and example (text and
+  `--json`); YAML block and nested-flow errors recover their exact line and
+  column (nested maps/sequences, quoted strings, bad escapes, Unicode text and
+  later lines). The location criterion is explicit in `docs/config-errors.md`:
+  exact coordinates are required for errors tied to a directive/value; errors
+  with no source position (a CLI option, file I/O, a source that produced no
+  listener, an internal check) name the option/cause/fix or the condition and
+  keep `location: null`. Under that clarified criterion D-02 is closed.
+- **Security: wasmtime patched to 50.0.5.** The final Veyra Proof run was
+  rejected because three RustSec advisories published 2026-12-17 affect
+  wasmtime 50.0.4 (RUSTSEC-2026-0691, RUSTSEC-2026-0692, RUSTSEC-2026-0693;
+  fixed in >=50.0.5). `Cargo.lock` is updated to wasmtime 50.0.5 (with its
+  cranelift 0.137.5/50.0.5 ecosystem); no product version change. `cargo
+  audit` and `cargo deny check` pass and the full suite (1191 passed) was
+  re-run on the patched tree.
+
 ## [v0.10.3] — 2026-12-15
 
 ### Added

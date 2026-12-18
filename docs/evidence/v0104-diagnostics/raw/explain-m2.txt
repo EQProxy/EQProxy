@@ -1,0 +1,26 @@
+warning: listener "web" listens on 0.0.0.0:8080 without TLS: expose it only on trusted networks or enable [listener.web.tls]
+simulation: true (no requests issued, no state changed)
+request: GET /api/x host=shop.example.com
+listener "web": listen=0.0.0.0:8080 mode=http maxconn=1024 tls=no
+rules: 12 (first match wins)
+rule[0] "healthz": no match (path: expected "/healthz", got "/api/x") [source: docs/migration/eqproxy.toml:18:1]
+rule[1] "old-blog": no match (path: expected "/old/blog", got "/api/x") [source: docs/migration/eqproxy.toml:25:1]
+rule[2] "admin-writes": no match (path: expected prefix "/admin", got "/api/x") [source: docs/migration/eqproxy.toml:34:1]
+rule[3] "admin-reads": no match (path: expected prefix "/admin", got "/api/x") [source: docs/migration/eqproxy.toml:41:1]
+rule[4] "reports": no match (path: expected prefix "/reports/", got "/api/x") [source: docs/migration/eqproxy.toml:48:1]
+rule[5] "tls-origin": no match (path: expected prefix "/tls/", got "/api/x") [source: docs/migration/eqproxy.toml:56:1]
+rule[6] "canary-cookie": match -> use_backend "canary" [source: docs/migration/eqproxy.toml:63:1]
+rule[7] "canary-header": not evaluated (first match wins) [source: docs/migration/eqproxy.toml:69:1]
+rule[8] "api-rewrite": not evaluated (first match wins) [source: docs/migration/eqproxy.toml:76:1]
+rule[9] "api-json": not evaluated (first match wins) [source: docs/migration/eqproxy.toml:84:1]
+rule[10] "api": not evaluated (first match wins) [source: docs/migration/eqproxy.toml:90:1]
+rule[11] "shop": not evaluated (first match wins) [source: docs/migration/eqproxy.toml:97:1]
+route_decision: first matching rule -> use_backend "canary" (rule "canary-cookie" at docs/migration/eqproxy.toml:63:1)
+backend "canary": balance=roundrobin servers=1 tls=no proxy_protocol=none health_check=none affinity=none source=docs/migration/eqproxy.toml:111:1
+timeouts: connect=5s idle=60s client_header=5s server_header=30s max_stream=0ns
+timeout_on_fire: connect=502 after 5s; client_header=408(first exchange)/close after 5s; server_header=504 after 30s; idle=close after 60s
+queue: none (no server up -> 503 immediately)
+retries: none (one dial per exchange)
+server 172.24.0.14:80 weight=1 state=UP(initial)
+decision: server 172.24.0.14:80 reason="first weighted round-robin pick on a throwaway balancer (simulation)"
+

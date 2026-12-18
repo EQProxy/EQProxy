@@ -63,6 +63,7 @@ use tokio::task::{JoinHandle, JoinSet};
 
 use eqproxy_core::{Metrics, Shutdown, shutdown};
 
+use crate::apply_state::{ApplySnapshot, ApplyTracker};
 use crate::balancer::{ServerMode, ServerModes};
 use crate::proxy::ResolvedBackend;
 
@@ -313,6 +314,11 @@ pub struct AdminState {
     /// Configuration write pipeline (ADR-0019). `None` = no applier attached:
     /// configuration `PUT`s answer `503 config_unavailable`.
     pub apply: Option<mpsc::Sender<ApplyMessage>>,
+    /// Last configuration apply outcome and whether the previous generation
+    /// is still serving (D-05, v0.10.4). `None` = no applier attached: the
+    /// status reports `config_apply: null`. The `Arc` is shared with the
+    /// applier, which records every attempt exactly once.
+    pub apply_state: Option<Arc<ApplyTracker>>,
     /// Web panel (ADR-0029). `None` = `[admin] panel` is off and every
     /// `/panel` path is a `404` like any other unknown route.
     pub panel: Option<Arc<crate::panel::Panel>>,
@@ -392,6 +398,10 @@ struct Status<'a> {
     revision: &'a str,
     listeners: &'a [ListenerInfo],
     backends: Vec<BackendStatus<'a>>,
+    /// Last configuration apply outcome (D-05): always present, `null` when
+    /// no applier is attached. `serving_previous` says whether the last
+    /// failed apply left the previous configuration in service.
+    config_apply: Option<ApplySnapshot>,
     /// Opt-in per-server/per-route series plus the budget that bounds them
     /// (CE4): `enabled`, `budget`, `series`, `dropped` and the rows.
     metrics_detail: eqproxy_core::metrics::DetailSnapshot,
@@ -1441,6 +1451,7 @@ fn respond<'a>(
                             .iter()
                             .map(|b| backend_status(b))
                             .collect(),
+                        config_apply: state.apply_state.as_ref().map(|tracker| tracker.snapshot()),
                         metrics_detail: state.metrics.detail.snapshot(),
                         counters: state.metrics.snapshot(),
                         tls_negotiations: state.metrics.tls_negotiations().rows().collect(),
@@ -2055,6 +2066,7 @@ mod tests {
             modes,
             metrics: Arc::new(Metrics::default()),
             apply,
+            apply_state: None,
             panel: None,
         }
     }
@@ -2182,6 +2194,104 @@ mod tests {
         assert!(!body.contains(TOKEN), "the status never echoes the token");
     }
 
+    /// Unit level: drives the real admin request handler with a real
+    /// `ApplyTracker` (no socket, no binary). The integration test over a
+    /// bound admin plane lives in `tests/apply_state.rs`; the binary E2E is
+    /// the lead's.
+    #[test]
+    fn status_exposes_config_apply_null_without_an_applier() {
+        let state = state();
+        let (response, _) = respond(
+            &request("GET", "/api/v1/status", Some(&format!("Bearer {TOKEN}"))),
+            None,
+            &tokens(),
+            &state,
+            peer(),
+        );
+        assert_eq!(response.status, 200);
+        let parsed = body_json(&response);
+        let object = parsed.as_object().expect("status object");
+        assert!(
+            object.contains_key("config_apply"),
+            "the key is always present: {parsed}"
+        );
+        assert_eq!(parsed["config_apply"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn status_and_metrics_show_a_failed_then_successful_apply() {
+        let mut state = state();
+        let tracker = Arc::new(ApplyTracker::new(Arc::clone(&state.metrics)));
+        state.apply_state = Some(Arc::clone(&tracker));
+        let status = |state: &AdminState| {
+            let (response, _) = respond(
+                &request("GET", "/api/v1/status", Some(&format!("Bearer {TOKEN}"))),
+                None,
+                &tokens(),
+                state,
+                peer(),
+            );
+            assert_eq!(response.status, 200);
+            body_json(&response)
+        };
+        let metrics = |state: &AdminState| {
+            let (response, _) = respond(
+                &request("GET", "/metrics", Some(&format!("Bearer {TOKEN}"))),
+                None,
+                &tokens(),
+                state,
+                peer(),
+            );
+            assert_eq!(response.status, 200);
+            String::from_utf8(response.body).expect("prometheus text")
+        };
+        tracker.record_invalid("invalid_config", "listener web: unknown backend");
+        let failed = status(&state);
+        assert_eq!(failed["config_apply"]["serving_previous"], true);
+        assert_eq!(failed["config_apply"]["last_result"], "invalid");
+        assert_eq!(
+            failed["config_apply"]["last_failure"]["code"],
+            "invalid_config"
+        );
+        assert_eq!(
+            failed["config_apply"]["last_failure"]["message"],
+            "listener web: unknown backend"
+        );
+        assert_eq!(failed["config_apply"]["last_failure"]["seconds_ago"], 0);
+        assert_eq!(failed["config_apply"]["totals"]["invalid"], 1);
+        assert_eq!(failed["config_apply"]["totals"]["ok"], 0);
+        let text = metrics(&state);
+        assert!(
+            text.contains("eqproxy_config_apply_total{result=\"invalid\"} 1"),
+            "{text}"
+        );
+        assert!(
+            text.contains("eqproxy_config_apply_total{result=\"ok\"} 0"),
+            "{text}"
+        );
+        // A later successful apply serves the new generation, keeps the
+        // failure as history and never resets the counters.
+        tracker.record_ok();
+        let recovered = status(&state);
+        assert_eq!(recovered["config_apply"]["serving_previous"], false);
+        assert_eq!(recovered["config_apply"]["last_result"], "ok");
+        assert_eq!(
+            recovered["config_apply"]["last_failure"]["code"],
+            "invalid_config"
+        );
+        assert_eq!(recovered["config_apply"]["totals"]["ok"], 1);
+        assert_eq!(recovered["config_apply"]["totals"]["invalid"], 1);
+        let text = metrics(&state);
+        assert!(
+            text.contains("eqproxy_config_apply_total{result=\"ok\"} 1"),
+            "{text}"
+        );
+        assert!(
+            text.contains("eqproxy_config_apply_total{result=\"invalid\"} 1"),
+            "{text}"
+        );
+    }
+
     #[test]
     fn status_marks_backup_servers() {
         let backend = Arc::new(ResolvedBackend::new(
@@ -2298,16 +2408,23 @@ mod tests {
         assert!(!body.contains("eqproxy_server_requests_total{"));
         assert!(!body.contains("eqproxy_route_requests_total{"));
         // Every value line is `metric_name {value}` with no labels; only the
-        // build-info gauge and the bounded TLS family carry labels (fixed
-        // label sets: direction × transport × version × group), so
-        // cardinality cannot grow per scrape.
+        // build-info gauge and the bounded families carry labels (fixed label
+        // sets: direction × transport × version × group for TLS; the four
+        // apply results for `eqproxy_config_apply_total`), so cardinality
+        // cannot grow per scrape.
         for line in body
             .lines()
             .filter(|l| !l.starts_with('#') && !l.is_empty())
         {
             let labelled = line.starts_with("eqproxy_build_info")
-                || line.starts_with("eqproxy_tls_handshakes_total{");
+                || line.starts_with("eqproxy_tls_handshakes_total{")
+                || line.starts_with("eqproxy_config_apply_total{");
             assert_eq!(line.matches('{').count(), usize::from(labelled), "{line}");
+        }
+        // The four apply series are present at zero before any attempt.
+        for result in ["ok", "invalid", "rejected", "precondition"] {
+            let line = format!("eqproxy_config_apply_total{{result=\"{result}\"}} 0");
+            assert!(body.contains(&line), "missing {line}: {body}");
         }
     }
 

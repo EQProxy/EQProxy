@@ -615,69 +615,13 @@ impl Rule {
         self.host.is_some()
     }
 
-    /// True when every condition holds.
-    ///
-    /// This is the hot path: it must not format a "why not" message (that
-    /// belongs to [`Self::explain`]), and exact/prefix host checks compare
-    /// borrowed slices instead of allocating a lowercased `String` per rule.
+    /// True when every condition holds. The hot path must not format a "why
+    /// not" message: it calls the shared evaluator with no reason sink, so
+    /// exact/prefix host checks compare borrowed slices and nothing is
+    /// allocated unless an explanation was requested.
     #[must_use]
     pub fn matches(&self, facts: &RequestFacts<'_>) -> bool {
-        if let Some(host) = &self.host
-            && !host_matches(host, facts.host)
-        {
-            return false;
-        }
-        if let Some(path) = &self.path
-            && !path_matches(path, facts.path)
-        {
-            return false;
-        }
-        if self
-            .not_path_prefix
-            .iter()
-            .any(|prefix| facts.path.starts_with(prefix))
-        {
-            return false;
-        }
-        if !self.methods.is_empty() && !self.methods.iter().any(|m| m == facts.method) {
-            return false;
-        }
-        for (name, want) in &self.headers {
-            let got = facts
-                .headers
-                .iter()
-                .find(|(n, _)| n.eq_ignore_ascii_case(name))
-                .map(|(_, v)| v.as_str());
-            if !value_matches(want, got) {
-                return false;
-            }
-        }
-        for (name, want) in &self.cookies {
-            if !value_matches(want, cookie_value(facts.headers, name)) {
-                return false;
-            }
-        }
-        if let Some(allowlist) = &self.ip
-            && !allowlist.contains(facts.peer)
-        {
-            return false;
-        }
-        if let Some(map) = &self.map {
-            let key = map.key.select(facts);
-            let Some(hot) = facts.maps.get(&map.name) else {
-                return false;
-            };
-            let data = hot.get();
-            let Some(value) = data.lookup(&key) else {
-                return false;
-            };
-            if let Some(want) = &map.equals
-                && value != want
-            {
-                return false;
-            }
-        }
-        true
+        self.evaluate(facts, None)
     }
 
     /// `Ok(())` when the rule matches; `Err(reason)` names the first
@@ -687,79 +631,78 @@ impl Rule {
     ///
     /// Returns `Err` with the human reason of the first condition that did
     /// not match: that reason is the `config explain` output, not a failure.
-    // One condition per block, in rule order: the output reads like `explain`.
+    ///
+    /// Both this and [`Self::matches`] run the same evaluator below, so the
+    /// traffic decision and the diagnostic text cannot diverge.
     #[allow(clippy::too_many_lines)]
     pub fn explain(&self, facts: &RequestFacts<'_>) -> Result<(), String> {
-        if let Some(host) = &self.host {
-            let got = host_key(facts.host);
-            let reason = match host {
-                HostMatch::Exact(want) => {
-                    if &got == want {
-                        None
-                    } else {
-                        Some(format!("host: expected {want:?}, got {got:?}"))
-                    }
-                }
-                HostMatch::Prefix(want) => {
-                    if got.starts_with(want.as_str()) {
-                        None
-                    } else {
-                        Some(format!("host: expected prefix {want:?}, got {got:?}"))
-                    }
-                }
-                HostMatch::Regex(regex) => {
-                    if regex.is_match(&got) {
-                        None
-                    } else {
-                        Some(format!("host: pattern does not match {got:?}"))
-                    }
-                }
-            };
-            if let Some(reason) = reason {
-                return Err(reason);
-            }
+        let mut reason = String::new();
+        if self.evaluate(facts, Some(&mut reason)) {
+            Ok(())
+        } else {
+            Err(reason)
         }
-        if let Some(path) = &self.path {
-            let got = facts.path;
-            let reason = match path {
-                PathMatch::Exact(want) => {
-                    if got == want {
-                        None
-                    } else {
-                        Some(format!("path: expected {want:?}, got {got:?}"))
+    }
+
+    /// The single condition evaluator: every condition is `ANDed` in rule order
+    /// and the first failure decides. When `reason` is `Some`, the failure is
+    /// rendered into it (the exact `config explain` text); when it is `None`
+    /// no message is built (the proxy's per-request hot path).
+    #[allow(clippy::too_many_lines)]
+    fn evaluate(&self, facts: &RequestFacts<'_>, mut reason: Option<&mut String>) -> bool {
+        if let Some(host) = &self.host
+            && !host_matches(host, facts.host)
+        {
+            if let Some(out) = reason.as_deref_mut() {
+                let got = host_key(facts.host);
+                *out = match host {
+                    HostMatch::Exact(want) => {
+                        format!("host: expected {want:?}, got {got:?}")
                     }
-                }
-                PathMatch::Prefix(want) => {
-                    if got.starts_with(want.as_str()) {
-                        None
-                    } else {
-                        Some(format!("path: expected prefix {want:?}, got {got:?}"))
+                    HostMatch::Prefix(want) => {
+                        format!("host: expected prefix {want:?}, got {got:?}")
                     }
-                }
-                PathMatch::Regex(regex) => {
-                    if regex.is_match(got) {
-                        None
-                    } else {
-                        Some(format!("path: pattern does not match {got:?}"))
+                    HostMatch::Regex(_) => {
+                        format!("host: pattern does not match {got:?}")
                     }
-                }
-            };
-            if let Some(reason) = reason {
-                return Err(reason);
+                };
             }
+            return false;
+        }
+        if let Some(path) = &self.path
+            && !path_matches(path, facts.path)
+        {
+            if let Some(out) = reason.as_deref_mut() {
+                let got = facts.path;
+                *out = match path {
+                    PathMatch::Exact(want) => {
+                        format!("path: expected {want:?}, got {got:?}")
+                    }
+                    PathMatch::Prefix(want) => {
+                        format!("path: expected prefix {want:?}, got {got:?}")
+                    }
+                    PathMatch::Regex(_) => {
+                        format!("path: pattern does not match {got:?}")
+                    }
+                };
+            }
+            return false;
         }
         if let Some(prefix) = self
             .not_path_prefix
             .iter()
             .find(|prefix| facts.path.starts_with(prefix.as_str()))
         {
-            return Err(format!("path: excluded by not_path_prefix {prefix:?}"));
+            if let Some(out) = reason.as_deref_mut() {
+                *out = format!("path: excluded by not_path_prefix {prefix:?}");
+            }
+            return false;
         }
         if !self.methods.is_empty() && !self.methods.iter().any(|m| m == facts.method) {
-            return Err(format!(
-                "method: {:?} not in {:?}",
-                facts.method, self.methods
-            ));
+            if let Some(out) = reason.as_deref_mut() {
+                *out = format!("method: {:?} not in {:?}", facts.method, self.methods);
+            }
+            return false;
         }
         for (name, want) in &self.headers {
             let got = facts
@@ -767,43 +710,62 @@ impl Rule {
                 .iter()
                 .find(|(n, _)| n.eq_ignore_ascii_case(name))
                 .map(|(_, v)| v.as_str());
-            if let Some(reason) = value_match_reason("header", name, want, got) {
-                return Err(reason);
+            if !value_matches(want, got) {
+                if let Some(out) = reason.as_deref_mut()
+                    && let Some(text) = value_match_reason("header", name, want, got)
+                {
+                    *out = text;
+                }
+                return false;
             }
         }
         for (name, want) in &self.cookies {
             let got = cookie_value(facts.headers, name);
-            if let Some(reason) = value_match_reason("cookie", name, want, got) {
-                return Err(reason);
+            if !value_matches(want, got) {
+                if let Some(out) = reason.as_deref_mut()
+                    && let Some(text) = value_match_reason("cookie", name, want, got)
+                {
+                    *out = text;
+                }
+                return false;
             }
         }
         if let Some(allowlist) = &self.ip
             && !allowlist.contains(facts.peer)
         {
-            return Err(format!(
-                "ip: {} is not inside the rule's blocks",
-                facts.peer
-            ));
+            if let Some(out) = reason.as_deref_mut() {
+                *out = format!("ip: {} is not inside the rule's blocks", facts.peer);
+            }
+            return false;
         }
         if let Some(map) = &self.map {
             let key = map.key.select(facts);
             let Some(hot) = facts.maps.get(&map.name) else {
-                return Err(format!("map {:?}: not loaded", map.name));
+                if let Some(out) = reason.as_deref_mut() {
+                    *out = format!("map {:?}: not loaded", map.name);
+                }
+                return false;
             };
             let data = hot.get();
             let Some(value) = data.lookup(&key) else {
-                return Err(format!("map {:?}: key {:?} has no entry", map.name, key));
+                if let Some(out) = reason.as_deref_mut() {
+                    *out = format!("map {:?}: key {:?} has no entry", map.name, key);
+                }
+                return false;
             };
             if let Some(want) = &map.equals
                 && value != want
             {
-                return Err(format!(
-                    "map {:?}: key {:?} -> {value:?}, expected {want:?}",
-                    map.name, key
-                ));
+                if let Some(out) = reason {
+                    *out = format!(
+                        "map {:?}: key {:?} -> {value:?}, expected {want:?}",
+                        map.name, key
+                    );
+                }
+                return false;
             }
         }
-        Ok(())
+        true
     }
 }
 

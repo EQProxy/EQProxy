@@ -1,0 +1,1399 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://eqproxy.dev/schemas/config-json.schema.json",
+  "title": "EQProxy diagnostic JSON reports",
+  "description": "Machine-readable output of `eqproxy config validate|explain|diff|import --json`. Unstable before 1.0: a breaking change bumps each report's `schema_version` (currently 1). Every report is printed alone on stdout; warnings and errors travel inside the report, not on stderr.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/validate"
+    },
+    {
+      "$ref": "#/$defs/explain"
+    },
+    {
+      "$ref": "#/$defs/diff"
+    },
+    {
+      "$ref": "#/$defs/import"
+    }
+  ],
+  "$defs": {
+    "location": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Source position of a key, table header or rule in the TOML file (1-based).",
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "column": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        }
+      },
+      "required": [
+        "file",
+        "line",
+        "column"
+      ],
+      "additionalProperties": false
+    },
+    "error": {
+      "type": "object",
+      "description": "Configuration error (ConfigError::to_json) or a non-configuration failure (only `cause` populated, the rest null/empty).",
+      "properties": {
+        "code": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Stable error code (docs/config-errors.md); null when the failure is not a ConfigError."
+        },
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "column": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "field": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cause": {
+          "type": "string"
+        },
+        "example": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "file",
+        "line",
+        "column",
+        "field",
+        "cause",
+        "example"
+      ],
+      "additionalProperties": false
+    },
+    "validate": {
+      "type": "object",
+      "description": "Output of `config validate --json`. Exit 0 when ok, 1 otherwise.",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "command": {
+          "const": "config.validate"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "file": {
+          "type": "string"
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/error"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "command",
+        "ok",
+        "file",
+        "errors",
+        "warnings"
+      ],
+      "additionalProperties": false
+    },
+    "rule_trace": {
+      "type": "object",
+      "description": "One evaluated rule in the first-match-wins trace.",
+      "properties": {
+        "index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "location": {
+          "$ref": "#/$defs/location"
+        },
+        "matched": {
+          "type": "boolean",
+          "description": "True only for the winning rule."
+        },
+        "evaluated": {
+          "type": "boolean",
+          "description": "False for rules after the winner: never evaluated."
+        },
+        "failed_predicate": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why an evaluated rule did not match; null when matched or not evaluated."
+        },
+        "action": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Action summary of the winning rule; null otherwise."
+        }
+      },
+      "required": [
+        "index",
+        "name",
+        "location",
+        "matched",
+        "evaluated",
+        "failed_predicate",
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "decision_rule": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "location": {
+          "$ref": "#/$defs/location"
+        }
+      },
+      "required": [
+        "index",
+        "name",
+        "location"
+      ],
+      "additionalProperties": false
+    },
+    "pool": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Balancer/pool the simulated decision reaches.",
+      "properties": {
+        "balance": {
+          "enum": [
+            "roundrobin",
+            "leastconn"
+          ]
+        },
+        "servers": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "all_backups": {
+          "type": "boolean"
+        },
+        "slow_start_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "balance",
+        "servers",
+        "all_backups",
+        "slow_start_ms"
+      ],
+      "additionalProperties": false
+    },
+    "decision": {
+      "type": "object",
+      "description": "The routing decision: winning rule or fallback, with source location, action, backend, pool and chosen server.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "rule",
+            "default_backend",
+            "default_response",
+            "default_redirect",
+            "no_fallback"
+          ]
+        },
+        "summary": {
+          "type": "string"
+        },
+        "rule": {
+          "$ref": "#/$defs/decision_rule"
+        },
+        "location": {
+          "$ref": "#/$defs/location"
+        },
+        "action": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "action_headers": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "backend": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "backend_location": {
+          "$ref": "#/$defs/location"
+        },
+        "pool": {
+          "$ref": "#/$defs/pool"
+        },
+        "chosen_server": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "summary",
+        "rule",
+        "location",
+        "action",
+        "action_headers",
+        "backend",
+        "backend_location",
+        "pool",
+        "chosen_server"
+      ],
+      "additionalProperties": false
+    },
+    "explain_backend": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Backend facts the text report prints: servers and their simulated state, health check, queue and retries.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "location": {
+          "$ref": "#/$defs/location"
+        },
+        "balance": {
+          "enum": [
+            "roundrobin",
+            "leastconn"
+          ]
+        },
+        "servers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "addr": {
+                "type": "string"
+              },
+              "weight": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "state": {
+                "enum": [
+                  "UP(initial)",
+                  "DOWN(initial)",
+                  "UNRESOLVED(dns)"
+                ]
+              }
+            },
+            "required": [
+              "addr",
+              "weight",
+              "state"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "tls": {
+          "type": "boolean"
+        },
+        "proxy_protocol": {
+          "enum": [
+            "none",
+            "v1",
+            "v2"
+          ]
+        },
+        "health_check": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "interval_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "timeout_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "fall": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "rise": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "interval_ms",
+            "timeout_ms",
+            "fall",
+            "rise"
+          ],
+          "additionalProperties": false
+        },
+        "affinity": {
+          "type": "string"
+        },
+        "all_backups": {
+          "type": "boolean"
+        },
+        "slow_start_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "queue": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "maxqueue": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "timeout_ms": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "maxqueue",
+            "timeout_ms"
+          ],
+          "additionalProperties": false
+        },
+        "retries": {
+          "type": "object",
+          "properties": {
+            "max": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "non_idempotent": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "max",
+            "non_idempotent"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "name",
+        "location",
+        "balance",
+        "servers",
+        "tls",
+        "proxy_protocol",
+        "health_check",
+        "affinity",
+        "all_backups",
+        "slow_start_ms",
+        "queue",
+        "retries"
+      ],
+      "additionalProperties": false
+    },
+    "request": {
+      "type": "object",
+      "properties": {
+        "method": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "client_ip": {
+          "type": "string"
+        },
+        "headers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "value"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "method",
+        "host",
+        "path",
+        "client_ip",
+        "headers"
+      ],
+      "additionalProperties": false
+    },
+    "explain_listener": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "listen": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "tcp",
+            "http"
+          ]
+        },
+        "maxconn": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tls": {
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "const": true
+                },
+                "sni": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "enabled",
+                "sni"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "location": {
+          "$ref": "#/$defs/location"
+        }
+      },
+      "required": [
+        "name",
+        "listen",
+        "mode",
+        "maxconn",
+        "tls",
+        "location"
+      ],
+      "additionalProperties": false
+    },
+    "explain": {
+      "type": "object",
+      "description": "Output of `config explain --json`. Exit 0 when ok, 1 otherwise. The success report adds request/listener/rules/decision/backend/timeouts/timeout_on_fire/http3/compression/local_response/maps; a failure report carries errors instead.",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "command": {
+          "const": "config.explain"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "file": {
+          "type": "string"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/error"
+          }
+        },
+        "request": {
+          "$ref": "#/$defs/request"
+        },
+        "listener": {
+          "$ref": "#/$defs/explain_listener"
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rule_trace"
+          }
+        },
+        "decision": {
+          "$ref": "#/$defs/decision"
+        },
+        "backend": {
+          "$ref": "#/$defs/explain_backend"
+        },
+        "timeouts": {
+          "type": "object",
+          "properties": {
+            "connect_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "idle_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "client_header_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "server_header_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max_stream_ms": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "connect_ms",
+            "idle_ms",
+            "client_header_ms",
+            "server_header_ms",
+            "max_stream_ms"
+          ],
+          "additionalProperties": false
+        },
+        "timeout_on_fire": {
+          "type": "string"
+        },
+        "http3": {
+          "type": "boolean"
+        },
+        "compression": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "gzip": {
+              "type": "boolean"
+            },
+            "brotli": {
+              "type": "boolean"
+            },
+            "gzip_level": {
+              "type": "integer"
+            },
+            "brotli_quality": {
+              "type": "integer"
+            },
+            "min_size": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "types": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "gzip",
+            "brotli",
+            "gzip_level",
+            "brotli_quality",
+            "min_size",
+            "types"
+          ],
+          "additionalProperties": false
+        },
+        "local_response": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "status": {
+              "type": "integer"
+            },
+            "content_type": {
+              "type": "string"
+            },
+            "body_bytes": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "status",
+            "content_type",
+            "body_bytes"
+          ],
+          "additionalProperties": false
+        },
+        "maps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "describe": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "describe"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "command",
+        "ok",
+        "file",
+        "warnings"
+      ],
+      "additionalProperties": false
+    },
+    "field_change": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "from": {},
+        "to": {}
+      },
+      "required": [
+        "field",
+        "from",
+        "to"
+      ],
+      "additionalProperties": false
+    },
+    "rule_change": {
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "index",
+        "name",
+        "summary"
+      ],
+      "additionalProperties": false
+    },
+    "weight_entry": {
+      "type": "object",
+      "properties": {
+        "backend": {
+          "type": "string"
+        },
+        "weight": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "backend",
+        "weight"
+      ],
+      "additionalProperties": false
+    },
+    "rule_modified": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "weight_only": {
+          "type": "boolean"
+        },
+        "split_weights": {
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/weight_entry"
+              }
+            },
+            "to": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/weight_entry"
+              }
+            }
+          },
+          "required": [
+            "from",
+            "to"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "name",
+        "from",
+        "to",
+        "weight_only"
+      ],
+      "additionalProperties": false
+    },
+    "listener_diff": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "added",
+            "removed",
+            "changed"
+          ]
+        },
+        "rules_added": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rule_change"
+          }
+        },
+        "rules_removed": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rule_change"
+          }
+        },
+        "rules_changed": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rule_modified"
+          }
+        },
+        "default_change": {
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "from",
+            "to"
+          ],
+          "additionalProperties": false
+        },
+        "tls_changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/field_change"
+          }
+        },
+        "limit_changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/field_change"
+          }
+        },
+        "timeout_changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/field_change"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "status",
+        "rules_added",
+        "rules_removed",
+        "rules_changed",
+        "tls_changes",
+        "limit_changes",
+        "timeout_changes"
+      ],
+      "additionalProperties": false
+    },
+    "server_change": {
+      "type": "object",
+      "properties": {
+        "addr": {
+          "type": "string"
+        },
+        "weight": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "backup": {
+          "type": "boolean"
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "addr",
+        "weight",
+        "backup",
+        "priority"
+      ],
+      "additionalProperties": false
+    },
+    "server_modified": {
+      "type": "object",
+      "properties": {
+        "addr": {
+          "type": "string"
+        },
+        "field": {
+          "enum": [
+            "weight",
+            "backup",
+            "priority"
+          ]
+        },
+        "from": {},
+        "to": {},
+        "weight_only": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "addr",
+        "field",
+        "from",
+        "to",
+        "weight_only"
+      ],
+      "additionalProperties": false
+    },
+    "backend_diff": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "added",
+            "removed",
+            "changed"
+          ]
+        },
+        "referenced_by": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "servers_added": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/server_change"
+          }
+        },
+        "servers_removed": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/server_change"
+          }
+        },
+        "servers_changed": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/server_modified"
+          }
+        },
+        "pool_changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/field_change"
+          }
+        },
+        "tls_changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/field_change"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "status",
+        "referenced_by",
+        "servers_added",
+        "servers_removed",
+        "servers_changed",
+        "pool_changes",
+        "tls_changes"
+      ],
+      "additionalProperties": false
+    },
+    "traffic_diff": {
+      "type": "object",
+      "properties": {
+        "listeners": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/listener_diff"
+          }
+        },
+        "backends": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/backend_diff"
+          }
+        }
+      },
+      "required": [
+        "listeners",
+        "backends"
+      ],
+      "additionalProperties": false
+    },
+    "journey_route": {
+      "type": "object",
+      "properties": {
+        "rule": {
+          "type": "string",
+          "description": "Winning rule name, or \"default\" for the fallback."
+        },
+        "rule_index": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "action": {
+          "type": "string"
+        },
+        "backend": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule",
+        "rule_index",
+        "action",
+        "backend"
+      ],
+      "additionalProperties": false
+    },
+    "journey": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "listener": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "headers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "value"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "classification": {
+          "enum": [
+            "unchanged",
+            "changed"
+          ]
+        },
+        "old": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/journey_route"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "new": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/journey_route"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "listener",
+        "method",
+        "path",
+        "host",
+        "headers",
+        "classification",
+        "old",
+        "new"
+      ],
+      "additionalProperties": false
+    },
+    "diff": {
+      "type": "object",
+      "description": "Output of `config diff --json`. Exit 0 with the report, 1 when either side fails to load, validate or resolve. `changes` keeps the configuration line vocabulary; `traffic` is the traffic-oriented diff; `journeys` classifies every --journey on both sides.",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "command": {
+          "const": "config.diff"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "left": {
+          "type": "string"
+        },
+        "right": {
+          "type": "string"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/error"
+          }
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "traffic": {
+          "$ref": "#/$defs/traffic_diff"
+        },
+        "journeys": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/journey"
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "command",
+        "ok",
+        "left",
+        "right",
+        "warnings",
+        "errors",
+        "changes",
+        "traffic",
+        "journeys"
+      ],
+      "additionalProperties": false
+    },
+    "import_counts": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "seen": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "converted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "review": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rejected": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ignored": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "seen",
+        "converted",
+        "review",
+        "rejected",
+        "ignored"
+      ],
+      "additionalProperties": false
+    },
+    "trace_entry": {
+      "type": "object",
+      "description": "One importer decision: source context, directive, verdict and reason.",
+      "properties": {
+        "context": {
+          "type": "string"
+        },
+        "directive": {
+          "type": "string"
+        },
+        "severity": {
+          "enum": [
+            "done",
+            "info",
+            "review",
+            "degraded",
+            "gap",
+            "rejected"
+          ]
+        },
+        "units": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "context",
+        "directive",
+        "severity",
+        "units",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "trace": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Directive-by-directive decision trail. `walked` equals the sum of every entry's `units`.",
+      "properties": {
+        "walked": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/trace_entry"
+          }
+        }
+      },
+      "required": [
+        "walked",
+        "entries"
+      ],
+      "additionalProperties": false
+    },
+    "import": {
+      "type": "object",
+      "description": "Output of `config import --json`. Exit 0 clean, 2 when directives were rejected or degraded (the TOML may still be written), 1 on an input/execution error (nothing written). `ok` is true only for exit 0. The trace is always included when an Outcome exists; failure reports carry trace null.",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "command": {
+          "const": "config.import"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "exit_code": {
+          "enum": [
+            0,
+            1,
+            2
+          ]
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "input": {
+          "type": "string"
+        },
+        "output": {
+          "type": "string"
+        },
+        "counts": {
+          "$ref": "#/$defs/import_counts"
+        },
+        "degraded": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "trace": {
+          "$ref": "#/$defs/trace"
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/error"
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "command",
+        "ok",
+        "exit_code",
+        "source",
+        "input",
+        "output",
+        "counts",
+        "degraded",
+        "trace",
+        "errors"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

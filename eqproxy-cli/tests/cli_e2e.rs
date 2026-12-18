@@ -368,7 +368,8 @@ fn run_serves_http2_to_real_clients_over_tls_and_cleartext() {
 )]
 #[test]
 fn validate_reports_file_line_field_cause_example() {
-    // [listener.web] is on line 3; the referenced backend does not exist.
+    // `backend = "ghost"` is on line 5 (the exact field line now, D-02);
+    // the referenced backend does not exist.
     let config = temp_config(
         "bad-ref",
         "schema_version = 1\n\n[listener.web]\nlisten = \"127.0.0.1:8080\"\nbackend = \"ghost\"\n",
@@ -388,7 +389,7 @@ fn validate_reports_file_line_field_cause_example() {
     );
     for expected in [
         &*format!("{}", config.display()),
-        ":3",
+        ":5:1",
         "field `listener.web.backend`",
         "ghost",
         "example:",
@@ -2096,8 +2097,16 @@ fn run_routes_by_rules_first_match_wins_with_default_fallback() {
         report.contains("rule[0] \"api-v1\": match -> use_backend \"api\""),
         "{report}"
     );
+    // First match wins (D-01): once rule[0] matches, later rules are not
+    // evaluated — the dataplane never consults them for this request. The
+    // earlier output evaluated every rule; this assertion pins the new,
+    // faithful behaviour instead of the old report of a later match.
     assert!(
-        report.contains("rule[1] \"special-host\": match -> use_backend \"mgmt\""),
+        report.contains("rule[1] \"special-host\": not evaluated (first match wins)"),
+        "{report}"
+    );
+    assert!(
+        !report.contains("rule[1] \"special-host\": match"),
         "{report}"
     );
     // Since slice 2 the decision line reports the full action (not just

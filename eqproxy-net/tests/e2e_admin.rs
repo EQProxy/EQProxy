@@ -92,6 +92,7 @@ fn state(
         modes,
         metrics,
         apply: None,
+        apply_state: None,
         panel: None,
     }
 }
@@ -368,18 +369,17 @@ async fn metrics_export_is_prometheus_with_a_fixed_series_count() {
     );
 
     // Cardinality is fixed: the series set is the same before and after a
-    // scrape, and only build-info carries a label.
+    // scrape, and only the bounded label sets carry labels: build-info and
+    // the four-result `eqproxy_config_apply_total` family (D-05).
     let series: Vec<&str> = text
         .lines()
         .filter(|line| !line.starts_with('#') && !line.is_empty())
         .collect();
     assert_ne!(series, [] as [&str; 0]);
     for line in &series {
-        assert_eq!(
-            line.matches('{').count(),
-            usize::from(line.starts_with("eqproxy_build_info")),
-            "{line}"
-        );
+        let labelled = line.starts_with("eqproxy_build_info")
+            || line.starts_with("eqproxy_config_apply_total{");
+        assert_eq!(line.matches('{').count(), usize::from(labelled), "{line}");
         let value = line.rsplit(' ').next().expect("value");
         assert!(
             value.parse::<f64>().is_ok(),

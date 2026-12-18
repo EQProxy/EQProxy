@@ -18,8 +18,9 @@ const CORS: &str = "envoy.filters.http.cors";
 const TLS_SOCKET: &str = "envoy.transport_sockets.tls";
 
 pub(super) fn convert(conv: &mut Conv, text: &str) -> Result<(), ImportError> {
-    let documents =
-        yaml::documents(text).map_err(|err| ImportError::new(format!("YAML no válido: {err}")))?;
+    let documents = yaml::documents(text).map_err(|err| {
+        ImportError::new(format!("YAML no válido: {err}")).with_location(Some(err.location()))
+    })?;
     let Some(doc) = documents.first() else {
         return Err(ImportError::new(
             "el bootstrap de Envoy está vacío".to_owned(),

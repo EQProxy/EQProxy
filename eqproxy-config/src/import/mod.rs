@@ -23,6 +23,11 @@
 //!    is returned: the importer can never hand back a file the product would
 //!    reject. The Markdown report is honest about what the comparison is (a
 //!    static reading of the source, not a traffic replay).
+//! 3. **Every walked unit is traceable.** [`Outcome::trace`] carries one entry
+//!    per classification with its severity, the units it accounts for and the
+//!    reason, so `config import --explain` answers «why was this directive
+//!    treated this way?» from the same notes the report renders. The sum of
+//!    `units` is checked against the walked total before returning.
 //!
 //! Static analysis only: nothing from the source configuration is executed.
 
@@ -41,6 +46,7 @@ mod yaml;
 
 pub use report::{emit_toml, report_with_paths, without_report_time};
 
+use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
@@ -227,6 +233,25 @@ pub enum Severity {
     Degraded,
 }
 
+impl Severity {
+    /// Stable lowercase label used by the trace, the JSON output and the CLI
+    /// (`done`, `info`, `review`, `degraded`, `gap`, `rejected`).
+    ///
+    /// Part of the diagnostic contract: a label never changes once published,
+    /// and a new variant adds a new label instead of reusing one.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Done => "done",
+            Self::Info => "info",
+            Self::Review => "review",
+            Self::Degraded => "degraded",
+            Self::Gap => "gap",
+            Self::Rejected => "rejected",
+        }
+    }
+}
+
 /// The security property a conversion kept from its source and the one it did
 /// not: the mandatory reason of a [`Severity::Degraded`] classification.
 ///
@@ -288,6 +313,10 @@ pub struct Note {
     pub context: String,
     /// What happened, in operator language.
     pub message: String,
+    /// Source units this classification accounts for: 1 for a directive and >1
+    /// when one source line expands to several dispositions. The units recorded
+    /// across all notes sum to [`Trace::walked`].
+    pub units: usize,
 }
 
 /// One Caddy `{placeholder}` occurrence found while walking a source file.
@@ -369,12 +398,69 @@ pub struct Outcome {
     pub report: String,
     /// Ternary counts.
     pub counts: Counts,
+    /// Directive-by-directive decision trail (`config import --explain`),
+    /// built from the same notes the report renders.
+    pub trace: Trace,
+}
+
+/// One step of the importer's decision trail, rendered by
+/// `config import --explain`.
+///
+/// Every entry is one classification recorded by the importer; `units` is the
+/// number of source units that classification accounts for (1 for a directive,
+/// more than 1 when one source line expands to several dispositions). The sum
+/// of `units` over the entries equals [`Trace::walked`], so the trace leaves
+/// no walked unit untraced.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TraceEntry {
+    /// Source section the directive appears in (`server shop`, `frontend fe`, …).
+    pub context: String,
+    /// The original directive (verbatim, trimmed).
+    pub directive: String,
+    /// Stable lowercase severity label: `done`, `info`, `review`, `degraded`,
+    /// `gap` or `rejected` ([`Severity::label`]).
+    pub severity: &'static str,
+    /// Source units this decision accounts for (always ≥ 1).
+    pub units: usize,
+    /// What was emitted and why this severity: the decision's reason.
+    pub message: String,
+}
+
+/// Directive-by-directive decision trail of one import.
+///
+/// Serialises as `{"walked": N, "entries": [{context, directive, severity,
+/// units, message}, …]}`; entries keep the report order, which is deterministic
+/// for the same input.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Trace {
+    /// Source units walked; equals the sum of [`TraceEntry::units`].
+    pub walked: usize,
+    /// One entry per classification recorded while walking the source.
+    pub entries: Vec<TraceEntry>,
+}
+
+/// Exact source position of an import failure.
+///
+/// Both coordinates are one-based. `line` is always the line of the source
+/// configuration being imported; `column` is present when the failing token or
+/// character is known precisely. For an nginx `include` failure the position
+/// is the `include` directive that caused it, in the file that declares that
+/// directive; `message` names the included file when the failure comes from
+/// its contents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ImportLocation {
+    /// One-based line number in the source text.
+    pub line: usize,
+    /// One-based column, when the failing point is known precisely.
+    pub column: Option<usize>,
 }
 
 /// Import failure. The message names the cause; nothing is written on error.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportError {
-    /// Operator-facing cause.
+    /// Operator-facing cause. Its text never carries the location; read
+    /// `ImportError::location` instead so `file:line:column` is formatted
+    /// once by the caller.
     pub message: String,
     /// Diagnostic report for a source whose annotations were still
     /// classified even though no listener could be emitted.
@@ -382,6 +468,10 @@ pub struct ImportError {
     /// The source was read and classified, but every usable object was
     /// rejected: the CLI reports exit 2, not an input/execution error (1).
     pub rejected_only: bool,
+    /// Exact source position of the failure, when the importer knows it.
+    /// `None` for errors that are not tied to one line (options, size limit,
+    /// a source with no listener, or an internal consistency check).
+    pub location: Option<ImportLocation>,
 }
 
 impl ImportError {
@@ -390,6 +480,7 @@ impl ImportError {
             message: message.into(),
             report: None,
             rejected_only: false,
+            location: None,
         }
     }
 }
@@ -406,6 +497,23 @@ impl ImportError {
     #[must_use]
     pub fn rejected_only(mut self) -> Self {
         self.rejected_only = true;
+        self
+    }
+
+    /// Attaches a one-based `line` and optional `column` where the import
+    /// failed. Use it only when the position is known: never invent one.
+    #[must_use]
+    pub fn at(mut self, line: usize, column: Option<usize>) -> Self {
+        self.location = Some(ImportLocation { line, column });
+        self
+    }
+
+    /// Attaches `location` when the failing step knows it; leaves `None`
+    /// otherwise, so callers can propagate an inner error's position without
+    /// fabricating one.
+    #[must_use]
+    pub fn with_location(mut self, location: Option<ImportLocation>) -> Self {
+        self.location = location;
         self
     }
 }
@@ -696,26 +804,32 @@ impl Conv {
         self.placeholders.push(note);
     }
 
-    /// Records one classification.
+    /// Records one classification and the source units it accounts for.
+    ///
+    /// `units` is 1 for a directive and >1 when one source line expands to
+    /// several dispositions (`server … check weight 5`). This is the only
+    /// place that pushes a note and the only place that advances `walked`, so
+    /// the trace built from the notes always sums to the walked total and no
+    /// walked unit can be classified without a units count.
     fn note(
         &mut self,
         severity: Severity,
+        units: usize,
         directive: impl Into<String>,
         context: &str,
         message: impl Into<String>,
     ) {
+        self.walked += units;
         self.notes.push(Note {
             severity,
             directive: directive.into(),
             context: context.to_owned(),
             message: message.into(),
+            units,
         });
     }
 
     /// Counts one walked source unit and records its classification.
-    ///
-    /// `units` is 1 for a directive and >1 when one source line expands to
-    /// several dispositions (`server … check weight 5`).
     fn done(
         &mut self,
         units: usize,
@@ -723,8 +837,7 @@ impl Conv {
         context: &str,
         message: impl Into<String>,
     ) {
-        self.walked += units;
-        self.note(Severity::Done, directive, context, message);
+        self.note(Severity::Done, units, directive, context, message);
     }
 
     fn info(
@@ -734,8 +847,7 @@ impl Conv {
         context: &str,
         message: impl Into<String>,
     ) {
-        self.walked += units;
-        self.note(Severity::Info, directive, context, message);
+        self.note(Severity::Info, units, directive, context, message);
     }
 
     fn review(
@@ -745,8 +857,7 @@ impl Conv {
         context: &str,
         message: impl Into<String>,
     ) {
-        self.walked += units;
-        self.note(Severity::Review, directive, context, message);
+        self.note(Severity::Review, units, directive, context, message);
     }
 
     /// Records a conversion that is weaker than its source.
@@ -761,10 +872,10 @@ impl Conv {
         lost: Degradation,
         detail: impl Into<String>,
     ) {
-        self.walked += units;
         let detail = detail.into();
         self.note(
             Severity::Degraded,
+            units,
             directive,
             context,
             format!("{lost}: {detail}"),
@@ -786,8 +897,7 @@ impl Conv {
         context: &str,
         message: impl Into<String>,
     ) {
-        self.walked += units;
-        self.note(Severity::Gap, directive, context, message);
+        self.note(Severity::Gap, units, directive, context, message);
     }
 
     fn reject(
@@ -797,8 +907,29 @@ impl Conv {
         context: &str,
         message: impl Into<String>,
     ) {
-        self.walked += units;
-        self.note(Severity::Rejected, directive, context, message);
+        self.note(Severity::Rejected, units, directive, context, message);
+    }
+
+    /// The decision trail of every classification recorded so far, in report
+    /// order. `walked` is carried here and every entry takes its units from the
+    /// note it was built from, so the sum of the entry units equals `walked` by
+    /// construction; [`convert_with_options_and_degraded`] re-checks it before
+    /// returning.
+    fn trace(&self) -> Trace {
+        Trace {
+            walked: self.walked,
+            entries: self
+                .notes
+                .iter()
+                .map(|note| TraceEntry {
+                    context: note.context.clone(),
+                    directive: note.directive.clone(),
+                    severity: note.severity.label(),
+                    units: note.units,
+                    message: note.message.clone(),
+                })
+                .collect(),
+        }
     }
 
     /// Fails when a walked directive produced no classification.
@@ -1207,6 +1338,32 @@ fn toml_key(name: &str) -> String {
 // Public entry point
 // ---------------------------------------------------------------------------
 
+/// Rejects a trace that hides a walked unit or gives no reason for one.
+///
+/// The invariant is structural (`Conv::note` is the only writer of both), so a
+/// failure here is an internal bug, never an input error: the conversion
+/// refuses to hand back a trace that cannot explain every unit it walked.
+fn check_trace(trace: &Trace) -> Result<(), ImportError> {
+    let covered: usize = trace.entries.iter().map(|entry| entry.units).sum();
+    if covered != trace.walked {
+        return Err(ImportError::new(format!(
+            "internal: the import trace covers {covered} of {} walked units — refusing to hide an untraced directive",
+            trace.walked
+        )));
+    }
+    if let Some(entry) = trace
+        .entries
+        .iter()
+        .find(|entry| entry.units == 0 || entry.message.trim().is_empty())
+    {
+        return Err(ImportError::new(format!(
+            "internal: the import trace entry for «{}» ({}) has no units or no reason",
+            entry.directive, entry.context
+        )));
+    }
+    Ok(())
+}
+
 /// Converts `text` (a configuration in dialect `source`) into `eqproxy.toml`
 /// plus its Markdown report.
 ///
@@ -1365,6 +1522,8 @@ pub fn convert_with_options_and_degraded(
         )));
     }
     let counts = conv.classify();
+    let trace = conv.trace();
+    check_trace(&trace)?;
     let degraded = report::degraded_directives(&conv);
     let report = report::render(source, &conv, counts);
     report::check_degraded_names(&report, &degraded).map_err(ImportError::new)?;
@@ -1373,6 +1532,7 @@ pub fn convert_with_options_and_degraded(
             toml,
             report,
             counts,
+            trace,
         },
         degraded,
     ))
@@ -1607,6 +1767,51 @@ mod tests {
             "a degraded note names the lost property and the detail: {}",
             degraded.message
         );
+    }
+
+    #[test]
+    fn notes_carry_their_units_and_the_trace_sums_to_walked() {
+        let mut conv = Conv::new();
+        conv.done(
+            2,
+            "reverse_proxy a b",
+            "site :8080",
+            "pool de 2 upstream(s)",
+        );
+        conv.review(1, "b", "x", "revisar");
+        assert_eq!(conv.walked, 3, "walked counts the units each note claims");
+        assert_eq!(conv.notes[0].units, 2, "a multi-unit note keeps its units");
+        assert_eq!(conv.notes[1].units, 1);
+        let trace = conv.trace();
+        assert_eq!(trace.walked, 3);
+        assert_eq!(trace.entries.len(), 2);
+        assert_eq!(
+            trace.entries.iter().map(|entry| entry.units).sum::<usize>(),
+            trace.walked,
+            "sum(units) == walked"
+        );
+        assert_eq!(trace.entries[0].severity, "done");
+        assert_eq!(trace.entries[1].severity, "review");
+        assert_eq!(trace.entries[0].message, "pool de 2 upstream(s)");
+        check_trace(&trace).expect("a complete trace passes the check");
+
+        // A trace that hides a walked unit, has zero units or gives no reason is
+        // refused before it can leave the importer.
+        let mut hidden = trace.clone();
+        hidden.entries.pop();
+        let err = check_trace(&hidden).expect_err("a hidden walked unit is refused");
+        assert!(
+            err.message
+                .contains("internal: the import trace covers 2 of 3"),
+            "{}",
+            err.message
+        );
+        let mut unitless = trace.clone();
+        unitless.entries[0].units = 0;
+        assert!(check_trace(&unitless).is_err());
+        let mut reasonless = trace;
+        reasonless.entries[0].message = "  ".to_owned();
+        assert!(check_trace(&reasonless).is_err());
     }
 
     #[test]

@@ -1,0 +1,4 @@
+Rust Audit high gate PASS: 6 high finding(s) exactly match 6 reviewed high occurrence(s); 0 new, 0 extra, 0 stale.
+wrote /Volumes/Lexar/Cursor/EQProxy/report/rust-audit-20261217-002536.md
+not-executed report: /Volumes/Lexar/Cursor/EQProxy/report/not-executed-2026-12-17.md
+RUST_AUDIT_EXIT:0

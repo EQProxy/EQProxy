@@ -207,7 +207,10 @@ fn http_listener_cfg(
         server,
         ProxyMode::Http,
         64,
-        Duration::from_secs(2),
+        // 5 s (not 2 s): under cargo-llvm-cov nextest the shared worker pool
+        // can delay a live loopback connect past 2 s; these tests assert
+        // protocol behaviour, not a 2 s connect budget.
+        Duration::from_secs(5),
         Duration::from_secs(5),
         client_header_timeout,
         server_header_timeout,

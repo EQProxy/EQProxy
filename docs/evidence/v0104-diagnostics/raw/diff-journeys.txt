@@ -1,0 +1,16 @@
+warning: listener "web" listens on 0.0.0.0:8080 without TLS: expose it only on trusted networks or enable [listener.web.tls]
+warning: listener "web" listens on 0.0.0.0:8080 without TLS: expose it only on trusted networks or enable [listener.web.tls]
+1 difference(s):
++ backend "tls_origin" (only in right)
+traffic diff:
+listener "web":
+  + rule[5] "tls-origin": when host="shop.example.com", path_prefix="/tls/" -> use_backend "tls_origin"
++ backend "tls_origin" (added):
+  referenced by: listener "web" rule "tls-origin"
+  + server 172.24.0.16:8443 weight=1
+  ~ tls verify: true -> false
+
+journeys:
+  m1 GET / host=shop.example.com @ listener "web": unchanged (rule "shop", action use_backend "web", backend web)
+  m2 GET /api/x host=shop.example.com headers=[Cookie: canary=on] @ listener "web": unchanged (rule "canary-cookie", action use_backend "canary", backend canary)
+  m3 GET / host=shop.example.com headers=[X-Canary: on] @ listener "web": unchanged (rule "canary-header", action use_backend "canary", backend canary)

@@ -110,11 +110,21 @@ fn unsupported(name: &str) -> Option<&'static str> {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Tok {
+enum TokKind {
     Word(String),
     Semi,
     Open,
     Close,
+}
+
+/// One lexical token with its one-based source position. Every parser error
+/// names the token that caused it, so an import failure can carry an exact
+/// `line:column` (D-02).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Tok {
+    kind: TokKind,
+    line: usize,
+    column: usize,
 }
 
 #[derive(Debug)]
@@ -122,14 +132,27 @@ struct Node {
     name: String,
     args: Vec<String>,
     children: Vec<Node>,
+    /// One-based position of the directive name, so the include expander can
+    /// locate its failures in the source that declared the directive.
+    line: usize,
+    column: usize,
 }
 
+#[allow(clippy::too_many_lines)]
 fn tokenize(text: &str) -> Result<Vec<Tok>, ImportError> {
     let chars: Vec<char> = text.chars().collect();
     let mut tokens = Vec::new();
     let mut i = 0;
+    let mut line = 1usize;
+    let mut line_start = 0usize;
     while i < chars.len() {
+        let column = i - line_start + 1;
         match chars[i] {
+            '\n' => {
+                line += 1;
+                line_start = i + 1;
+                i += 1;
+            }
             c if c.is_whitespace() => i += 1,
             '#' => {
                 while i < chars.len() && chars[i] != '\n' {
@@ -137,31 +160,54 @@ fn tokenize(text: &str) -> Result<Vec<Tok>, ImportError> {
                 }
             }
             ';' => {
-                tokens.push(Tok::Semi);
+                tokens.push(Tok {
+                    kind: TokKind::Semi,
+                    line,
+                    column,
+                });
                 i += 1;
             }
             '{' => {
-                tokens.push(Tok::Open);
+                tokens.push(Tok {
+                    kind: TokKind::Open,
+                    line,
+                    column,
+                });
                 i += 1;
             }
             '}' => {
-                tokens.push(Tok::Close);
+                tokens.push(Tok {
+                    kind: TokKind::Close,
+                    line,
+                    column,
+                });
                 i += 1;
             }
             quote @ ('"' | '\'') => {
                 let start = i;
+                let start_line = line;
+                let start_column = column;
                 i += 1;
                 let mut word = String::new();
                 loop {
                     if i >= chars.len() {
                         return Err(ImportError::new(format!(
                             "cadena sin cerrar (posición {start}): falta la comilla {quote}"
-                        )));
+                        ))
+                        .at(start_line, Some(start_column)));
                     }
                     let c = chars[i];
+                    if c == '\n' {
+                        line += 1;
+                        line_start = i + 1;
+                    }
                     if c == '\\' && i + 1 < chars.len() {
                         // nginx keeps the escaped byte as written.
                         word.push(chars[i + 1]);
+                        if chars[i + 1] == '\n' {
+                            line += 1;
+                            line_start = i + 2;
+                        }
                         i += 2;
                         continue;
                     }
@@ -172,9 +218,15 @@ fn tokenize(text: &str) -> Result<Vec<Tok>, ImportError> {
                     word.push(c);
                     i += 1;
                 }
-                tokens.push(Tok::Word(word));
+                tokens.push(Tok {
+                    kind: TokKind::Word(word),
+                    line: start_line,
+                    column: start_column,
+                });
             }
             _ => {
+                let start_line = line;
+                let start_column = column;
                 let mut word = String::new();
                 while i < chars.len() {
                     let c = chars[i];
@@ -184,7 +236,11 @@ fn tokenize(text: &str) -> Result<Vec<Tok>, ImportError> {
                     word.push(c);
                     i += 1;
                 }
-                tokens.push(Tok::Word(word));
+                tokens.push(Tok {
+                    kind: TokKind::Word(word),
+                    line: start_line,
+                    column: start_column,
+                });
             }
         }
     }
@@ -193,84 +249,118 @@ fn tokenize(text: &str) -> Result<Vec<Tok>, ImportError> {
 
 fn parse(tokens: &[Tok]) -> Result<Vec<Node>, ImportError> {
     let mut pos = 0;
-    let nodes = parse_block(tokens, &mut pos, false)?;
-    if pos != tokens.len() {
+    let nodes = parse_block(tokens, &mut pos, false, None)?;
+    if let Some(extra) = tokens.get(pos) {
         return Err(ImportError::new(
             "sintaxis nginx: tokens sobrantes tras el último bloque".to_owned(),
-        ));
+        )
+        .at(extra.line, Some(extra.column)));
     }
     Ok(nodes)
 }
 
-fn parse_block(tokens: &[Tok], pos: &mut usize, nested: bool) -> Result<Vec<Node>, ImportError> {
+#[allow(clippy::too_many_lines)]
+fn parse_block(
+    tokens: &[Tok],
+    pos: &mut usize,
+    nested: bool,
+    opened_at: Option<(usize, usize)>,
+) -> Result<Vec<Node>, ImportError> {
     let mut nodes = Vec::new();
     loop {
-        match tokens.get(*pos) {
-            None => {
-                if nested {
-                    return Err(ImportError::new(
-                        "sintaxis nginx: bloque sin cerrar (falta «}»)".to_owned(),
-                    ));
-                }
-                return Ok(nodes);
+        let Some(token) = tokens.get(*pos) else {
+            if nested {
+                let (line, column) = opened_at.unwrap_or((1, 1));
+                return Err(ImportError::new(
+                    "sintaxis nginx: bloque sin cerrar (falta «}»)".to_owned(),
+                )
+                .at(line, Some(column)));
             }
-            Some(Tok::Close) => {
+            return Ok(nodes);
+        };
+        match &token.kind {
+            TokKind::Close => {
                 if nested {
                     *pos += 1;
                     return Ok(nodes);
                 }
-                return Err(ImportError::new(
-                    "sintaxis nginx: «}» sin bloque abierto".to_owned(),
-                ));
+                return Err(
+                    ImportError::new("sintaxis nginx: «}» sin bloque abierto".to_owned())
+                        .at(token.line, Some(token.column)),
+                );
             }
-            Some(Tok::Semi) => {
+            TokKind::Semi => {
                 return Err(ImportError::new(
                     "sintaxis nginx: «;» sin directiva delante".to_owned(),
-                ));
+                )
+                .at(token.line, Some(token.column)));
             }
-            Some(Tok::Open) => {
+            TokKind::Open => {
                 return Err(ImportError::new(
                     "sintaxis nginx: «{» sin nombre de bloque delante".to_owned(),
-                ));
+                )
+                .at(token.line, Some(token.column)));
             }
-            Some(Tok::Word(name)) => {
+            TokKind::Word(name) => {
                 let name = name.clone();
+                let name_line = token.line;
+                let name_column = token.column;
                 *pos += 1;
                 let mut args = Vec::new();
                 loop {
                     match tokens.get(*pos) {
-                        Some(Tok::Word(arg)) => {
+                        Some(Tok {
+                            kind: TokKind::Word(arg),
+                            ..
+                        }) => {
                             args.push(arg.clone());
                             *pos += 1;
                         }
-                        Some(Tok::Semi) => {
+                        Some(Tok {
+                            kind: TokKind::Semi,
+                            ..
+                        }) => {
                             *pos += 1;
                             nodes.push(Node {
                                 name,
                                 args,
                                 children: Vec::new(),
+                                line: name_line,
+                                column: name_column,
                             });
                             break;
                         }
-                        Some(Tok::Open) => {
+                        Some(Tok {
+                            kind: TokKind::Open,
+                            line: open_line,
+                            column: open_column,
+                        }) => {
+                            let opened_at = (*open_line, *open_column);
                             *pos += 1;
-                            let children = parse_block(tokens, pos, true)?;
+                            let children = parse_block(tokens, pos, true, Some(opened_at))?;
                             nodes.push(Node {
                                 name,
                                 args,
                                 children,
+                                line: name_line,
+                                column: name_column,
                             });
                             break;
                         }
-                        Some(Tok::Close) => {
+                        Some(Tok {
+                            kind: TokKind::Close,
+                            ..
+                        }) => {
                             return Err(ImportError::new(format!(
                                 "sintaxis nginx: la directiva «{name}» no termina en «;» antes de «}}»"
-                            )));
+                            ))
+                            .at(name_line, Some(name_column)));
                         }
                         None => {
                             return Err(ImportError::new(format!(
                                 "sintaxis nginx: la directiva «{name}» no termina en «;» ni en «{{»"
-                            )));
+                            ))
+                            .at(name_line, Some(name_column)));
                         }
                     }
                 }
@@ -413,28 +503,35 @@ impl IncludeExpander {
         context: &str,
         out: &mut Vec<Node>,
     ) -> Result<(), ImportError> {
+        // Every failure below is caused by this include directive, so the
+        // error carries the directive's own line and column.
+        let location = (node.line, node.column);
         if node.args.len() != 1 {
             return Err(ImportError::new(format!(
                 "include en «{context}» debe tener exactamente una ruta o patrón (encontrados {})",
                 node.args.len()
-            )));
+            ))
+            .at(location.0, Some(location.1)));
         }
         if !node.children.is_empty() {
             return Err(ImportError::new(format!(
                 "include «{}» no puede ser un bloque",
                 node.args[0]
-            )));
+            ))
+            .at(location.0, Some(location.1)));
         }
         let pattern = &node.args[0];
         if pattern.trim().is_empty() {
-            return Err(ImportError::new("include con ruta vacía".to_owned()));
+            return Err(ImportError::new("include con ruta vacía".to_owned())
+                .at(location.0, Some(location.1)));
         }
         if pattern.contains('$') {
             return Err(ImportError::new(format!(
                 "include «{pattern}» usa variables de nginx; el importador solo expande rutas estáticas"
-            )));
+            ))
+            .at(location.0, Some(location.1)));
         }
-        let (files, is_glob) = self.resolve(pattern)?;
+        let (files, is_glob) = self.resolve(pattern, location)?;
         if is_glob && files.is_empty() {
             self.events.push(IncludeEvent {
                 directive: directive(node),
@@ -451,7 +548,7 @@ impl IncludeExpander {
             empty_glob: false,
         });
         for path in &files {
-            out.extend(self.read_file(path, depth, context)?);
+            out.extend(self.read_file(path, depth, context, location)?);
         }
         Ok(())
     }
@@ -461,6 +558,7 @@ impl IncludeExpander {
         path: &Path,
         depth: usize,
         context: &str,
+        location: (usize, usize),
     ) -> Result<Vec<Node>, ImportError> {
         if depth + 1 > self.limits.depth {
             return Err(ImportError::new(format!(
@@ -469,13 +567,15 @@ impl IncludeExpander {
                 self.limits.depth,
                 self.chain(),
                 path.display()
-            )));
+            ))
+            .at(location.0, Some(location.1)));
         }
         let canonical = std::fs::canonicalize(path).map_err(|err| {
             ImportError::new(format!(
                 "include «{}» no se puede leer: {err}",
                 path.display()
             ))
+            .at(location.0, Some(location.1))
         })?;
         if let Some(start) = self.stack.iter().position(|open| *open == canonical) {
             let mut cycle: Vec<String> = self.stack[start..]
@@ -487,26 +587,30 @@ impl IncludeExpander {
                 "include «{}»: ciclo detectado: {}",
                 path.display(),
                 cycle.join(" -> ")
-            )));
+            ))
+            .at(location.0, Some(location.1)));
         }
         let metadata = std::fs::metadata(&canonical).map_err(|err| {
             ImportError::new(format!(
                 "include «{}» no se puede leer: {err}",
                 path.display()
             ))
+            .at(location.0, Some(location.1))
         })?;
         if !metadata.is_file() {
             return Err(ImportError::new(format!(
                 "include «{}» no es un fichero regular",
                 path.display()
-            )));
+            ))
+            .at(location.0, Some(location.1)));
         }
         if self.files_read + 1 > self.limits.files {
             return Err(ImportError::new(format!(
                 "include «{}»: se supera el máximo de {} ficheros incluidos",
                 path.display(),
                 self.limits.files
-            )));
+            ))
+            .at(location.0, Some(location.1)));
         }
         let size = usize::try_from(metadata.len()).unwrap_or(usize::MAX);
         if self.bytes_read.saturating_add(size) > self.limits.bytes {
@@ -514,13 +618,15 @@ impl IncludeExpander {
                 "include «{}»: el contenido expandido supera el máximo de {} bytes",
                 path.display(),
                 self.limits.bytes
-            )));
+            ))
+            .at(location.0, Some(location.1)));
         }
         let text = std::fs::read_to_string(&canonical).map_err(|err| {
             ImportError::new(format!(
                 "include «{}» no es UTF-8 legible: {err}",
                 path.display()
             ))
+            .at(location.0, Some(location.1))
         })?;
         self.files_read += 1;
         self.bytes_read = self.bytes_read.saturating_add(text.len());
@@ -529,13 +635,19 @@ impl IncludeExpander {
                 "include «{}»: el contenido expandido supera el máximo de {} bytes",
                 path.display(),
                 self.limits.bytes
-            )));
+            ))
+            .at(location.0, Some(location.1)));
         }
+        // A syntax error inside the included file points at the `include`
+        // directive that pulled it in (a real position in the importing file);
+        // the message names the included file and keeps the parser cause.
         let tokens = tokenize(&text).map_err(|err| {
             ImportError::new(format!("include «{}»: {}", path.display(), err.message))
+                .at(location.0, Some(location.1))
         })?;
         let parsed = parse(&tokens).map_err(|err| {
             ImportError::new(format!("include «{}»: {}", path.display(), err.message))
+                .at(location.0, Some(location.1))
         })?;
         self.stack.push(canonical);
         let expanded = self.expand_nodes(parsed, depth + 1, context)?;
@@ -559,7 +671,11 @@ impl IncludeExpander {
     /// with no matches is valid in nginx and is reported, not treated as an
     /// error. The boolean says whether the pattern contains glob syntax.
     #[allow(clippy::too_many_lines)]
-    fn resolve(&self, pattern: &str) -> Result<(Vec<PathBuf>, bool), ImportError> {
+    fn resolve(
+        &self,
+        pattern: &str,
+        location: (usize, usize),
+    ) -> Result<(Vec<PathBuf>, bool), ImportError> {
         let raw = Path::new(pattern);
         let is_glob = pattern.chars().any(|c| matches!(c, '*' | '?' | '['));
         let mut candidates = vec![if raw.is_absolute() {
@@ -592,7 +708,8 @@ impl IncludeExpander {
                             if !path.pop() || !path.starts_with(&self.root) {
                                 return Err(ImportError::new(format!(
                                     "include «{pattern}» sale de --include-root con «..»"
-                                )));
+                                ))
+                                .at(location.0, Some(location.1)));
                             }
                             next.push(path);
                         }
@@ -602,6 +719,7 @@ impl IncludeExpander {
                             ImportError::new(format!(
                                 "include «{pattern}» contiene un nombre de fichero no UTF-8"
                             ))
+                            .at(location.0, Some(location.1))
                         })?;
                         if has_glob_meta(name) {
                             match std::fs::read_dir(&base) {
@@ -613,6 +731,7 @@ impl IncludeExpander {
                                                 "include «{pattern}»: no se puede listar {}: {err}",
                                                 base.display()
                                             ))
+                                            .at(location.0, Some(location.1))
                                         })?;
                                         let Some(entry_name) =
                                             entry.file_name().to_str().map(str::to_owned)
@@ -631,7 +750,8 @@ impl IncludeExpander {
                                     return Err(ImportError::new(format!(
                                         "include «{pattern}»: no se puede listar {}: {err}",
                                         base.display()
-                                    )));
+                                    ))
+                                    .at(location.0, Some(location.1)));
                                 }
                             }
                         } else {
@@ -663,12 +783,14 @@ impl IncludeExpander {
                                 "include «{}» no se puede leer: {err}",
                                 candidate.display()
                             ))
+                            .at(location.0, Some(location.1))
                         })?;
                         if !canonical.starts_with(&self.canonical_root) {
                             return Err(ImportError::new(format!(
                                 "include «{pattern}» resuelve fuera de --include-root: {}",
                                 canonical.display()
-                            )));
+                            ))
+                            .at(location.0, Some(location.1)));
                         }
                     }
                     files.push(candidate);
@@ -677,13 +799,15 @@ impl IncludeExpander {
                 Ok(_) => {
                     return Err(ImportError::new(format!(
                         "include «{pattern}» apunta a un directorio, no a un fichero"
-                    )));
+                    ))
+                    .at(location.0, Some(location.1)));
                 }
                 Err(err) if is_glob && err.kind() == std::io::ErrorKind::NotFound => {}
                 Err(err) => {
                     return Err(ImportError::new(format!(
                         "include «{pattern}» no se puede leer: {err}"
-                    )));
+                    ))
+                    .at(location.0, Some(location.1)));
                 }
             }
         }

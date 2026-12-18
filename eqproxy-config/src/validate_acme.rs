@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use crate::error::{ConfigError, Location};
+use crate::error::{ConfigError, Location, codes};
 use crate::find_line;
 use crate::schema::{AcmeChallenge, Config};
 use crate::validate::CheckResult;
@@ -24,6 +24,7 @@ pub(crate) fn check(config: &Config, source: &str, file: &Path, result: &mut Che
             field: Some(field),
             cause,
             example,
+            code: codes::E_ACME,
         });
     };
 
@@ -228,17 +229,6 @@ pub(crate) fn check(config: &Config, source: &str, file: &Path, result: &mut Che
                     &format!("[listener.{listener}]"),
                 );
             }
-        }
-        if let Some(tls) = &cfg.tls
-            && tls.acme.is_none()
-            && (tls.cert.is_empty() || tls.key.is_empty())
-        {
-            err(
-                format!("listener.{listener}.tls"),
-                "a TLS listener needs cert and key, or acme = \"<set>\"".to_owned(),
-                "cert = \"certs/fullchain.pem\" and key = \"certs/privkey.pem\", or acme = \"main\"".to_owned(),
-                &format!("[listener.{listener}]"),
-            );
         }
     }
     for (name, set) in &acme.sets {

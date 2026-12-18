@@ -255,7 +255,17 @@ only under the documented separation rule.
 
 Designed (scope); implementation in Phases 3–4. The static subset
 (listener, backend, selected server + state; items 1–3) is delivered as
-`config explain`, offline with no side effects. The explain mode for a request
+`config explain`, offline with no side effects. Since v0.10.4 the report stops
+evaluating at the first match, names each evaluated rule with its
+`archivo:línea:columna` and failed predicate, and names the winning rule or
+fallback (`backend`, `redirect`, `default_response`) with its source location;
+`config diff --journey` uses the same routing evaluation to classify what
+changes for a request between two configurations (see
+[docs/config-explain.md](docs/config-explain.md)). `config validate`, `explain`,
+`diff` and `import` also offer a versioned `--json` report
+([docs/config-json.md](docs/config-json.md)); configuration errors carry stable
+codes and exact locations ([docs/config-errors.md](docs/config-errors.md)).
+The explain mode for a request
 (real, sampled, or **simulated with no external effects**) must show:
 
 1. Listener and frontend used.
@@ -373,6 +383,14 @@ window; disabling drops it); `max_series` is fixed at startup and a reload
 that changes it warns and keeps the live budget. Detail follows
 `http_requests_proxied`: h1, h2 and h3 exchanges and gRPC streams; protocol
 switches (including WebSocket) are pending.
+
+Configuration apply outcomes (D-05, v0.10.4) are observable without reading
+the process log: `eqproxy_config_apply_total{result="ok|invalid|rejected|precondition"}`
+counts every attempt monotonically (a later success never resets a failure),
+and `GET /api/v1/status` carries `config_apply` with `serving_previous`,
+`last_result`, the last failure's `code` and `message` (retained as history
+after a later success) and the same totals. An invalid or rejected candidate
+leaves the previous generation serving and the failure is logged once.
 
 ACME ([docs/acme.md](docs/acme.md)) issues and renews from RFC 8555 with
 HTTP-01 on an HTTP listener, TLS-ALPN-01 on the TLS listener, or DNS-01

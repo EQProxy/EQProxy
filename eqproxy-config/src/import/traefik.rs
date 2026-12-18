@@ -65,8 +65,10 @@ fn parse_dynamic(text: &str) -> Result<Json, ImportError> {
     if let Ok(value) = toml::from_str::<toml::Value>(text) {
         return Ok(toml_to_json(value));
     }
-    let docs = super::yaml::documents(text)
-        .map_err(|err| ImportError::new(format!("Traefik YAML inválido: {err}")))?;
+    let docs = super::yaml::documents(text).map_err(|err| {
+        ImportError::new(format!("Traefik YAML inválido: {err}"))
+            .with_location(Some(err.location()))
+    })?;
     let Some(first) = docs
         .into_iter()
         .find(|doc| !matches!(doc, super::yaml::Value::Null))
@@ -1481,9 +1483,16 @@ fn parse_labels(
     static_config: &StaticConfig,
 ) -> Result<Json, ImportError> {
     let value: Json = serde_json::from_str(text).map_err(|err| {
-        ImportError::new(format!(
+        let line = err.line();
+        let column = err.column();
+        let error = ImportError::new(format!(
             "Traefik labels: JSON de docker inspect inválido: {err}"
-        ))
+        ));
+        if line > 0 {
+            error.at(line, Some(column))
+        } else {
+            error
+        }
     })?;
     let container = if let Some(items) = value.as_array() {
         items.first().ok_or_else(|| {

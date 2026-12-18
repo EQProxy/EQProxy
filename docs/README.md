@@ -23,6 +23,9 @@ install. The current artifact is the one linked above and in the root
 | [differential-corpus.md](differential-corpus.md) | Executable corpus of shared semantics |
 | [migration/README.md](migration/README.md) | Migration matrix for the four original sources; Caddy/Traefik guides linked alongside |
 | [converters.md](converters.md) | How to read the `config import` report, including I-12 occurrence counts and report time |
+| [config-errors.md](config-errors.md) | Configuration error contract: `archivo:línea:columna`, field, stable codes, cause, example and `schema_version` policy |
+| [config-explain.md](config-explain.md) | `config explain` (why a request went there) and `config diff --journey` (what changes for traffic) |
+| [config-json.md](config-json.md) | Stable `--json` output for `config validate`, `explain`, `diff` and `import`; machine-readable schema |
 | [equivalences.md](equivalences.md) | Native filters and their EQProxy mapping |
 | [production-verdict.md](production-verdict.md) | Executed vs. still unproven for the current release |
 | [public-deployment.md](public-deployment.md) | Public IP checklist and the safe default-404 demo |
@@ -31,6 +34,7 @@ install. The current artifact is the one linked above and in the root
 | [ingress-nginx-annotations.md](ingress-nginx-annotations.md) | 117 annotations of ingress-nginx with a generated verdict and importer conditions |
 | [ingress-nginx-configmap.md](ingress-nginx-configmap.md) | 192 ConfigMap options with generated verdicts, real conversions and limits |
 | [ingress-nginx-migration-guide.md](ingress-nginx-migration-guide.md) | Operator guide: inventory, import, validate, shadow, cutover, rollback and retirement |
+| [evidence/v0104-diagnostics.md](evidence/v0104-diagnostics.md) | v0.10.4 (D-01…D-10): explain/diff/journeys, error contract, import trace, apply observability, static gate and audits |
 | [evidence/v0103-i04-configmap.md](evidence/v0103-i04-configmap.md) | I-04: 192 ConfigMap rows, real body/timeout conversions and Dylint repair |
 | [evidence/v0103-i05-types.md](evidence/v0103-i05-types.md) | I-05: YAML types, string validation and h2/route remanentes |
 | [evidence/v0103-i06-passthrough-udp.md](evidence/v0103-i06-passthrough-udp.md) | I-06: ssl-passthrough/UDP rejection, TCP TLS alternative and H3 diagnosis |

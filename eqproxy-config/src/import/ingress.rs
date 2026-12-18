@@ -85,8 +85,9 @@ pub(super) fn convert(
     text: &str,
     controller_evidence: Option<&str>,
 ) -> Result<(), ImportError> {
-    let raw_documents =
-        yaml::documents(text).map_err(|err| ImportError::new(format!("YAML no válido: {err}")))?;
+    let raw_documents = yaml::documents(text).map_err(|err| {
+        ImportError::new(format!("YAML no válido: {err}")).with_location(Some(err.location()))
+    })?;
     let documents = expand_lists(raw_documents);
 
     let mut global: BTreeMap<String, String> = BTreeMap::new();

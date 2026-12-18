@@ -9,6 +9,7 @@
 
 pub mod access;
 pub mod admin;
+pub mod apply_state;
 pub mod auth;
 pub mod backend_h2;
 pub mod balancer;
@@ -41,6 +42,10 @@ pub use access::{
 pub use admin::{
     AdminEndpoint, AdminHandle, AdminState, AdminTopology, ListenerInfo, ResolvedAdmin,
     UnixSocketOptions,
+};
+pub use apply_state::{
+    ApplyFailureSnapshot, ApplySnapshot, ApplyTotals, ApplyTracker, CODE_INVALID_CONFIG,
+    CODE_SWAP_REJECTED,
 };
 pub use auth::{AuthOutcome, DenyResponse, check_basic};
 pub use balancer::{

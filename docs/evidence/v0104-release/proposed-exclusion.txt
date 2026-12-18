@@ -1,0 +1,37 @@
+# Proposed exclusions for the v0.10.4 commit (owner review; nothing staged/committed)
+artifacts/
+.framework-r/
+
+# Owner-local material kept out of every commit (per AGENTS.md and .git/info/exclude)
+ROADMAP EQPROXY/
+SERVIDORES.md
+AGENTS.md
+scripts/
+report/
+.veyra/
+.dockerignore
+.gitignore
+.cursor/
+wizard-*.sh
+USER_PAIN_POINTS.md
+PARITY_MATRIX.md
+
+# Local build/runtime outputs
+target/
+dist/
+docker-out-*/
+sbom/ (tracked SBOM files are unchanged; release.yml regenerates them)
+
+# Ignored raw logs (global gitignore '*.log') remain local; summaries are tracked
+docs/evidence/v0104-diagnostics/raw/*.log
+
+# Other local scratch and tool state
+.DS_Store
+.agents/
+.cloud-attachments/
+.codegraph/
+.codemap/
+.evoforge/
+.freebuff/
+graphify-out/
+mutants.out/

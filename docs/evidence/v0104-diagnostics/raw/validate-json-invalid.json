@@ -1,0 +1,19 @@
+{
+  "command": "config.validate",
+  "errors": [
+    {
+      "cause": "could not read the file: No such file or directory (os error 2)",
+      "code": "E_IO",
+      "column": null,
+      "example": "create an eqproxy.toml (see eqproxy.toml.example) and pass --config <path>",
+      "field": null,
+      "file": "/tmp/bad-0104.toml",
+      "line": null
+    }
+  ],
+  "file": "/tmp/bad-0104.toml",
+  "ok": false,
+  "schema_version": 1,
+  "warnings": []
+}
+validate-exit:1

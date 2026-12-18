@@ -20,7 +20,7 @@ mod acme_multi;
 #[cfg(feature = "profile")]
 mod profile;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -31,8 +31,9 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 
-use eqproxy_config::error::ConfigError;
+use eqproxy_config::error::{ConfigError, Location, codes};
 use eqproxy_config::schema::{AdminConfig, Config};
+use eqproxy_config::source::SourceMap;
 use eqproxy_config::validate::{self, CheckResult};
 use eqproxy_core::{Metrics, RequestFacts, shutdown};
 use eqproxy_net::admin::{
@@ -45,6 +46,8 @@ use eqproxy_net::{
     AdminEndpoint, AdminState, ListenerInfo, ProxyMode, ProxyProtocolMode, ResolvedAdmin,
     ResolvedBackend, ResolvedListener, ResolvedServer, UnixSocketOptions, bind,
 };
+use serde::Serialize;
+use serde_json::{Value as Json, json};
 
 /// Writes a generated report to stdout, treating a reader that closed the
 /// pipe as success and reporting every other I/O failure to the caller.
@@ -140,6 +143,10 @@ enum ConfigCommand {
         /// TOML configuration file
         #[arg(short, long)]
         config: PathBuf,
+        /// Emit the machine-readable report on stdout (unstable before 1.0;
+        /// see docs/config-json.md)
+        #[arg(long)]
+        json: bool,
     },
     /// Simulates one routing decision without side effects (Phase 3, SPEC §8)
     Explain {
@@ -164,6 +171,10 @@ enum ConfigCommand {
         /// (repeatable, "name=value")
         #[arg(long = "header", value_name = "NAME=VALUE")]
         headers: Vec<String>,
+        /// Emit the machine-readable report on stdout (unstable before 1.0;
+        /// see docs/config-json.md)
+        #[arg(long)]
+        json: bool,
     },
     /// Compares two configurations (Phase 3): exit 0 with the report on
     /// stdout (verdict line first); exit 1 when either side fails to load
@@ -173,6 +184,14 @@ enum ConfigCommand {
         left: PathBuf,
         /// Candidate configuration file
         right: PathBuf,
+        /// Journey to classify against both configurations: "<name>: <METHOD>
+        /// <PATH> <HOST> [| Header: value; Header2: value2]" (repeatable)
+        #[arg(long = "journey", value_name = "SPEC")]
+        journeys: Vec<String>,
+        /// Emit the machine-readable report on stdout (unstable before 1.0;
+        /// see docs/config-json.md)
+        #[arg(long)]
+        json: bool,
     },
     /// Shows the change plan without applying it (Phase 3)
     Plan {
@@ -238,6 +257,14 @@ enum ConfigCommand {
         /// diagnostic; it is never required and no cluster is contacted.
         #[arg(long, value_name = "FILE")]
         controller_log: Option<PathBuf>,
+        /// Print the importer's decision trail, directive by directive,
+        /// after the report and verdict (D-04)
+        #[arg(long)]
+        explain: bool,
+        /// Emit the machine-readable report on stdout, trace included
+        /// (unstable before 1.0; see docs/config-json.md)
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -268,7 +295,7 @@ async fn main() -> ExitCode {
 
 async fn config_command(command: ConfigCommand) -> u8 {
     match command {
-        ConfigCommand::Validate { config } => validate(&config).await,
+        ConfigCommand::Validate { config, json } => validate(&config, json).await,
         ConfigCommand::Explain {
             config,
             listener,
@@ -277,6 +304,7 @@ async fn config_command(command: ConfigCommand) -> u8 {
             path,
             client_ip,
             headers,
+            json,
         } => explain(
             &config,
             listener.as_deref(),
@@ -285,8 +313,14 @@ async fn config_command(command: ConfigCommand) -> u8 {
             &path,
             &client_ip,
             &headers,
+            json,
         ),
-        ConfigCommand::Diff { left, right } => diff(&left, &right),
+        ConfigCommand::Diff {
+            left,
+            right,
+            journeys,
+            json,
+        } => diff(&left, &right, &journeys, json),
         ConfigCommand::Plan { config } => plan(&config),
         ConfigCommand::Apply { config } => apply(&config).await,
         ConfigCommand::Schema { output } => schema(output.as_deref()),
@@ -301,6 +335,8 @@ async fn config_command(command: ConfigCommand) -> u8 {
             labels,
             file,
             controller_log,
+            explain,
+            json,
         } => import(
             from.as_deref(),
             &input,
@@ -311,6 +347,8 @@ async fn config_command(command: ConfigCommand) -> u8 {
             labels.as_deref(),
             file.as_deref(),
             controller_log.as_deref(),
+            explain,
+            json,
         ),
     }
 }
@@ -341,14 +379,21 @@ fn schema(output: Option<&std::path::Path>) -> u8 {
     }
 }
 
-/// Reads, parses and validates. The parse error already carries line, field and example.
-fn load_and_check(path: &Path) -> Result<(Config, CheckResult), ConfigError> {
+/// Reads, parses and validates, keeping the source text so `config explain`
+/// and the resolution errors can build a [`SourceMap`] from the exact bytes
+/// that were parsed (one read, so `/dev/stdin` pipes keep working). The parse
+/// error already carries line, field and example.
+#[allow(clippy::result_large_err)]
+fn load_and_check_with_source(path: &Path) -> Result<(String, Config, CheckResult), ConfigError> {
     let source = read_config_source(path)?;
-    parse_and_check(&source, path)
+    let config = eqproxy_config::parse_str(&source, path)?;
+    let result = validate::check(&config, &source, path);
+    Ok((source, config, result))
 }
 
 /// Reads the raw config text (single read: `/dev/stdin` pipes cannot be
 /// read twice, which `apply` learned when it read-then-reloaded).
+#[allow(clippy::result_large_err)]
 fn read_config_source(path: &Path) -> Result<String, ConfigError> {
     std::fs::read_to_string(path).map_err(|e| ConfigError {
         file: path.to_path_buf(),
@@ -357,10 +402,12 @@ fn read_config_source(path: &Path) -> Result<String, ConfigError> {
         cause: format!("could not read the file: {e}"),
         example: "create an eqproxy.toml (see eqproxy.toml.example) and pass --config <path>"
             .to_owned(),
+        code: codes::E_IO,
     })
 }
 
 /// Parses and semantically checks already-read config text.
+#[allow(clippy::result_large_err)]
 fn parse_and_check(source: &str, path: &Path) -> Result<(Config, CheckResult), ConfigError> {
     let config = eqproxy_config::parse_str(source, path)?;
     let result = validate::check(&config, source, path);
@@ -407,6 +454,7 @@ struct ServePrepared {
 async fn gate(
     config: Config,
     result: CheckResult,
+    source: &str,
     path: &Path,
     mode: GateMode,
 ) -> Result<Prepared, u8> {
@@ -423,22 +471,24 @@ async fn gate(
     }
 
     let base = base_dir(path);
-    let mut serve = None;
-    let listeners = match mode {
+    let (listeners, serve) = match mode {
         GateMode::Check => {
-            if let Some(access_cfg) = access_settings(&config, base)
-                && let Err(err) = eqproxy_net::AccessLog::probe(&access_cfg)
-            {
-                eprintln!("error: access log cannot be opened: {err}");
-                return Err(1);
-            }
-            match resolve(&config, base) {
-                Ok(listeners) => listeners,
-                Err(msg) => {
-                    eprintln!("error: inconsistent configuration after validation: {msg}");
+            let (listeners, admin) = match check_mode_ready(&config, path, source) {
+                Ok(ready) => ready,
+                Err(err) => {
+                    err.print();
                     return Err(1);
                 }
+            };
+            for warning in &result.warnings {
+                eprintln!("warning: {warning}");
             }
+            return Ok(Prepared {
+                config,
+                listeners,
+                admin,
+                serve: None,
+            });
         }
         GateMode::Serve => {
             let metrics = Arc::new(Metrics::with_detail(
@@ -450,7 +500,13 @@ async fn gate(
                     match eqproxy_net::AccessLog::start(&access_cfg, Arc::clone(&metrics)).await {
                         Ok(handle) => Some(handle),
                         Err(err) => {
-                            eprintln!("error: access log cannot be opened: {err}");
+                            let located =
+                                format!("access_log.path: access log cannot be opened: {err}");
+                            if let Some(err) = resolution_config_error(path, source, &located) {
+                                eprintln!("{err}");
+                            } else {
+                                eprintln!("error: access log cannot be opened: {err}");
+                            }
                             return Err(1);
                         }
                     }
@@ -462,7 +518,11 @@ async fn gate(
             let acme = match crate::acme::AcmeRuntime::build(&config, base).await {
                 Ok(runtime) => runtime.map(Arc::new),
                 Err(msg) => {
-                    eprintln!("error: ACME: {msg}");
+                    if let Some(err) = resolution_config_error(path, source, &msg) {
+                        eprintln!("{err}");
+                    } else {
+                        eprintln!("error: ACME: {msg}");
+                    }
                     return Err(1);
                 }
             };
@@ -476,19 +536,25 @@ async fn gate(
             ) {
                 Ok(resolved) => resolved,
                 Err(msg) => {
-                    eprintln!("error: inconsistent configuration after validation: {msg}");
+                    if let Some(err) = resolution_config_error(path, source, &msg) {
+                        eprintln!("{err}");
+                    } else {
+                        eprintln!("error: inconsistent configuration after validation: {msg}");
+                    }
                     return Err(1);
                 }
             };
-            serve = Some(ServePrepared {
-                metrics,
-                acme,
-                modes,
-                live_backends,
-                access,
-                access_handle,
-            });
-            listeners
+            (
+                listeners,
+                Some(ServePrepared {
+                    metrics,
+                    acme,
+                    modes,
+                    live_backends,
+                    access,
+                    access_handle,
+                }),
+            )
         }
     };
 
@@ -500,7 +566,11 @@ async fn gate(
     let admin = match resolve_admin(&config, base) {
         Ok(admin) => admin,
         Err(msg) => {
-            eprintln!("error: {msg}");
+            if let Some(err) = resolution_config_error(path, source, &msg) {
+                eprintln!("{err}");
+            } else {
+                eprintln!("error: {msg}");
+            }
             return Err(1);
         }
     };
@@ -517,15 +587,109 @@ async fn gate(
     })
 }
 
-async fn validate(path: &Path) -> u8 {
-    let (config, result) = match load_and_check(path) {
+/// Gate checks of `Check` mode after semantic validation: access-log probe,
+/// resolution, zero-listener rule and admin plane. Returns the decisions or
+/// the operator-facing error line; `gate` prints it and `validate --json`
+/// serialises it, so both run the exact same checks.
+#[allow(clippy::result_large_err)]
+fn check_mode_ready(
+    config: &Config,
+    path: &Path,
+    source: &str,
+) -> Result<(Vec<ResolvedListener>, Option<ResolvedAdmin>), ModeError> {
+    let base = base_dir(path);
+    if let Some(access_cfg) = access_settings(config, base)
+        && let Err(err) = eqproxy_net::AccessLog::probe(&access_cfg)
+    {
+        // Probe failures name the access-log destination; cite its directive.
+        let located = format!("access_log.path: access log cannot be opened: {err}");
+        return Err(resolution_config_error(path, source, &located).map_or_else(
+            || ModeError::Message(format!("error: access log cannot be opened: {err}")),
+            ModeError::Config,
+        ));
+    }
+    let listeners = resolve(config, base).map_err(|msg| {
+        resolution_config_error(path, source, &msg).map_or_else(
+            || {
+                ModeError::Message(format!(
+                    "error: inconsistent configuration after validation: {msg}"
+                ))
+            },
+            ModeError::Config,
+        )
+    })?;
+    if listeners.is_empty() {
+        return Err(ModeError::Message(
+            "error: the configuration defines no listeners; nothing to serve".to_owned(),
+        ));
+    }
+    let admin = resolve_admin(config, base).map_err(|msg| {
+        resolution_config_error(path, source, &msg).map_or_else(
+            || ModeError::Message(format!("error: {msg}")),
+            ModeError::Config,
+        )
+    })?;
+    Ok((listeners, admin))
+}
+
+async fn validate(path: &Path, json_output: bool) -> u8 {
+    let (source, config, result) = match load_and_check_with_source(path) {
         Ok(loaded) => loaded,
         Err(err) => {
+            if json_output {
+                let report = json!({
+                    "schema_version": JSON_SCHEMA_VERSION,
+                    "command": "config.validate",
+                    "ok": false,
+                    "file": path.display().to_string(),
+                    "errors": [err.to_json()],
+                    "warnings": [],
+                });
+                return emit_json_value(&report, 1);
+            }
             eprintln!("{err}");
             return 1;
         }
     };
-    let prepared = match gate(config, result, path, GateMode::Check).await {
+    if json_output {
+        let warnings = result.warnings.clone();
+        if !result.is_valid() {
+            let report = json!({
+                "schema_version": JSON_SCHEMA_VERSION,
+                "command": "config.validate",
+                "ok": false,
+                "file": path.display().to_string(),
+                "errors": result.errors.iter().map(ConfigError::to_json).collect::<Vec<_>>(),
+                "warnings": warnings,
+            });
+            return emit_json_value(&report, 1);
+        }
+        return match check_mode_ready(&config, path, &source) {
+            Ok(_) => {
+                let report = json!({
+                    "schema_version": JSON_SCHEMA_VERSION,
+                    "command": "config.validate",
+                    "ok": true,
+                    "file": path.display().to_string(),
+                    "errors": [],
+                    "warnings": warnings,
+                });
+                emit_json_value(&report, 0)
+            }
+            Err(err) => {
+                let report = json!({
+                    "schema_version": JSON_SCHEMA_VERSION,
+                    "command": "config.validate",
+                    "ok": false,
+                    "file": path.display().to_string(),
+                    "errors": [err.json()],
+                    "warnings": warnings,
+                });
+                emit_json_value(&report, 1)
+            }
+        };
+    }
+    let prepared = match gate(config, result, &source, path, GateMode::Check).await {
         Ok(prepared) => prepared,
         Err(code) => return code,
     };
@@ -538,39 +702,354 @@ async fn validate(path: &Path) -> u8 {
     0
 }
 
+/// Version of every `--json` report (docs/config-json.md). The JSON contract
+/// is unstable before 1.0; a breaking change bumps this number.
+const JSON_SCHEMA_VERSION: u32 = 1;
+
+/// Emits a JSON report on stdout. A reader that closed the pipe is success;
+/// any other write failure becomes the command's exit status, like every
+/// other report.
+fn emit_json_value(value: &Json, exit_code: u8) -> u8 {
+    match serde_json::to_string_pretty(value) {
+        Ok(text) => emit_report_or_exit(&text).unwrap_or(exit_code),
+        Err(err) => {
+            eprintln!("error: could not serialise the JSON report: {err}");
+            1
+        }
+    }
+}
+
+/// A non-configuration error (bad argument, failed resolution) in the same
+/// flat shape `ConfigError::to_json` uses, with only `cause` populated.
+fn cli_error_json(message: &str) -> Json {
+    json!({
+        "code": null,
+        "file": null,
+        "line": null,
+        "column": null,
+        "field": null,
+        "cause": message,
+        "example": "",
+    })
+}
+
+// --- Resolution errors with the source location of the directive (D-02) ---
+
+/// Leading field path of a resolver error message (`maps.m.file ...`,
+/// `listener.web.tls.cert ...`). `None` when the message does not start with a
+/// field path, so no location is invented for it.
+fn resolution_field(message: &str) -> Option<&str> {
+    let token = message.split_whitespace().next()?.trim_end_matches(':');
+    if token.is_empty()
+        || !token
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-' | '[' | ']'))
+    {
+        return None;
+    }
+    Some(token)
+}
+
+/// Stable code of a resolver error, from the field family it names.
+fn resolution_code(field: &str) -> &'static str {
+    let lower = field.to_ascii_lowercase();
+    if lower == "maps" || lower.starts_with("maps.") {
+        codes::E_MAP
+    } else if lower.contains("acme") {
+        codes::E_ACME
+    } else if lower.contains("error_pages") {
+        codes::E_ERROR_PAGES
+    } else if lower.contains("tls") {
+        codes::E_TLS
+    } else if lower.starts_with("admin") {
+        codes::E_ADMIN
+    } else if lower.starts_with("access_log") {
+        codes::E_ACCESS_LOG
+    } else if lower.starts_with("backend.") || lower == "backend" {
+        codes::E_BACKEND
+    } else if lower.starts_with("listener.") || lower == "listener" {
+        codes::E_LISTENER
+    } else {
+        codes::E_GLOBAL
+    }
+}
+
+/// Copy-ready example for the resource field a resolver error names.
+// Field names are lowercased configuration paths, not filesystem paths: the
+// extension-like suffixes below are matched exactly on purpose.
+#[allow(clippy::case_sensitive_file_extension_comparisons)]
+fn resolution_example(field: &str) -> String {
+    let lower = field.to_ascii_lowercase();
+    let example = if lower.ends_with(".cert") || lower.ends_with("_cert") {
+        "cert = \"/path/to/cert.pem\" (readable PEM, relative to the config file)"
+    } else if lower.ends_with(".key") || lower.ends_with("_key") {
+        "key = \"/path/to/key.pem\" (readable PEM, relative to the config file)"
+    } else if lower.ends_with("ca_file") || lower.ends_with("_ca") {
+        "ca_file = \"/path/to/ca.pem\" (readable PEM, relative to the config file)"
+    } else if lower.starts_with("maps.") && lower.ends_with(".file") {
+        "file = \"tenants.map\" (readable, relative to the config file)"
+    } else if lower.starts_with("maps.") && lower.ends_with(".entries") {
+        "entries = { acme = \"vip\" } (inline map data)"
+    } else if lower.starts_with("maps.") {
+        "file = \"tenants.map\" or entries = { acme = \"vip\" } (exactly one)"
+    } else if lower.contains("error_pages") {
+        "file = \"/path/to/page.txt\" (readable file within the page size bound)"
+    } else if lower.ends_with("token_file") {
+        "token_file = \"/path/to/admin-token.txt\" (one secret, at least 16 bytes)"
+    } else if lower.starts_with("access_log") {
+        "path = \"/var/log/eqproxy/access.log\" (writable destination)"
+    } else {
+        "correct the referenced resource path or permissions named in the cause (see eqproxy.toml.example)"
+    };
+    example.to_owned()
+}
+
+/// Turns a resolver error that starts with a field path into a located
+/// [`ConfigError`] (`archivo:línea:columna`, field, stable code, cause and
+/// example) using the same `SourceMap` as the semantic checks. `None` when the
+/// field or its position is unknown: the caller then keeps the plain message.
+fn resolution_config_error(file: &Path, source: &str, message: &str) -> Option<ConfigError> {
+    let field = resolution_field(message)?;
+    let location = SourceMap::new(source).locate(field)?;
+    let rest = message.strip_prefix(field).unwrap_or(message).trim_start();
+    let rest = rest.strip_prefix(':').unwrap_or(rest).trim_start();
+    let cause = if rest.is_empty() {
+        message.to_owned()
+    } else {
+        rest.to_owned()
+    };
+    Some(ConfigError {
+        file: file.to_path_buf(),
+        location: Some(location),
+        field: Some(field.to_owned()),
+        cause,
+        example: resolution_example(field),
+        code: resolution_code(field),
+    })
+}
+
+/// Result of the check-mode gate: a located configuration error, or a plain
+/// operator message for an error that has no directive to point at.
+enum ModeError {
+    Config(ConfigError),
+    Message(String),
+}
+
+impl ModeError {
+    fn print(&self) {
+        match self {
+            Self::Config(err) => eprintln!("{err}"),
+            Self::Message(message) => eprintln!("{message}"),
+        }
+    }
+
+    fn json(&self) -> Json {
+        match self {
+            Self::Config(err) => err.to_json(),
+            Self::Message(message) => cli_error_json(message),
+        }
+    }
+}
+
 /// Compares two configurations for the pre-apply safety workflow (Phase 3).
 ///
-/// Both sides must load and validate like `validate` does; the comparison
-/// itself is pure (`diff_report`) and needs no network, certs or processes.
-/// Exit 0 always carries the report on stdout (verdict line first, so
-/// automation can gate on it); exit 1 means a side could not be loaded or
-/// validated, with the errors on stderr.
-fn diff(left: &Path, right: &Path) -> u8 {
-    let (left_config, left_result) = match load_and_check(left) {
-        Ok(loaded) => loaded,
-        Err(err) => {
+/// Both sides must load and validate like `validate` does. The report lists
+/// the configuration differences and, oriented to traffic (D-06), the rules,
+/// backends/pools, TLS and limits/timeouts each side would serve; `--journey`
+/// classifies named requests against both sides with the same rule trace
+/// `config explain` uses. Exit 0 always carries the report on stdout; exit 1
+/// means a side could not be loaded or validated, with the errors on stderr
+/// (or in the JSON report when `--json`).
+#[allow(clippy::too_many_lines)]
+fn diff(left: &Path, right: &Path, raw_journeys: &[String], json_output: bool) -> u8 {
+    let mut journeys = Vec::with_capacity(raw_journeys.len());
+    for raw in raw_journeys {
+        match parse_journey(raw) {
+            Ok(journey) => journeys.push(journey),
+            Err(msg) => {
+                if json_output {
+                    let report = json!({
+                        "schema_version": JSON_SCHEMA_VERSION,
+                        "command": "config.diff",
+                        "ok": false,
+                        "left": left.display().to_string(),
+                        "right": right.display().to_string(),
+                        "warnings": [],
+                        "errors": [cli_error_json(&msg)],
+                        "changes": [],
+                        "traffic": TrafficDiff::default(),
+                        "journeys": [],
+                    });
+                    return emit_json_value(&report, 1);
+                }
+                eprintln!("error: {msg}");
+                return 1;
+            }
+        }
+    }
+    let left_loaded = load_and_check_with_source(left);
+    let right_loaded = load_and_check_with_source(right);
+    let mut warnings: Vec<String> = Vec::new();
+    let mut errors: Vec<ConfigError> = Vec::new();
+    // True when both sides parsed and at least one failed validation (as
+    // opposed to a read/parse error, which prints its own error only).
+    let mut refused_invalid = false;
+    let mut left_config = None;
+    let mut right_config = None;
+    let mut left_source = None;
+    let mut right_source = None;
+    match left_loaded {
+        Ok((source, config, result)) => {
+            warnings.extend(result.warnings.iter().cloned());
+            errors.extend(result.errors.iter().cloned());
+            if result.is_valid() {
+                left_source = Some(source);
+                left_config = Some(config);
+            } else {
+                refused_invalid = true;
+            }
+        }
+        Err(err) => errors.push(err),
+    }
+    match right_loaded {
+        Ok((source, config, result)) => {
+            warnings.extend(result.warnings.iter().cloned());
+            errors.extend(result.errors.iter().cloned());
+            if result.is_valid() {
+                right_source = Some(source);
+                right_config = Some(config);
+            } else {
+                refused_invalid = true;
+            }
+        }
+        Err(err) => errors.push(err),
+    }
+    let (Some(left_config), Some(right_config)) = (left_config, right_config) else {
+        if json_output {
+            let report = json!({
+                "schema_version": JSON_SCHEMA_VERSION,
+                "command": "config.diff",
+                "ok": false,
+                "left": left.display().to_string(),
+                "right": right.display().to_string(),
+                "warnings": warnings,
+                "errors": errors.iter().map(ConfigError::to_json).collect::<Vec<_>>(),
+                "changes": [],
+                "traffic": TrafficDiff::default(),
+                "journeys": [],
+            });
+            return emit_json_value(&report, 1);
+        }
+        for warning in &warnings {
+            eprintln!("warning: {warning}");
+        }
+        for err in &errors {
             eprintln!("{err}");
-            return 1;
+        }
+        if refused_invalid {
+            eprintln!("invalid config: refusing to diff until both sides validate");
+        }
+        return 1;
+    };
+
+    // Journeys need the compiled, resolved model the proxy and `explain`
+    // use; without `--journey` the comparison stays a pure function of the
+    // parsed configs (no certs or map files are read).
+    let (left_listeners, right_listeners) = if journeys.is_empty() {
+        (Vec::new(), Vec::new())
+    } else {
+        let left_resolved = resolve(&left_config, base_dir(left));
+        let right_resolved = resolve(&right_config, base_dir(right));
+        match (left_resolved, right_resolved) {
+            (Ok(l), Ok(r)) => (l, r),
+            (l, r) => {
+                let mut lines = Vec::new();
+                let mut error_values = Vec::new();
+                if let Err(msg) = l {
+                    let located = left_source
+                        .as_deref()
+                        .and_then(|source| resolution_config_error(left, source, &msg));
+                    if let Some(err) = located {
+                        lines.push(err.to_string());
+                        error_values.push(err.to_json());
+                    } else {
+                        let line = format!(
+                            "error: inconsistent configuration after validation ({}): {msg}",
+                            left.display()
+                        );
+                        error_values.push(cli_error_json(&line));
+                        lines.push(line);
+                    }
+                }
+                if let Err(msg) = r {
+                    let located = right_source
+                        .as_deref()
+                        .and_then(|source| resolution_config_error(right, source, &msg));
+                    if let Some(err) = located {
+                        lines.push(err.to_string());
+                        error_values.push(err.to_json());
+                    } else {
+                        let line = format!(
+                            "error: inconsistent configuration after validation ({}): {msg}",
+                            right.display()
+                        );
+                        error_values.push(cli_error_json(&line));
+                        lines.push(line);
+                    }
+                }
+                if json_output {
+                    let report = json!({
+                        "schema_version": JSON_SCHEMA_VERSION,
+                        "command": "config.diff",
+                        "ok": false,
+                        "left": left.display().to_string(),
+                        "right": right.display().to_string(),
+                        "warnings": warnings,
+                        "errors": error_values,
+                        "changes": [],
+                        "traffic": TrafficDiff::default(),
+                        "journeys": [],
+                    });
+                    return emit_json_value(&report, 1);
+                }
+                for warning in &warnings {
+                    eprintln!("warning: {warning}");
+                }
+                for line in &lines {
+                    eprintln!("{line}");
+                }
+                return 1;
+            }
         }
     };
-    let (right_config, right_result) = match load_and_check(right) {
-        Ok(loaded) => loaded,
-        Err(err) => {
-            eprintln!("{err}");
-            return 1;
-        }
-    };
-    for warning in left_result.warnings.iter().chain(&right_result.warnings) {
+
+    let traffic = traffic_diff(&left_config, &right_config);
+    let journey_results = classify_journeys(&journeys, &left_listeners, &right_listeners);
+    if json_output {
+        let report = json!({
+            "schema_version": JSON_SCHEMA_VERSION,
+            "command": "config.diff",
+            "ok": true,
+            "left": left.display().to_string(),
+            "right": right.display().to_string(),
+            "warnings": warnings,
+            "errors": [],
+            "changes": diff_changes(&left_config, &right_config),
+            "traffic": traffic,
+            "journeys": journey_results,
+        });
+        return emit_json_value(&report, 0);
+    }
+    for warning in &warnings {
         eprintln!("warning: {warning}");
     }
-    for err in left_result.errors.iter().chain(&right_result.errors) {
-        eprintln!("{err}");
-    }
-    if !left_result.is_valid() || !right_result.is_valid() {
-        eprintln!("invalid config: refusing to diff until both sides validate");
-        return 1;
-    }
-    emit_report_or_exit(&diff_report(&left_config, &right_config)).unwrap_or_default()
+    emit_report_or_exit(&diff_report_full(
+        &left_config,
+        &right_config,
+        &traffic,
+        &journey_results,
+    ))
+    .unwrap_or_default()
 }
 
 /// Renders the comparison. Pure function of the two parsed configs
@@ -592,6 +1071,1446 @@ fn diff_report(left: &Config, right: &Config) -> String {
         }
     }
     out
+}
+
+/// The full human report of `config diff`: the configuration differences,
+/// the traffic-oriented diff (rules, pools, TLS, limits) and the journey
+/// classification. A rule-only change has no legacy configuration line, so
+/// "no differences" is only printed when every section is empty.
+fn diff_report_full(
+    left: &Config,
+    right: &Config,
+    traffic: &TrafficDiff,
+    journeys: &[JourneyResult],
+) -> String {
+    let changes = diff_changes(left, right);
+    let mut out = String::new();
+    if changes.is_empty() && traffic.is_empty() {
+        out.push_str("no differences");
+    } else {
+        if !changes.is_empty() {
+            let _ = writeln!(out, "{} difference(s):", changes.len());
+            for change in &changes {
+                let _ = writeln!(out, "{change}");
+            }
+        }
+        if !traffic.is_empty() {
+            out.push_str("traffic diff:\n");
+            out.push_str(&traffic.render());
+        }
+    }
+    if !journeys.is_empty() {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str("journeys:\n");
+        for journey in journeys {
+            let _ = writeln!(out, "  {}", journey.line());
+        }
+    }
+    while out.ends_with('\n') {
+        out.pop();
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Traffic-oriented diff and journey classification (D-06)
+// ---------------------------------------------------------------------------
+
+/// One row of the journey table passed to `config diff --journey`.
+#[derive(Debug, Clone)]
+struct Journey {
+    name: String,
+    method: String,
+    path: String,
+    host: String,
+    headers: Vec<(String, String)>,
+}
+
+/// Parses `<name>: <METHOD> <PATH> <HOST> [| Header: value; Header2: value2]`.
+/// Every failure names the offending text and the accepted shape.
+fn parse_journey(raw: &str) -> Result<Journey, String> {
+    let example = "<name>: <METHOD> <PATH> <HOST> [| Header: value; Header2: value2]";
+    let Some((name, rest)) = raw.split_once(':') else {
+        return Err(format!(
+            "--journey {raw:?} has no \"<name>:\" prefix; expected \"{example}\""
+        ));
+    };
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(format!(
+            "--journey {raw:?} has an empty name; expected \"{example}\""
+        ));
+    }
+    let (request_part, headers_part) = match rest.split_once('|') {
+        Some((request, headers)) => (request, Some(headers)),
+        None => (rest, None),
+    };
+    let parts: Vec<&str> = request_part.split_whitespace().collect();
+    if parts.len() != 3 {
+        return Err(format!(
+            "--journey \"{name}\" needs <METHOD> <PATH> <HOST>; expected \"{example}\""
+        ));
+    }
+    let mut headers = Vec::new();
+    if let Some(raw_headers) = headers_part {
+        for raw_header in raw_headers.split(';') {
+            let raw_header = raw_header.trim();
+            if raw_header.is_empty() {
+                continue;
+            }
+            let Some((header_name, value)) = raw_header.split_once(':') else {
+                return Err(format!(
+                    "--journey \"{name}\" header {raw_header:?} is not \"Name: value\""
+                ));
+            };
+            let header_name = header_name.trim();
+            if header_name.is_empty() {
+                return Err(format!(
+                    "--journey \"{name}\" header {raw_header:?} has an empty name"
+                ));
+            }
+            headers.push((header_name.to_owned(), value.trim().to_owned()));
+        }
+    }
+    Ok(Journey {
+        name: name.to_owned(),
+        method: parts[0].to_owned(),
+        path: parts[1].to_owned(),
+        host: parts[2].to_owned(),
+        headers,
+    })
+}
+
+/// One classified request header, for the JSON journey report.
+#[derive(Debug, Clone, Serialize)]
+struct JourneyHeader {
+    name: String,
+    value: String,
+}
+
+/// Routing outcome of one journey on one side: the same fields `explain`
+/// reports (winning rule, resulting action, backend contacted).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct JourneyRoute {
+    rule: String,
+    rule_index: Option<usize>,
+    action: String,
+    backend: String,
+}
+
+/// Classification of one journey against one listener name on both sides.
+#[derive(Debug, Clone, Serialize)]
+struct JourneyResult {
+    name: String,
+    listener: String,
+    method: String,
+    path: String,
+    host: String,
+    headers: Vec<JourneyHeader>,
+    classification: &'static str,
+    old: Option<JourneyRoute>,
+    new: Option<JourneyRoute>,
+}
+
+/// The backend a matched action contacts, as the journey report names it:
+/// the backend name, the split targets with their weights, or `-` for local
+/// responses.
+fn action_target(action: &eqproxy_net::RouteAction) -> String {
+    match action {
+        eqproxy_net::RouteAction::Backend { backend, .. } => backend.name.clone(),
+        eqproxy_net::RouteAction::Split { targets, .. } => {
+            let parts: Vec<String> = targets
+                .targets()
+                .iter()
+                .map(|target| format!("{} w={}", target.backend.name, target.weight))
+                .collect();
+            format!("split[{}]", parts.join(", "))
+        }
+        eqproxy_net::RouteAction::Redirect { .. } | eqproxy_net::RouteAction::Direct { .. } => {
+            "-".to_owned()
+        }
+    }
+}
+
+/// Evaluates one journey on one resolved listener using the shared trace
+/// engine (`trace_routes`), so the diff can never disagree with `explain`.
+fn journey_route(listener: &ResolvedListener, journey: &Journey) -> JourneyRoute {
+    let facts = RequestFacts {
+        method: &journey.method,
+        host: &journey.host,
+        path: &journey.path,
+        headers: &journey.headers,
+        peer: IpAddr::V4(Ipv4Addr::LOCALHOST),
+        maps: listener.maps.as_ref(),
+    };
+    let trace = trace_routes(listener, &facts);
+    if let Some(index) = trace.winner
+        && let Some(evaluated) = trace.rules.get(index)
+        && let RuleOutcome::Matched { action, headers } = &evaluated.outcome
+    {
+        return JourneyRoute {
+            rule: evaluated.name.to_owned(),
+            rule_index: Some(index),
+            action: format!(
+                "{}{}",
+                action_summary(action, &journey.host, &journey.path),
+                headers_summary(*headers)
+            ),
+            backend: action_target(action),
+        };
+    }
+    let (action, backend) = if let Some(default) = &listener.default_response {
+        (
+            format!("default_response {}", default.status),
+            "-".to_owned(),
+        )
+    } else if let Some(redirect) = &listener.redirect {
+        let rendered =
+            eqproxy_core::rules::render_location(&redirect.location, &journey.host, &journey.path)
+                .unwrap_or_else(|why| format!("(invalid template: {why})"));
+        (
+            format!("redirect {} -> {rendered:?}", redirect.status),
+            "-".to_owned(),
+        )
+    } else if let Some(backend) = &listener.backend {
+        (
+            format!("default backend \"{}\"", backend.name),
+            backend.name.clone(),
+        )
+    } else {
+        ("no fallback".to_owned(), "-".to_owned())
+    };
+    JourneyRoute {
+        rule: "default".to_owned(),
+        rule_index: None,
+        action,
+        backend,
+    }
+}
+
+/// Classifies every journey on every listener name present on either side.
+/// A listener present on both sides with the same outcome is `unchanged`;
+/// any difference in rule, action or backend is `changed`.
+fn classify_journeys(
+    journeys: &[Journey],
+    left: &[ResolvedListener],
+    right: &[ResolvedListener],
+) -> Vec<JourneyResult> {
+    let left_map: BTreeMap<&str, &ResolvedListener> =
+        left.iter().map(|l| (l.name.as_str(), l)).collect();
+    let right_map: BTreeMap<&str, &ResolvedListener> =
+        right.iter().map(|l| (l.name.as_str(), l)).collect();
+    let mut names: BTreeSet<&str> = BTreeSet::new();
+    names.extend(left_map.keys().copied());
+    names.extend(right_map.keys().copied());
+    let mut results = Vec::with_capacity(journeys.len() * names.len());
+    for journey in journeys {
+        for name in &names {
+            let old = left_map.get(name).map(|l| journey_route(l, journey));
+            let new = right_map.get(name).map(|l| journey_route(l, journey));
+            // Position in the rule list is not traffic behaviour: a rule added
+            // before another shifts indices without changing what any request
+            // does. Compare the rule name, action and backend only.
+            let same = match (&old, &new) {
+                (Some(old), Some(new)) => {
+                    old.rule == new.rule && old.action == new.action && old.backend == new.backend
+                }
+                _ => false,
+            };
+            let classification = if same { "unchanged" } else { "changed" };
+            results.push(JourneyResult {
+                name: journey.name.clone(),
+                listener: (*name).to_owned(),
+                method: journey.method.clone(),
+                path: journey.path.clone(),
+                host: journey.host.clone(),
+                headers: journey
+                    .headers
+                    .iter()
+                    .map(|(name, value)| JourneyHeader {
+                        name: name.clone(),
+                        value: value.clone(),
+                    })
+                    .collect(),
+                classification,
+                old,
+                new,
+            });
+        }
+    }
+    results
+}
+
+impl JourneyResult {
+    /// The request as one human token: method, path, host and headers.
+    fn request_text(&self) -> String {
+        if self.headers.is_empty() {
+            format!("{} {} host={}", self.method, self.path, self.host)
+        } else {
+            let headers: Vec<String> = self
+                .headers
+                .iter()
+                .map(|header| format!("{}: {}", header.name, header.value))
+                .collect();
+            format!(
+                "{} {} host={} headers=[{}]",
+                self.method,
+                self.path,
+                self.host,
+                headers.join("; ")
+            )
+        }
+    }
+
+    /// The human classification line of one journey.
+    fn line(&self) -> String {
+        let side = |route: Option<&JourneyRoute>| {
+            route.map_or("(no listener)".to_owned(), |route| {
+                format!(
+                    "rule \"{}\", action {}, backend {}",
+                    route.rule, route.action, route.backend
+                )
+            })
+        };
+        if self.classification == "unchanged" {
+            format!(
+                "{} {} @ listener \"{}\": unchanged ({})",
+                self.name,
+                self.request_text(),
+                self.listener,
+                side(self.new.as_ref())
+            )
+        } else {
+            let rule = |route: Option<&JourneyRoute>| {
+                route.map_or("(no listener)".to_owned(), |route| {
+                    format!("\"{}\"", route.rule)
+                })
+            };
+            let action = |route: Option<&JourneyRoute>| {
+                route.map_or("(no listener)".to_owned(), |route| route.action.clone())
+            };
+            let backend = |route: Option<&JourneyRoute>| {
+                route.map_or("(no listener)".to_owned(), |route| route.backend.clone())
+            };
+            format!(
+                "{} {} @ listener \"{}\": changed (rule {} -> {}; action {} -> {}; backend {} -> {})",
+                self.name,
+                self.request_text(),
+                self.listener,
+                rule(self.old.as_ref()),
+                rule(self.new.as_ref()),
+                action(self.old.as_ref()),
+                action(self.new.as_ref()),
+                backend(self.old.as_ref()),
+                backend(self.new.as_ref())
+            )
+        }
+    }
+}
+
+/// `+ rule[i] "name": summary` row of the traffic diff.
+#[derive(Debug, Clone, Serialize)]
+struct RuleChange {
+    index: usize,
+    name: String,
+    summary: String,
+}
+
+/// One split target and its weight.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct WeightEntry {
+    backend: String,
+    weight: u32,
+}
+
+/// The split weights of a rule on both sides (present when the change is
+/// weight-only).
+#[derive(Debug, Clone, Serialize)]
+struct SplitWeights {
+    from: Vec<WeightEntry>,
+    to: Vec<WeightEntry>,
+}
+
+/// A rule present on both sides with a different condition/action/rewrite/
+/// header summary. `weight_only` marks a change that touches nothing but the
+/// split targets' shares.
+#[derive(Debug, Clone, Serialize)]
+struct RuleModified {
+    name: String,
+    from: String,
+    to: String,
+    weight_only: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    split_weights: Option<SplitWeights>,
+}
+
+/// One named field that changed, old value -> new value.
+#[derive(Debug, Clone, Serialize)]
+struct FieldChange {
+    field: String,
+    from: Json,
+    to: Json,
+}
+
+/// Default/fallback summary of a listener, old -> new.
+#[derive(Debug, Clone, Serialize)]
+struct DefaultChange {
+    from: String,
+    to: String,
+}
+
+/// Traffic-relevant changes of one listener.
+#[derive(Debug, Clone, Serialize, Default)]
+struct ListenerDiff {
+    name: String,
+    /// `added`, `removed` or `changed`.
+    status: String,
+    rules_added: Vec<RuleChange>,
+    rules_removed: Vec<RuleChange>,
+    rules_changed: Vec<RuleModified>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    default_change: Option<DefaultChange>,
+    tls_changes: Vec<FieldChange>,
+    limit_changes: Vec<FieldChange>,
+    timeout_changes: Vec<FieldChange>,
+}
+
+/// One server present on only one side.
+#[derive(Debug, Clone, Serialize)]
+struct ServerChange {
+    addr: String,
+    weight: u32,
+    backup: bool,
+    priority: u32,
+}
+
+/// One field of an existing server that changed.
+#[derive(Debug, Clone, Serialize)]
+struct ServerModified {
+    addr: String,
+    field: &'static str,
+    from: Json,
+    to: Json,
+    weight_only: bool,
+}
+
+/// Traffic-relevant changes of one backend/pool.
+#[derive(Debug, Clone, Serialize, Default)]
+struct BackendDiff {
+    name: String,
+    /// `added`, `removed` or `changed`.
+    status: String,
+    referenced_by: Vec<String>,
+    servers_added: Vec<ServerChange>,
+    servers_removed: Vec<ServerChange>,
+    servers_changed: Vec<ServerModified>,
+    pool_changes: Vec<FieldChange>,
+    tls_changes: Vec<FieldChange>,
+}
+
+/// The traffic-oriented diff of two configurations: what changes for the
+/// traffic, per listener and per backend/pool, never a text diff.
+#[derive(Debug, Clone, Serialize, Default)]
+struct TrafficDiff {
+    listeners: Vec<ListenerDiff>,
+    backends: Vec<BackendDiff>,
+}
+
+impl TrafficDiff {
+    fn is_empty(&self) -> bool {
+        self.listeners.is_empty() && self.backends.is_empty()
+    }
+
+    /// Human rendering, appended under `traffic diff:`.
+    #[allow(clippy::too_many_lines)]
+    fn render(&self) -> String {
+        let mut out = String::new();
+        for listener in &self.listeners {
+            match listener.status.as_str() {
+                "added" => {
+                    let _ = writeln!(out, "+ listener \"{}\" (added):", listener.name);
+                }
+                "removed" => {
+                    let _ = writeln!(out, "- listener \"{}\" (removed):", listener.name);
+                }
+                _ => {
+                    let _ = writeln!(out, "listener \"{}\":", listener.name);
+                }
+            }
+            for change in &listener.rules_added {
+                let _ = writeln!(
+                    out,
+                    "  + rule[{}] \"{}\": {}",
+                    change.index, change.name, change.summary
+                );
+            }
+            for change in &listener.rules_removed {
+                let _ = writeln!(
+                    out,
+                    "  - rule[{}] \"{}\": {}",
+                    change.index, change.name, change.summary
+                );
+            }
+            for change in &listener.rules_changed {
+                if change.weight_only
+                    && let Some(weights) = &change.split_weights
+                {
+                    let render = |entries: &[WeightEntry]| {
+                        entries
+                            .iter()
+                            .map(|entry| format!("{}={}", entry.backend, entry.weight))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    };
+                    let _ = writeln!(
+                        out,
+                        "  ~ rule \"{}\" split weights: [{}] -> [{}] (weight-only)",
+                        change.name,
+                        render(&weights.from),
+                        render(&weights.to)
+                    );
+                } else {
+                    let _ = writeln!(
+                        out,
+                        "  ~ rule \"{}\": {} -> {}",
+                        change.name, change.from, change.to
+                    );
+                }
+            }
+            if let Some(default) = &listener.default_change {
+                let _ = writeln!(out, "  ~ default: {} -> {}", default.from, default.to);
+            }
+            for change in &listener.tls_changes {
+                let _ = writeln!(
+                    out,
+                    "  ~ tls {}: {} -> {}",
+                    change.field,
+                    value_text(&change.from),
+                    value_text(&change.to)
+                );
+            }
+            for change in &listener.limit_changes {
+                let _ = writeln!(
+                    out,
+                    "  ~ limit {}: {} -> {}",
+                    change.field,
+                    limit_value_text(&change.field, &change.from),
+                    limit_value_text(&change.field, &change.to)
+                );
+            }
+            for change in &listener.timeout_changes {
+                let _ = writeln!(
+                    out,
+                    "  ~ timeout {}: {} -> {}",
+                    change.field,
+                    value_text(&change.from),
+                    value_text(&change.to)
+                );
+            }
+        }
+        for backend in &self.backends {
+            match backend.status.as_str() {
+                "added" => {
+                    let _ = writeln!(out, "+ backend \"{}\" (added):", backend.name);
+                }
+                "removed" => {
+                    let _ = writeln!(out, "- backend \"{}\" (removed):", backend.name);
+                }
+                _ => {
+                    let _ = writeln!(out, "backend \"{}\":", backend.name);
+                }
+            }
+            if !backend.referenced_by.is_empty() {
+                let _ = writeln!(out, "  referenced by: {}", backend.referenced_by.join("; "));
+            }
+            for server in &backend.servers_added {
+                let _ = writeln!(out, "  + server {}", server_change_text(server));
+            }
+            for server in &backend.servers_removed {
+                let _ = writeln!(out, "  - server {}", server_change_text(server));
+            }
+            for change in &backend.servers_changed {
+                let _ = writeln!(
+                    out,
+                    "  ~ server {} {}: {} -> {}{}",
+                    change.addr,
+                    change.field,
+                    value_text(&change.from),
+                    value_text(&change.to),
+                    if change.weight_only {
+                        " (weight-only)"
+                    } else {
+                        ""
+                    }
+                );
+            }
+            for change in &backend.pool_changes {
+                let _ = writeln!(
+                    out,
+                    "  ~ pool {}: {} -> {}",
+                    change.field,
+                    value_text(&change.from),
+                    value_text(&change.to)
+                );
+            }
+            for change in &backend.tls_changes {
+                let _ = writeln!(
+                    out,
+                    "  ~ tls {}: {} -> {}",
+                    change.field,
+                    value_text(&change.from),
+                    value_text(&change.to)
+                );
+            }
+        }
+        out
+    }
+}
+
+/// `addr weight=N[, backup][, priority=P]` for an added/removed server.
+fn server_change_text(server: &ServerChange) -> String {
+    let mut out = format!("{} weight={}", server.addr, server.weight);
+    if server.backup {
+        out.push_str(", backup");
+    }
+    if server.priority > 0 {
+        let _ = write!(out, ", priority={}", server.priority);
+    }
+    out
+}
+
+/// How a JSON scalar is shown inside a human diff line.
+fn value_text(value: &Json) -> String {
+    match value {
+        Json::Null => "none".to_owned(),
+        Json::String(text) => format!("{text:?}"),
+        Json::Bool(flag) => flag.to_string(),
+        Json::Number(number) => number.to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// `max_body_bytes` has no `null` in the TOML: absence means unlimited.
+fn limit_value_text(field: &str, value: &Json) -> String {
+    if field == "max_body_bytes" && value.is_null() {
+        "unlimited".to_owned()
+    } else {
+        value_text(value)
+    }
+}
+
+/// Effective default summary of a listener (`explain`'s `route_decision`
+/// fallback, in one token).
+fn listener_fallback_summary(listener: &eqproxy_config::schema::ListenerConfig) -> String {
+    if let Some(default) = &listener.default_response {
+        format!("default_response {}", default.status)
+    } else if let Some(redirect) = &listener.redirect {
+        format!(
+            "redirect {} -> {:?}",
+            redirect.status.unwrap_or(301),
+            redirect.location
+        )
+    } else if let Some(backend) = &listener.backend {
+        format!("backend {backend:?}")
+    } else {
+        "none".to_owned()
+    }
+}
+
+/// Effective name of a rule in its listener (`rule-N` when unnamed).
+fn rule_effective_name(rule: &eqproxy_config::schema::RuleConfig, index: usize) -> String {
+    rule.name
+        .clone()
+        .unwrap_or_else(|| format!("rule-{}", index + 1))
+}
+
+fn condition_value(item: &eqproxy_config::schema::HeaderConditionConfig) -> String {
+    if item.present {
+        "present".to_owned()
+    } else if let Some(exact) = &item.exact {
+        format!("{exact:?}")
+    } else if let Some(regex) = &item.regex {
+        format!("~{regex:?}")
+    } else {
+        String::new()
+    }
+}
+
+fn cookie_value(item: &eqproxy_config::schema::CookieConditionConfig) -> String {
+    if item.present {
+        "present".to_owned()
+    } else if let Some(exact) = &item.exact {
+        format!("{exact:?}")
+    } else if let Some(regex) = &item.regex {
+        format!("~{regex:?}")
+    } else {
+        String::new()
+    }
+}
+
+/// Conditions of a rule in a deterministic, human-readable form.
+fn rule_conditions_summary(rule: &eqproxy_config::schema::RuleConfig) -> String {
+    let mut parts = Vec::new();
+    if let Some(host) = &rule.host {
+        parts.push(format!("host={host:?}"));
+    }
+    if let Some(host) = &rule.host_prefix {
+        parts.push(format!("host_prefix={host:?}"));
+    }
+    if let Some(host) = &rule.host_regex {
+        parts.push(format!("host_regex={host:?}"));
+    }
+    if let Some(path) = &rule.path {
+        parts.push(format!("path={path:?}"));
+    }
+    if let Some(path) = &rule.path_prefix {
+        parts.push(format!("path_prefix={path:?}"));
+    }
+    if let Some(path) = &rule.path_regex {
+        parts.push(format!("path_regex={path:?}"));
+    }
+    if !rule.not_path_prefix.is_empty() {
+        parts.push(format!("not_path_prefix={:?}", rule.not_path_prefix));
+    }
+    if !rule.methods.is_empty() {
+        parts.push(format!("methods={:?}", rule.methods));
+    }
+    if !rule.headers.is_empty() {
+        let items: Vec<String> = rule
+            .headers
+            .iter()
+            .map(|header| format!("{}={}", header.name, condition_value(header)))
+            .collect();
+        parts.push(format!("headers=[{}]", items.join(", ")));
+    }
+    if !rule.cookies.is_empty() {
+        let items: Vec<String> = rule
+            .cookies
+            .iter()
+            .map(|cookie| format!("{}={}", cookie.name, cookie_value(cookie)))
+            .collect();
+        parts.push(format!("cookies=[{}]", items.join(", ")));
+    }
+    if !rule.ip.is_empty() {
+        parts.push(format!("ip={:?}", rule.ip));
+    }
+    if let Some(map) = &rule.map {
+        let mut bits = vec![format!("name={:?}", map.name)];
+        if let Some(key) = &map.key {
+            bits.push(format!("key={key:?}"));
+        }
+        if let Some(header) = &map.header {
+            bits.push(format!("header={header:?}"));
+        }
+        if let Some(equals) = &map.equals {
+            bits.push(format!("equals={equals:?}"));
+        }
+        parts.push(format!("map({})", bits.join(", ")));
+    }
+    parts.join(", ")
+}
+
+/// Action of a rule in a deterministic, human-readable form.
+fn rule_action_summary(rule: &eqproxy_config::schema::RuleConfig) -> String {
+    let mut parts = Vec::new();
+    if let Some(backend) = &rule.use_backend {
+        parts.push(format!("use_backend {backend:?}"));
+    }
+    if let Some(split) = &rule.split {
+        let items: Vec<String> = split
+            .iter()
+            .map(|target| format!("{}={}", target.backend, target.weight))
+            .collect();
+        parts.push(format!("split [{}]", items.join(", ")));
+    }
+    if let Some(hash) = &rule.hash_policy {
+        parts.push(format!("hash_policy key={:?}", hash.key));
+    }
+    if let Some(mirror) = &rule.request_mirror {
+        parts.push(format!(
+            "mirror {}% -> {:?}",
+            mirror.percentage, mirror.backend
+        ));
+    }
+    if let Some(redirect) = &rule.redirect {
+        parts.push(format!(
+            "redirect {} -> {:?}",
+            redirect.status.unwrap_or(301),
+            redirect.location
+        ));
+    }
+    if let Some(direct) = &rule.direct_response {
+        parts.push(format!("direct_response {}", direct.status));
+    }
+    parts.join("; ")
+}
+
+/// Rewrite of a rule (`rewrite[...]` when present).
+fn rule_rewrite_summary(rule: &eqproxy_config::schema::RuleConfig) -> String {
+    let Some(rewrite) = &rule.rewrite else {
+        return String::new();
+    };
+    let mut parts = Vec::new();
+    if let Some(value) = &rewrite.path_prefix_rewrite {
+        parts.push(format!("path_prefix_rewrite={value:?}"));
+    }
+    if let Some(value) = &rewrite.path_replace {
+        parts.push(format!("path_replace={value:?}"));
+    }
+    if let Some(value) = &rewrite.path_regex_replace {
+        parts.push(format!("path_regex_replace={value:?}"));
+    }
+    if let Some(value) = &rewrite.host_rewrite {
+        parts.push(format!("host_rewrite={value:?}"));
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!(" rewrite[{}]", parts.join(", "))
+    }
+}
+
+/// Header actions and policies of a rule (`headers[...]` when present).
+fn rule_headers_summary(rule: &eqproxy_config::schema::RuleConfig) -> String {
+    let mut parts = Vec::new();
+    for header in &rule.set_headers {
+        parts.push(format!("set {}={:?}", header.name, header.value));
+    }
+    for header in &rule.add_headers {
+        parts.push(format!("add {}={:?}", header.name, header.value));
+    }
+    for header in &rule.del_headers {
+        parts.push(format!("del {header}"));
+    }
+    for header in &rule.response_headers {
+        parts.push(format!("response {}={:?}", header.name, header.value));
+    }
+    if let Some(cors) = &rule.cors {
+        parts.push(format!("cors origin {:?}", cors.allow_origin));
+    }
+    if let Some(limit) = &rule.rate_limit {
+        parts.push(format!(
+            "rate_limit {}/{:?} burst={:?}",
+            limit.rate, limit.per, limit.burst
+        ));
+    }
+    if let Some(auth) = &rule.auth {
+        parts.push(format!(
+            "auth(url={:?}, type={:?}, realm={:?})",
+            auth.url, auth.kind, auth.realm
+        ));
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!(" headers[{}]", parts.join(", "))
+    }
+}
+
+/// Full traffic summary of one rule: conditions, action, rewrite, headers.
+fn rule_summary(rule: &eqproxy_config::schema::RuleConfig, index: usize) -> String {
+    let conditions = rule_conditions_summary(rule);
+    let action = rule_action_summary(rule);
+    let mut out = if conditions.is_empty() {
+        format!("do {action}")
+    } else if action.is_empty() {
+        format!("when {conditions}")
+    } else {
+        format!("when {conditions} -> {action}")
+    };
+    out.push_str(&rule_rewrite_summary(rule));
+    out.push_str(&rule_headers_summary(rule));
+    let _ = index;
+    out
+}
+
+fn split_weights(rule: &eqproxy_config::schema::RuleConfig) -> Vec<WeightEntry> {
+    let Some(targets) = rule.split.as_ref() else {
+        return Vec::new();
+    };
+    targets
+        .iter()
+        .map(|target| WeightEntry {
+            backend: target.backend.clone(),
+            weight: target.weight,
+        })
+        .collect()
+}
+
+/// True when two different rules differ only in the weights of their split
+/// targets (same targets in the same order, same everything else).
+fn rules_differ_only_by_split_weights(
+    left: &eqproxy_config::schema::RuleConfig,
+    right: &eqproxy_config::schema::RuleConfig,
+) -> bool {
+    if left == right {
+        return false;
+    }
+    let (Some(left_split), Some(right_split)) = (&left.split, &right.split) else {
+        return false;
+    };
+    if left_split.len() != right_split.len() {
+        return false;
+    }
+    let zeroed = |rule: &eqproxy_config::schema::RuleConfig,
+                  targets: &[eqproxy_config::schema::SplitTargetConfig]| {
+        let mut copy = rule.clone();
+        copy.split = Some(
+            targets
+                .iter()
+                .map(|target| eqproxy_config::schema::SplitTargetConfig {
+                    backend: target.backend.clone(),
+                    weight: 0,
+                })
+                .collect(),
+        );
+        copy
+    };
+    zeroed(left, left_split) == zeroed(right, right_split)
+}
+
+/// Added / removed / changed rules of one listener. Rules are matched by
+/// their effective name when names are unique on both sides (so inserting a
+/// rule in the middle does not turn every later rule into a change); with
+/// duplicate names they are paired positionally.
+fn diff_rules(
+    left: &[eqproxy_config::schema::RuleConfig],
+    right: &[eqproxy_config::schema::RuleConfig],
+) -> (Vec<RuleChange>, Vec<RuleChange>, Vec<RuleModified>) {
+    let left_names: Vec<String> = left
+        .iter()
+        .enumerate()
+        .map(|(index, rule)| rule_effective_name(rule, index))
+        .collect();
+    let right_names: Vec<String> = right
+        .iter()
+        .enumerate()
+        .map(|(index, rule)| rule_effective_name(rule, index))
+        .collect();
+    let unique = |names: &[String]| {
+        let mut seen = BTreeSet::new();
+        names.iter().all(|name| seen.insert(name))
+    };
+    let modified = |left_rule: &eqproxy_config::schema::RuleConfig,
+                    left_index: usize,
+                    right_rule: &eqproxy_config::schema::RuleConfig,
+                    right_index: usize,
+                    name: &str| {
+        let weight_only = rules_differ_only_by_split_weights(left_rule, right_rule);
+        RuleModified {
+            name: name.to_owned(),
+            from: rule_summary(left_rule, left_index),
+            to: rule_summary(right_rule, right_index),
+            weight_only,
+            split_weights: weight_only.then(|| SplitWeights {
+                from: split_weights(left_rule),
+                to: split_weights(right_rule),
+            }),
+        }
+    };
+    let mut added = Vec::new();
+    let mut removed = Vec::new();
+    let mut changed = Vec::new();
+    if unique(&left_names) && unique(&right_names) {
+        for (index, name) in left_names.iter().enumerate() {
+            if !right_names.contains(name) {
+                removed.push(RuleChange {
+                    index,
+                    name: name.clone(),
+                    summary: rule_summary(&left[index], index),
+                });
+            }
+        }
+        for (index, name) in right_names.iter().enumerate() {
+            match left_names.iter().position(|candidate| candidate == name) {
+                None => added.push(RuleChange {
+                    index,
+                    name: name.clone(),
+                    summary: rule_summary(&right[index], index),
+                }),
+                Some(left_index) => {
+                    if left[left_index] != right[index] {
+                        changed.push(modified(
+                            &left[left_index],
+                            left_index,
+                            &right[index],
+                            index,
+                            name,
+                        ));
+                    }
+                }
+            }
+        }
+    } else {
+        let common = left.len().min(right.len());
+        for index in 0..common {
+            if left[index] != right[index] {
+                changed.push(modified(
+                    &left[index],
+                    index,
+                    &right[index],
+                    index,
+                    &right_names[index],
+                ));
+            }
+        }
+        for (index, rule) in left.iter().enumerate().skip(common) {
+            removed.push(RuleChange {
+                index,
+                name: left_names[index].clone(),
+                summary: rule_summary(rule, index),
+            });
+        }
+        for (index, rule) in right.iter().enumerate().skip(common) {
+            added.push(RuleChange {
+                index,
+                name: right_names[index].clone(),
+                summary: rule_summary(rule, index),
+            });
+        }
+    }
+    (added, removed, changed)
+}
+
+/// TLS version in the human/JSON form the config uses (`"1.2"`/`"1.3"`).
+fn tls_version_text(version: eqproxy_config::schema::TlsVersion) -> &'static str {
+    match version {
+        eqproxy_config::schema::TlsVersion::V1_2 => "1.2",
+        eqproxy_config::schema::TlsVersion::V1_3 => "1.3",
+    }
+}
+
+/// Listener TLS changes: cert, key, versions, ALPN, client CA and SNI/ACME
+/// material. An absent `[listener.<name>.tls]` is compared as its defaults.
+fn listener_tls_changes(
+    left: Option<&eqproxy_config::schema::TlsServerConfig>,
+    right: Option<&eqproxy_config::schema::TlsServerConfig>,
+) -> Vec<FieldChange> {
+    let cert = |tls: Option<&eqproxy_config::schema::TlsServerConfig>| {
+        json!(tls.map_or("", |tls| tls.cert.as_str()))
+    };
+    let key = |tls: Option<&eqproxy_config::schema::TlsServerConfig>| {
+        json!(tls.map_or("", |tls| tls.key.as_str()))
+    };
+    let acme = |tls: Option<&eqproxy_config::schema::TlsServerConfig>| {
+        json!(
+            tls.and_then(|tls| tls.acme.as_ref())
+                .map(|sets| sets.sets().join(","))
+        )
+    };
+    let sni = |tls: Option<&eqproxy_config::schema::TlsServerConfig>| {
+        json!(format!(
+            "{:?}",
+            tls.map_or(Vec::new(), |tls| tls.certs.clone())
+        ))
+    };
+    let alpn = |tls: Option<&eqproxy_config::schema::TlsServerConfig>| {
+        json!(tls.map_or(Vec::new(), |tls| tls.alpn.clone()))
+    };
+    let min_version = |tls: Option<&eqproxy_config::schema::TlsServerConfig>| {
+        json!(tls_version_text(
+            tls.map_or(eqproxy_config::schema::TlsVersion::V1_2, |tls| tls
+                .min_version)
+        ))
+    };
+    let max_version = |tls: Option<&eqproxy_config::schema::TlsServerConfig>| {
+        json!(tls.and_then(|tls| tls.max_version).map(tls_version_text))
+    };
+    let client_ca = |tls: Option<&eqproxy_config::schema::TlsServerConfig>| {
+        json!(tls.and_then(|tls| tls.client_ca.clone()))
+    };
+    fields_changed(vec![
+        ("cert", cert(left), cert(right)),
+        ("key", key(left), key(right)),
+        ("acme", acme(left), acme(right)),
+        ("sni_certs", sni(left), sni(right)),
+        ("alpn", alpn(left), alpn(right)),
+        ("min_version", min_version(left), min_version(right)),
+        ("max_version", max_version(left), max_version(right)),
+        ("client_ca", client_ca(left), client_ca(right)),
+    ])
+}
+
+/// Backend TLS changes: verify, CA, server name, client certificate, ALPN
+/// and minimum version. An absent `[backend.<name>.tls]` verifies by
+/// default (`verify = true`, no custom CA, host-derived server name).
+fn backend_tls_changes(
+    left: Option<&eqproxy_config::schema::TlsClientConfig>,
+    right: Option<&eqproxy_config::schema::TlsClientConfig>,
+) -> Vec<FieldChange> {
+    let verify = |tls: Option<&eqproxy_config::schema::TlsClientConfig>| {
+        json!(tls.is_none_or(|tls| tls.verify))
+    };
+    let ca_file = |tls: Option<&eqproxy_config::schema::TlsClientConfig>| {
+        json!(tls.and_then(|tls| tls.ca_file.clone()))
+    };
+    let server_name = |tls: Option<&eqproxy_config::schema::TlsClientConfig>| {
+        json!(tls.and_then(|tls| tls.server_name.clone()))
+    };
+    let client_cert = |tls: Option<&eqproxy_config::schema::TlsClientConfig>| {
+        json!(tls.and_then(|tls| tls.client_cert.clone()))
+    };
+    let client_key = |tls: Option<&eqproxy_config::schema::TlsClientConfig>| {
+        json!(tls.and_then(|tls| tls.client_key.clone()))
+    };
+    let alpn = |tls: Option<&eqproxy_config::schema::TlsClientConfig>| {
+        json!(tls.map_or(Vec::new(), |tls| tls.alpn.clone()))
+    };
+    let min_version = |tls: Option<&eqproxy_config::schema::TlsClientConfig>| {
+        json!(tls_version_text(
+            tls.map_or(eqproxy_config::schema::TlsVersion::V1_2, |tls| tls
+                .min_version)
+        ))
+    };
+    fields_changed(vec![
+        ("verify", verify(left), verify(right)),
+        ("ca_file", ca_file(left), ca_file(right)),
+        ("server_name", server_name(left), server_name(right)),
+        ("client_cert", client_cert(left), client_cert(right)),
+        ("client_key", client_key(left), client_key(right)),
+        ("alpn", alpn(left), alpn(right)),
+        ("min_version", min_version(left), min_version(right)),
+    ])
+}
+
+/// Keeps only the fields whose value differs.
+fn fields_changed(pairs: Vec<(&str, Json, Json)>) -> Vec<FieldChange> {
+    pairs
+        .into_iter()
+        .filter(|(_, from, to)| from != to)
+        .map(|(field, from, to)| FieldChange {
+            field: field.to_owned(),
+            from,
+            to,
+        })
+        .collect()
+}
+
+/// Listener limits changes: `maxconn` and `[listener.<name>.limits]`.
+fn listener_limit_changes(
+    left: &eqproxy_config::schema::ListenerConfig,
+    right: &eqproxy_config::schema::ListenerConfig,
+) -> Vec<FieldChange> {
+    let number = |value: Option<std::num::NonZeroU64>| value.map_or(Json::Null, |v| json!(v.get()));
+    fields_changed(vec![
+        ("maxconn", json!(left.maxconn), json!(right.maxconn)),
+        (
+            "max_head_bytes",
+            json!(left.limits.max_head_bytes),
+            json!(right.limits.max_head_bytes),
+        ),
+        (
+            "max_headers",
+            json!(left.limits.max_headers),
+            json!(right.limits.max_headers),
+        ),
+        (
+            "max_body_bytes",
+            number(left.limits.max_body_bytes),
+            number(right.limits.max_body_bytes),
+        ),
+        (
+            "stream_buffer_bytes",
+            json!(left.limits.stream_buffer_bytes),
+            json!(right.limits.stream_buffer_bytes),
+        ),
+        (
+            "response_head_bytes",
+            json!(left.limits.response_head_bytes),
+            json!(right.limits.response_head_bytes),
+        ),
+    ])
+}
+
+/// Listener timeout changes (all phase and upstream timeouts).
+fn listener_timeout_changes(
+    left: &eqproxy_config::schema::ListenerConfig,
+    right: &eqproxy_config::schema::ListenerConfig,
+) -> Vec<FieldChange> {
+    let duration = |value: Duration| json!(format!("{value:?}"));
+    fields_changed(vec![
+        (
+            "connect_timeout",
+            duration(left.connect_timeout),
+            duration(right.connect_timeout),
+        ),
+        (
+            "idle_timeout",
+            duration(left.idle_timeout),
+            duration(right.idle_timeout),
+        ),
+        (
+            "client_header_timeout",
+            duration(left.client_header_timeout),
+            duration(right.client_header_timeout),
+        ),
+        (
+            "server_header_timeout",
+            duration(left.server_header_timeout),
+            duration(right.server_header_timeout),
+        ),
+        (
+            "backend_read_timeout",
+            duration(left.backend_read_timeout),
+            duration(right.backend_read_timeout),
+        ),
+        (
+            "backend_send_timeout",
+            duration(left.backend_send_timeout),
+            duration(right.backend_send_timeout),
+        ),
+        (
+            "max_stream_duration",
+            duration(left.max_stream_duration),
+            duration(right.max_stream_duration),
+        ),
+    ])
+}
+
+fn server_map(
+    backend: &eqproxy_config::schema::BackendConfig,
+) -> BTreeMap<String, (u32, bool, u32)> {
+    backend
+        .server_entries()
+        .into_iter()
+        .map(|server| {
+            (
+                server.addr.to_owned(),
+                (server.weight, server.backup, server.priority),
+            )
+        })
+        .collect()
+}
+
+fn server_change(addr: &str, entry: (u32, bool, u32)) -> ServerChange {
+    ServerChange {
+        addr: addr.to_owned(),
+        weight: entry.0,
+        backup: entry.1,
+        priority: entry.2,
+    }
+}
+
+/// Names of the listeners/rules that route to a backend on one config, for
+/// the "affected backends" view: which traffic loses or gains this pool.
+fn backend_references(config: &Config, backend: &str) -> Vec<String> {
+    let mut references = Vec::new();
+    for (listener_name, listener) in &config.listener {
+        if listener.backend.as_deref() == Some(backend) {
+            references.push(format!("listener \"{listener_name}\" (default)"));
+        }
+        for (index, rule) in listener.rules.iter().enumerate() {
+            let uses = rule.use_backend.as_deref() == Some(backend)
+                || rule
+                    .split
+                    .as_ref()
+                    .is_some_and(|targets| targets.iter().any(|target| target.backend == backend))
+                || rule
+                    .request_mirror
+                    .as_ref()
+                    .is_some_and(|mirror| mirror.backend == backend);
+            if uses {
+                let name = rule_effective_name(rule, index);
+                references.push(format!("listener \"{listener_name}\" rule \"{name}\""));
+            }
+        }
+    }
+    references
+}
+
+/// The traffic-oriented diff: per listener (rules, default, TLS, limits,
+/// timeouts) and per backend (servers, weights, pool, TLS); only changed
+/// listeners and backends are listed.
+#[allow(clippy::too_many_lines)]
+fn traffic_diff(left: &Config, right: &Config) -> TrafficDiff {
+    let mut listeners = Vec::new();
+    let listener_names: BTreeSet<&String> =
+        left.listener.keys().chain(right.listener.keys()).collect();
+    for name in listener_names {
+        match (left.listener.get(name), right.listener.get(name)) {
+            (None, Some(added)) => {
+                let (rules_added, _, _) = diff_rules(&[], &added.rules);
+                listeners.push(ListenerDiff {
+                    name: name.clone(),
+                    status: "added".to_owned(),
+                    rules_added,
+                    default_change: Some(DefaultChange {
+                        from: "none".to_owned(),
+                        to: listener_fallback_summary(added),
+                    }),
+                    tls_changes: listener_tls_changes(None, added.tls.as_ref()),
+                    ..ListenerDiff::default()
+                });
+            }
+            (Some(removed), None) => {
+                let (_, rules_removed, _) = diff_rules(&removed.rules, &[]);
+                listeners.push(ListenerDiff {
+                    name: name.clone(),
+                    status: "removed".to_owned(),
+                    rules_removed,
+                    default_change: Some(DefaultChange {
+                        from: listener_fallback_summary(removed),
+                        to: "none".to_owned(),
+                    }),
+                    tls_changes: listener_tls_changes(removed.tls.as_ref(), None),
+                    ..ListenerDiff::default()
+                });
+            }
+            (Some(old), Some(new)) => {
+                let (rules_added, rules_removed, rules_changed) =
+                    diff_rules(&old.rules, &new.rules);
+                let old_default = listener_fallback_summary(old);
+                let new_default = listener_fallback_summary(new);
+                let default_change = (old_default != new_default).then_some(DefaultChange {
+                    from: old_default,
+                    to: new_default,
+                });
+                let tls_changes = listener_tls_changes(old.tls.as_ref(), new.tls.as_ref());
+                let limit_changes = listener_limit_changes(old, new);
+                let timeout_changes = listener_timeout_changes(old, new);
+                let changed = !rules_added.is_empty()
+                    || !rules_removed.is_empty()
+                    || !rules_changed.is_empty()
+                    || default_change.is_some()
+                    || !tls_changes.is_empty()
+                    || !limit_changes.is_empty()
+                    || !timeout_changes.is_empty();
+                if changed {
+                    listeners.push(ListenerDiff {
+                        name: name.clone(),
+                        status: "changed".to_owned(),
+                        rules_added,
+                        rules_removed,
+                        rules_changed,
+                        default_change,
+                        tls_changes,
+                        limit_changes,
+                        timeout_changes,
+                    });
+                }
+            }
+            (None, None) => {}
+        }
+    }
+
+    let mut backends = Vec::new();
+    let backend_names: BTreeSet<&String> =
+        left.backend.keys().chain(right.backend.keys()).collect();
+    for name in backend_names {
+        let mut diff = BackendDiff {
+            name: name.clone(),
+            status: "changed".to_owned(),
+            ..BackendDiff::default()
+        };
+        match (left.backend.get(name), right.backend.get(name)) {
+            (None, Some(added)) => {
+                "added".clone_into(&mut diff.status);
+                diff.servers_added = server_map(added)
+                    .into_iter()
+                    .map(|(addr, entry)| server_change(&addr, entry))
+                    .collect();
+                diff.tls_changes = backend_tls_changes(None, added.tls.as_ref());
+            }
+            (Some(removed), None) => {
+                "removed".clone_into(&mut diff.status);
+                diff.servers_removed = server_map(removed)
+                    .into_iter()
+                    .map(|(addr, entry)| server_change(&addr, entry))
+                    .collect();
+                diff.tls_changes = backend_tls_changes(removed.tls.as_ref(), None);
+            }
+            (Some(old), Some(new)) => {
+                let old_servers = server_map(old);
+                let new_servers = server_map(new);
+                for (addr, entry) in &new_servers {
+                    if !old_servers.contains_key(addr) {
+                        diff.servers_added.push(server_change(addr, *entry));
+                    }
+                }
+                for (addr, entry) in &old_servers {
+                    if !new_servers.contains_key(addr) {
+                        diff.servers_removed.push(server_change(addr, *entry));
+                    }
+                }
+                for (addr, old_entry) in &old_servers {
+                    let Some(new_entry) = new_servers.get(addr) else {
+                        continue;
+                    };
+                    let mut fields: Vec<(&'static str, Json, Json)> = Vec::new();
+                    if old_entry.0 != new_entry.0 {
+                        fields.push(("weight", json!(old_entry.0), json!(new_entry.0)));
+                    }
+                    if old_entry.1 != new_entry.1 {
+                        fields.push(("backup", json!(old_entry.1), json!(new_entry.1)));
+                    }
+                    if old_entry.2 != new_entry.2 {
+                        fields.push(("priority", json!(old_entry.2), json!(new_entry.2)));
+                    }
+                    let weight_only = fields.len() == 1 && fields[0].0 == "weight";
+                    for (field, from, to) in fields {
+                        diff.servers_changed.push(ServerModified {
+                            addr: addr.clone(),
+                            field,
+                            from,
+                            to,
+                            weight_only: weight_only && field == "weight",
+                        });
+                    }
+                }
+                let balance = |algorithm: eqproxy_config::schema::BalanceAlgorithm| match algorithm
+                {
+                    eqproxy_config::schema::BalanceAlgorithm::RoundRobin => "roundrobin",
+                    eqproxy_config::schema::BalanceAlgorithm::LeastConn => "leastconn",
+                };
+                diff.pool_changes = fields_changed(vec![
+                    (
+                        "balance",
+                        json!(balance(old.balance)),
+                        json!(balance(new.balance)),
+                    ),
+                    (
+                        "all_backups",
+                        json!(old.all_backups),
+                        json!(new.all_backups),
+                    ),
+                    (
+                        "slow_start",
+                        json!(format!("{:?}", old.slow_start)),
+                        json!(format!("{:?}", new.slow_start)),
+                    ),
+                ]);
+                diff.tls_changes = backend_tls_changes(old.tls.as_ref(), new.tls.as_ref());
+            }
+            (None, None) => {}
+        }
+        if diff.status == "changed"
+            && diff.servers_added.is_empty()
+            && diff.servers_removed.is_empty()
+            && diff.servers_changed.is_empty()
+            && diff.pool_changes.is_empty()
+            && diff.tls_changes.is_empty()
+        {
+            continue;
+        }
+        let mut references: Vec<String> = Vec::new();
+        if right.backend.contains_key(name) {
+            references.extend(backend_references(right, name));
+        }
+        if left.backend.contains_key(name) {
+            references.extend(backend_references(left, name));
+        }
+        references.sort();
+        references.dedup();
+        diff.referenced_by = references;
+        backends.push(diff);
+    }
+
+    TrafficDiff {
+        listeners,
+        backends,
+    }
 }
 
 /// The individual change lines of [`diff_report`], exposed so `apply` and
@@ -838,6 +2757,8 @@ fn health_summary(hc: Option<&eqproxy_config::schema::HealthCheckConfig>) -> Str
 /// `--listener` when several exist), then reports the listener, the backend
 /// with its servers, and the first weighted round-robin pick computed on a
 /// throwaway balancer. No sockets are opened and no shared state is touched.
+#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_lines)]
 fn explain(
     path: &Path,
     want: Option<&str>,
@@ -846,59 +2767,117 @@ fn explain(
     req_path: &str,
     client_ip: &str,
     raw_headers: &[String],
+    json_output: bool,
 ) -> u8 {
-    let client_ip: std::net::IpAddr = if let Ok(ip) = client_ip.parse() {
-        ip
-    } else {
-        eprintln!(
+    let explain_error = |message: &str, error: Json, warnings: &[String]| -> u8 {
+        if json_output {
+            let report = json!({
+                "schema_version": JSON_SCHEMA_VERSION,
+                "command": "config.explain",
+                "ok": false,
+                "file": path.display().to_string(),
+                "errors": [error],
+                "warnings": warnings,
+            });
+            return emit_json_value(&report, 1);
+        }
+        eprintln!("{message}");
+        1
+    };
+    let Ok(client_ip) = client_ip.parse::<std::net::IpAddr>() else {
+        let message = format!(
             "error: --client-ip \"{client_ip}\" is not a valid IP address; example: --client-ip 10.1.2.3"
         );
-        return 1;
+        return explain_error(&message, cli_error_json(&message), &[]);
     };
     let mut headers = Vec::with_capacity(raw_headers.len());
     for raw in raw_headers {
         let Some((name, value)) = raw.split_once('=') else {
-            eprintln!(
+            let message = format!(
                 "error: --header \"{raw}\" is not name=value; example: --header x-tenant=acme"
             );
-            return 1;
+            return explain_error(&message, cli_error_json(&message), &[]);
         };
         headers.push((name.to_owned(), value.to_owned()));
     }
-    let (config, result) = match load_and_check(path) {
+    let (source, config, result) = match load_and_check_with_source(path) {
         Ok(loaded) => loaded,
         Err(err) => {
+            if json_output {
+                let report = json!({
+                    "schema_version": JSON_SCHEMA_VERSION,
+                    "command": "config.explain",
+                    "ok": false,
+                    "file": path.display().to_string(),
+                    "errors": [err.to_json()],
+                    "warnings": [],
+                });
+                return emit_json_value(&report, 1);
+            }
             eprintln!("{err}");
             return 1;
         }
     };
-    for warning in &result.warnings {
-        eprintln!("warning: {warning}");
-    }
+    let warnings = result.warnings.clone();
     if !result.is_valid() {
+        if json_output {
+            let report = json!({
+                "schema_version": JSON_SCHEMA_VERSION,
+                "command": "config.explain",
+                "ok": false,
+                "file": path.display().to_string(),
+                "errors": result.errors.iter().map(ConfigError::to_json).collect::<Vec<_>>(),
+                "warnings": warnings,
+            });
+            return emit_json_value(&report, 1);
+        }
+        for warning in &warnings {
+            eprintln!("warning: {warning}");
+        }
         for err in &result.errors {
             eprintln!("{err}");
         }
         return 1;
     }
+    if !json_output {
+        for warning in &warnings {
+            eprintln!("warning: {warning}");
+        }
+    }
     let listeners = match resolve(&config, base_dir(path)) {
         Ok(listeners) => listeners,
         Err(msg) => {
-            eprintln!("error: inconsistent configuration after validation: {msg}");
-            return 1;
+            if let Some(err) = resolution_config_error(path, &source, &msg) {
+                return explain_error(&err.to_string(), err.to_json(), &warnings);
+            }
+            let message = format!("error: inconsistent configuration after validation: {msg}");
+            return explain_error(&message, cli_error_json(&message), &warnings);
         }
     };
     let listener = match select_listener(&listeners, want) {
         Ok(listener) => listener,
         Err(msg) => {
-            eprintln!("error: {msg}");
-            return 1;
+            let message = format!("error: {msg}");
+            return explain_error(&message, cli_error_json(&message), &warnings);
         }
     };
-    emit_report_or_exit(&explain_report(
-        &config, listener, method, host, req_path, &headers, client_ip,
-    ))
-    .unwrap_or_default()
+    let source_map = SourceMap::new(&source);
+    let model = explain_model(
+        &config,
+        listener,
+        &source_map,
+        path,
+        method,
+        host,
+        req_path,
+        &headers,
+        client_ip,
+    );
+    if json_output {
+        let report = explain_json(&model, &warnings);
+        return emit_json_value(&report, 0);
+    }
+    emit_report_or_exit(&explain_report(&model)).unwrap_or_default()
 }
 
 /// Shows what `run` would activate from this config, without starting
@@ -910,7 +2889,7 @@ fn explain(
 /// inventory instead of binding or dialing. Exit 0 carries the report;
 /// exit 1 carries the same actionable errors `run` would fail with.
 fn plan(path: &Path) -> u8 {
-    let (config, result) = match load_and_check(path) {
+    let (source, config, result) = match load_and_check_with_source(path) {
         Ok(loaded) => loaded,
         Err(err) => {
             eprintln!("{err}");
@@ -929,7 +2908,11 @@ fn plan(path: &Path) -> u8 {
     let listeners = match resolve(&config, base_dir(path)) {
         Ok(listeners) => listeners,
         Err(msg) => {
-            eprintln!("error: inconsistent configuration after validation: {msg}");
+            if let Some(err) = resolution_config_error(path, &source, &msg) {
+                eprintln!("{err}");
+            } else {
+                eprintln!("error: inconsistent configuration after validation: {msg}");
+            }
             return 1;
         }
     };
@@ -1199,7 +3182,7 @@ async fn apply(path: &Path) -> u8 {
             return 1;
         }
     };
-    let prepared = match gate(config, result, path, GateMode::Check).await {
+    let prepared = match gate(config, result, source.as_ref(), path, GateMode::Check).await {
         Ok(prepared) => prepared,
         Err(code) => return code,
     };
@@ -1293,6 +3276,10 @@ fn absolute_base(path: &Path) -> PathBuf {
 /// converted with less security than the source declared (the report names
 /// it); 1 = unreadable source, failed conversion or unwritable destination,
 /// and then nothing is written.
+///
+/// `--json` emits one report on stdout (docs/config-json.md) and nothing
+/// else; `--explain` prints the importer's decision trail after the report
+/// and verdict (the JSON report always carries the trace).
 #[allow(clippy::too_many_lines)]
 #[allow(clippy::too_many_arguments)]
 fn import(
@@ -1305,71 +3292,165 @@ fn import(
     labels_path: Option<&Path>,
     file_path: Option<&Path>,
     controller_log: Option<&Path>,
+    explain: bool,
+    json_output: bool,
 ) -> u8 {
+    let import_failure = |message: &str, source: Option<&str>, exit_code: u8| -> u8 {
+        if json_output {
+            let report = json!({
+                "schema_version": JSON_SCHEMA_VERSION,
+                "command": "config.import",
+                "ok": false,
+                "exit_code": exit_code,
+                "source": source,
+                "input": input.display().to_string(),
+                "output": output.display().to_string(),
+                "counts": null,
+                "degraded": [],
+                "trace": null,
+                "errors": [cli_error_json(message)],
+            });
+            return emit_json_value(&report, exit_code);
+        }
+        eprintln!("{message}");
+        exit_code
+    };
     let text = match std::fs::read_to_string(input) {
         Ok(text) => text,
         Err(e) => {
-            eprintln!("error: cannot read {}: {e}", input.display());
-            return 1;
+            return import_failure(
+                &format!(
+                    "error: --input: cannot read {}: {e}; example: pass a readable configuration file to --input",
+                    input.display()
+                ),
+                None,
+                1,
+            );
         }
     };
-    let read_optional = |path: Option<&Path>, what: &str| -> Option<String> {
-        path.and_then(|path| match std::fs::read_to_string(path) {
-            Ok(text) => Some(text),
-            Err(e) => {
-                eprintln!("error: cannot read Traefik {what} {}: {e}", path.display());
-                None
-            }
-        })
-    };
-    let labels_text = match (labels_path, read_optional(labels_path, "labels dump")) {
-        (Some(_), None) => return 1,
-        (_, text) => text,
-    };
-    let file_text = match (file_path, read_optional(file_path, "dynamic file")) {
-        (Some(_), None) => return 1,
-        (_, text) => text,
-    };
-    let controller_evidence = match (
-        controller_log,
-        read_optional(controller_log, "controller log"),
-    ) {
-        (Some(_), None) => return 1,
-        (_, text) => text,
-    };
-    let static_text = match static_path {
+    let labels_text = match labels_path {
+        None => None,
         Some(path) => match std::fs::read_to_string(path) {
             Ok(text) => Some(text),
             Err(e) => {
-                eprintln!(
-                    "error: cannot read Traefik static config {}: {e}",
-                    path.display()
+                return import_failure(
+                    &format!(
+                        "error: --labels: cannot read Traefik labels dump {}: {e}; example: pass a readable JSON dump to --labels or omit it",
+                        path.display()
+                    ),
+                    None,
+                    1,
                 );
-                return 1;
             }
         },
+    };
+    let file_text = match file_path {
         None => None,
+        Some(path) => match std::fs::read_to_string(path) {
+            Ok(text) => Some(text),
+            Err(e) => {
+                return import_failure(
+                    &format!(
+                        "error: --file: cannot read Traefik dynamic file {}: {e}; example: pass a readable dynamic file to --file or omit it",
+                        path.display()
+                    ),
+                    None,
+                    1,
+                );
+            }
+        },
+    };
+    let controller_evidence = match controller_log {
+        None => None,
+        Some(path) => match std::fs::read_to_string(path) {
+            Ok(text) => Some(text),
+            Err(e) => {
+                return import_failure(
+                    &format!(
+                        "error: --controller-log: cannot read controller log {}: {e}; example: pass a readable ingress-nginx controller log or omit it",
+                        path.display()
+                    ),
+                    None,
+                    1,
+                );
+            }
+        },
+    };
+    let static_text = match static_path {
+        None => None,
+        Some(path) => match std::fs::read_to_string(path) {
+            Ok(text) => Some(text),
+            Err(e) => {
+                return import_failure(
+                    &format!(
+                        "error: --static: cannot read Traefik static config {}: {e}; example: pass a readable static config to --static or omit it",
+                        path.display()
+                    ),
+                    None,
+                    1,
+                );
+            }
+        },
     };
     let source = match from {
-        Some(name) => {
-            if let Some(source) = eqproxy_config::import::Source::parse(name) {
-                source
-            } else {
-                eprintln!(
-                    "error: unknown source dialect \"{name}\" (expected nginx, haproxy, ingress, envoy, caddy, traefik or traefik-labels)"
+        Some(name) => match eqproxy_config::import::Source::parse(name) {
+            Some(source) => source,
+            None => {
+                return import_failure(
+                    &format!(
+                        "error: unknown source dialect \"{name}\" (expected nginx, haproxy, ingress, envoy, caddy, traefik or traefik-labels); example: --from nginx"
+                    ),
+                    None,
+                    1,
                 );
-                return 1;
             }
-        }
+        },
         None => eqproxy_config::import::Source::detect(&text),
     };
+    if (labels_path.is_some() || file_path.is_some())
+        && !matches!(
+            source,
+            eqproxy_config::import::Source::Traefik | eqproxy_config::import::Source::TraefikLabels
+        )
+    {
+        let option = if labels_path.is_some() {
+            "--labels"
+        } else {
+            "--file"
+        };
+        return import_failure(
+            &format!(
+                "error: {option} only applies to Traefik configurations; example: omit {option} or import a Traefik source with --from traefik or --from traefik-labels"
+            ),
+            Some(source.as_str()),
+            1,
+        );
+    }
+    if static_path.is_some()
+        && !matches!(
+            source,
+            eqproxy_config::import::Source::Traefik | eqproxy_config::import::Source::TraefikLabels
+        )
+    {
+        return import_failure(
+            "error: --static only applies to Traefik configurations; example: omit --static or import a Traefik source with --from traefik or --from traefik-labels",
+            Some(source.as_str()),
+            1,
+        );
+    }
     if include_root.is_some() && source != eqproxy_config::import::Source::Nginx {
-        eprintln!("error: --include-root only applies to nginx configurations");
-        return 1;
+        return import_failure(
+            "error: --include-root only applies to nginx configurations; example: omit --include-root or import the file with --from nginx",
+            Some(source.as_str()),
+            1,
+        );
     }
     if controller_evidence.is_some() && source != eqproxy_config::import::Source::Ingress {
-        eprintln!("error: --controller-log only applies to ingress-nginx configurations");
-        return 1;
+        return import_failure(
+            "error: --controller-log only applies to ingress-nginx configurations; example: omit --controller-log or import the manifest with --from ingress",
+            Some(source.as_str()),
+            1,
+        );
     }
     let options = eqproxy_config::import::ImportOptions {
         include_root,
@@ -1382,22 +3463,67 @@ fn import(
         match eqproxy_config::import::convert_with_options_and_degraded(source, &text, options) {
             Ok(converted) => converted,
             Err(err) => {
-                eprintln!(
-                    "error: {} is not a convertible {} configuration: {err}",
-                    input.display(),
-                    source.as_str()
-                );
+                let exit_code = if err.rejected_only { 2 } else { 1 };
                 if let Some(report) = &err.report {
                     match report_path {
                         Some(path) => {
                             if let Err(e) = atomic_write(path, report.as_bytes()) {
-                                eprintln!("error: cannot write {}: {e}", path.display());
+                                return import_failure(
+                                    &format!("error: cannot write {}: {e}", path.display()),
+                                    Some(source.as_str()),
+                                    1,
+                                );
                             }
                         }
-                        None => print!("{report}"),
+                        None if !json_output => print!("{report}"),
+                        None => {}
                     }
                 }
-                return if err.rejected_only { 2 } else { 1 };
+                // D-02: when the importer knows where the failure is, the
+                // error names `input:line[:column]`; otherwise the file alone.
+                let located = match err.location {
+                    Some(loc) => match loc.column {
+                        Some(column) => {
+                            format!("{}:{}:{column}", input.display(), loc.line)
+                        }
+                        None => format!("{}:{}", input.display(), loc.line),
+                    },
+                    None => input.display().to_string(),
+                };
+                let message = format!(
+                    "error: {located} is not a convertible {} configuration: {err}",
+                    source.as_str()
+                );
+                if json_output {
+                    let error_entry = match err.location {
+                        Some(loc) => json!({
+                            "code": null,
+                            "file": input.display().to_string(),
+                            "line": loc.line,
+                            "column": loc.column,
+                            "field": null,
+                            "cause": err.message,
+                            "example": "",
+                        }),
+                        None => cli_error_json(&message),
+                    };
+                    let report = json!({
+                        "schema_version": JSON_SCHEMA_VERSION,
+                        "command": "config.import",
+                        "ok": false,
+                        "exit_code": exit_code,
+                        "source": source.as_str(),
+                        "input": input.display().to_string(),
+                        "output": output.display().to_string(),
+                        "counts": null,
+                        "degraded": [],
+                        "trace": null,
+                        "errors": [error_entry],
+                    });
+                    return emit_json_value(&report, exit_code);
+                }
+                eprintln!("{message}");
+                return exit_code;
             }
         };
     let report = eqproxy_config::import::report_with_paths(
@@ -1412,17 +3538,51 @@ fn import(
     // apply` uses: a failed import can leave no half-written `eqproxy.toml`
     // behind, because the destination only ever sees a complete file.
     if let Err(e) = atomic_write(output, outcome.toml.as_bytes()) {
-        eprintln!("error: cannot write {}: {e}", output.display());
-        return 1;
+        return import_failure(
+            &format!("error: cannot write {}: {e}", output.display()),
+            Some(source.as_str()),
+            1,
+        );
     }
     match report_path {
         Some(path) => {
             if let Err(e) = atomic_write(path, report.as_bytes()) {
-                eprintln!("error: cannot write {}: {e}", path.display());
-                return 1;
+                return import_failure(
+                    &format!("error: cannot write {}: {e}", path.display()),
+                    Some(source.as_str()),
+                    1,
+                );
             }
         }
-        None => print!("{report}"),
+        None if !json_output => print!("{report}"),
+        None => {}
+    }
+    let exit_code: u8 = if counts.rejected > 0 || !degraded.is_empty() {
+        2
+    } else {
+        0
+    };
+    if json_output {
+        let report = json!({
+            "schema_version": JSON_SCHEMA_VERSION,
+            "command": "config.import",
+            "ok": exit_code == 0,
+            "exit_code": exit_code,
+            "source": source.as_str(),
+            "input": input.display().to_string(),
+            "output": output.display().to_string(),
+            "counts": {
+                "seen": counts.seen,
+                "converted": counts.converted,
+                "review": counts.review,
+                "rejected": counts.rejected,
+                "ignored": counts.ignored,
+            },
+            "degraded": &degraded,
+            "trace": &outcome.trace,
+            "errors": [],
+        });
+        return emit_json_value(&report, exit_code);
     }
     let named = if degraded.is_empty() {
         String::new()
@@ -1461,12 +3621,16 @@ fn import(
             degraded.len()
         );
     }
-    if counts.rejected > 0 || !degraded.is_empty() {
-        return 2;
+    if explain {
+        for entry in &outcome.trace.entries {
+            println!(
+                "[{}] {}: {} -> {}",
+                entry.severity, entry.context, entry.directive, entry.message
+            );
+        }
     }
-    0
+    exit_code
 }
-
 /// Restores the most recent backup into current (Phase 3, offline).
 ///
 /// Fail-closed like `apply`: the backup must parse, validate and resolve
@@ -1519,7 +3683,11 @@ fn rollback() -> u8 {
     let listeners = match resolve(&config, &base) {
         Ok(listeners) => listeners,
         Err(msg) => {
-            eprintln!("error: backup {name} is not usable: {msg}");
+            if let Some(err) = resolution_config_error(&entry, &text, &msg) {
+                eprintln!("error: backup {name} is not usable: {err}");
+            } else {
+                eprintln!("error: backup {name} is not usable: {msg}");
+            }
             return 1;
         }
     };
@@ -1568,10 +3736,12 @@ fn rollback() -> u8 {
 /// port, or starts the dataplane.
 async fn healthcheck(path: &Path, timeout_ms: u64) -> u8 {
     if timeout_ms == 0 {
-        eprintln!("healthcheck: --timeout-ms must be greater than zero");
+        eprintln!(
+            "healthcheck: --timeout-ms must be greater than zero; example: --timeout-ms 2000"
+        );
         return 1;
     }
-    let (config, result) = match load_and_check(path) {
+    let (source, config, result) = match load_and_check_with_source(path) {
         Ok(loaded) => loaded,
         Err(err) => {
             eprintln!("healthcheck: {err}");
@@ -1586,7 +3756,10 @@ async fn healthcheck(path: &Path, timeout_ms: u64) -> u8 {
     }
     let base = base_dir(path);
     let probe = async {
-        match resolve_admin(&config, base)? {
+        let admin = resolve_admin(&config, base).map_err(|msg| {
+            resolution_config_error(path, &source, &msg).map_or(msg, |err| err.to_string())
+        })?;
+        match admin {
             Some(admin) => probe_admin(&admin).await,
             None => probe_listeners(&config).await,
         }
@@ -1721,7 +3894,7 @@ fn doctor(path: Option<&Path>, probe_backends: bool) -> u8 {
         print!("{report}");
         return 0;
     };
-    let (config, result) = match load_and_check(path) {
+    let (source, config, result) = match load_and_check_with_source(path) {
         Ok(loaded) => loaded,
         Err(err) => {
             eprintln!("{err}");
@@ -1740,7 +3913,11 @@ fn doctor(path: Option<&Path>, probe_backends: bool) -> u8 {
     let listeners = match resolve(&config, base_dir(path)) {
         Ok(listeners) => listeners,
         Err(msg) => {
-            eprintln!("error: inconsistent configuration after validation: {msg}");
+            if let Some(err) = resolution_config_error(path, &source, &msg) {
+                eprintln!("{err}");
+            } else {
+                eprintln!("error: inconsistent configuration after validation: {msg}");
+            }
             return 1;
         }
     };
@@ -2198,44 +4375,183 @@ fn action_summary(action: &eqproxy_net::RouteAction, host: &str, req_path: &str)
     }
 }
 
-#[allow(clippy::too_many_lines)]
-fn explain_report(
-    config: &Config,
-    listener: &ResolvedListener,
-    method: &str,
-    host: &str,
-    req_path: &str,
-    headers: &[(String, String)],
-    client_ip: std::net::IpAddr,
-) -> String {
-    use std::fmt::Write as _;
-    let mode = match listener.mode {
-        ProxyMode::Tcp => "tcp",
-        ProxyMode::Http => "http",
-    };
-    let mut out = String::new();
-    let _ = writeln!(
-        out,
-        "simulation: true (no requests issued, no state changed)"
+/// One rule's evaluation in the shared routing trace.
+enum RuleOutcome<'a> {
+    /// The rule matched: its action and header actions apply.
+    Matched {
+        action: &'a eqproxy_net::RouteAction,
+        headers: Option<&'a eqproxy_net::ResolvedHeaders>,
+    },
+    /// Evaluated and did not match, with the predicate that failed.
+    NoMatch { reason: String },
+    /// Never evaluated: an earlier rule already matched (first match wins).
+    NotEvaluated,
+}
+
+struct EvaluatedRule<'a> {
+    index: usize,
+    name: &'a str,
+    outcome: RuleOutcome<'a>,
+}
+
+/// Result of evaluating a listener's rules in order, stopping at the first
+/// match. The dataplane applies the same first-match-wins rule; `config
+/// explain` and `config diff --journey` both read this trace, so the
+/// diagnostic cannot drift from the routing it explains.
+struct RouteTrace<'a> {
+    rules: Vec<EvaluatedRule<'a>>,
+    winner: Option<usize>,
+}
+
+/// Evaluates the route list once, in order, until the first match. Rules
+/// after the winner are reported as `NotEvaluated` and never evaluated, which
+/// is what the dataplane does.
+fn trace_routes<'a>(listener: &'a ResolvedListener, facts: &RequestFacts<'_>) -> RouteTrace<'a> {
+    // The winner is the dataplane's own first-match decision
+    // (`ResolvedListener::first_matching_route`): explain and diff --journey
+    // cannot name a different rule than the traffic path would choose. The
+    // per-rule `explain` below only supplies the failed predicate for rules
+    // evaluated before that decision (the same Rule evaluator as `matches`).
+    let winner = listener.first_matching_route(facts);
+    let mut rules = Vec::with_capacity(listener.routes.len());
+    for (index, route) in listener.routes.iter().enumerate() {
+        let outcome = if winner.is_some_and(|winner| index > winner) {
+            RuleOutcome::NotEvaluated
+        } else if let Err(reason) = route.rule.explain(facts) {
+            RuleOutcome::NoMatch { reason }
+        } else {
+            RuleOutcome::Matched {
+                action: &route.action,
+                headers: route.headers.as_ref(),
+            }
+        };
+        rules.push(EvaluatedRule {
+            index,
+            name: &route.rule.name,
+            outcome,
+        });
+    }
+    RouteTrace { rules, winner }
+}
+
+/// `file:line[:column]` for a source location.
+fn location_text(file: &Path, location: &Location) -> String {
+    match location.column {
+        Some(column) => format!("{}:{}:{column}", file.display(), location.line),
+        None => format!("{}:{}", file.display(), location.line),
+    }
+}
+
+/// JSON shape of a source location.
+fn location_json(file: &Path, location: &Location) -> Json {
+    json!({
+        "file": file.display().to_string(),
+        "line": location.line,
+        "column": location.column,
+    })
+}
+
+/// ` [source: file:line[:col]]` for a rule line; empty when unlocated.
+fn source_suffix(file: &Path, location: Option<&Location>) -> String {
+    match location {
+        Some(location) => format!(" [source: {}]", location_text(file, location)),
+        None => String::new(),
+    }
+}
+
+/// ` at file:line[:col]` for the decision line; empty when unlocated.
+fn at_text(file: &Path, location: Option<&Location>) -> String {
+    match location {
+        Some(location) => format!(" at {}", location_text(file, location)),
+        None => String::new(),
+    }
+}
+
+/// Throwaway balancer state of the simulated backend: what `explain` reports
+/// as the pool, the server states and the first pick, without touching shared
+/// state. Built once and rendered by both the text and the JSON report.
+struct SimulatedBackend {
+    algorithm: eqproxy_config::schema::BalanceAlgorithm,
+    slow_start: Duration,
+    all_backups: bool,
+    fall: u32,
+    rise: u32,
+    balance: eqproxy_net::Balancer,
+    pick: Option<eqproxy_net::Endpoint>,
+}
+
+fn balance_name(algorithm: eqproxy_config::schema::BalanceAlgorithm) -> &'static str {
+    match algorithm {
+        eqproxy_config::schema::BalanceAlgorithm::RoundRobin => "roundrobin",
+        eqproxy_config::schema::BalanceAlgorithm::LeastConn => "leastconn",
+    }
+}
+
+fn simulate_backend(config: &Config, backend: &ResolvedBackend) -> SimulatedBackend {
+    let backend_cfg = config.backend.get(&backend.name);
+    let (fall, rise) = backend_cfg
+        .and_then(|b| b.health_check.as_ref())
+        .map_or((3, 2), |hc| (hc.fall, hc.rise));
+    let (algorithm, slow_start, all_backups) = backend_cfg.map_or(
+        (
+            eqproxy_config::schema::BalanceAlgorithm::RoundRobin,
+            Duration::ZERO,
+            false,
+        ),
+        |b| (b.balance, b.slow_start, b.all_backups),
     );
-    let _ = writeln!(out, "request: {method} {req_path} host={host}");
-    // TLS with its SNI names (B-I2/B-H10/B-E9) when the listener has more
-    // than the default certificate.
-    let tls = match listener.server_tls.as_ref() {
-        None => "no".to_owned(),
-        Some(t) if t.sni_names().is_empty() => "yes".to_owned(),
-        Some(t) => {
-            let names: Vec<String> = t.sni_names().iter().map(|entry| entry.join(",")).collect();
-            format!("yes sni=[{}]", names.join("; "))
-        }
-    };
-    let _ = writeln!(
-        out,
-        "listener \"{}\": listen={} mode={} maxconn={} tls={tls}",
-        listener.name, listener.listen, mode, listener.maxconn,
-    );
-    // Routing (B-H3/B-H4, H4): every rule and why it matched or not, then
-    // the decision — never a bare backend without the path to it.
+    // Throwaway balancer: the simulated pick advances no shared state.
+    let balance = eqproxy_net::Balancer::with_options(
+        backend.servers.clone(),
+        fall,
+        rise,
+        balance_algorithm(algorithm),
+        slow_start,
+    )
+    .with_all_backups(all_backups);
+    let pick = balance.pick();
+    SimulatedBackend {
+        algorithm,
+        slow_start,
+        all_backups,
+        fall,
+        rise,
+        balance,
+        pick,
+    }
+}
+
+/// Everything `explain` derives for one simulated request, shared by the text
+/// and JSON renderers so the two reports cannot disagree.
+struct ExplainModel<'a> {
+    config: &'a Config,
+    listener: &'a ResolvedListener,
+    file: &'a Path,
+    source_map: &'a SourceMap,
+    method: &'a str,
+    host: &'a str,
+    req_path: &'a str,
+    headers: &'a [(String, String)],
+    client_ip: IpAddr,
+    trace: RouteTrace<'a>,
+    rule_locations: Vec<Option<Location>>,
+    listener_location: Option<Location>,
+    sim_backend: Option<Arc<ResolvedBackend>>,
+    simulation: Option<SimulatedBackend>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn explain_model<'a>(
+    config: &'a Config,
+    listener: &'a ResolvedListener,
+    source_map: &'a SourceMap,
+    file: &'a Path,
+    method: &'a str,
+    host: &'a str,
+    req_path: &'a str,
+    headers: &'a [(String, String)],
+    client_ip: IpAddr,
+) -> ExplainModel<'a> {
     let facts = RequestFacts {
         method,
         host,
@@ -2244,76 +4560,14 @@ fn explain_report(
         peer: client_ip,
         maps: listener.maps.as_ref(),
     };
-    if !listener.routes.is_empty() {
-        let _ = writeln!(out, "rules: {} (first match wins)", listener.routes.len());
-    }
-    let mut chosen: Option<&eqproxy_net::RouteAction> = None;
-    let mut chosen_headers: Option<&eqproxy_net::ResolvedHeaders> = None;
-    for (i, route) in listener.routes.iter().enumerate() {
-        let label = format!("rule[{i}] \"{}\"", route.rule.name);
-        match route.rule.explain(&facts) {
-            Ok(()) => {
-                let _ = writeln!(
-                    out,
-                    "{label}: match -> {}{}",
-                    action_summary(&route.action, host, req_path),
-                    headers_summary(route.headers.as_ref())
-                );
-                if chosen.is_none() {
-                    chosen = Some(&route.action);
-                    chosen_headers = route.headers.as_ref();
-                }
-            }
-            Err(reason) => {
-                let _ = writeln!(out, "{label}: no match ({reason})");
-            }
-        }
-    }
-    let _ = writeln!(
-        out,
-        "route_decision: {}",
-        chosen.map_or_else(
-            || if let Some(default) = &listener.default_response {
-                format!("no rule matched -> default_response {}", default.status)
-            } else {
-                match (&listener.backend, &listener.redirect) {
-                    (Some(backend), _) => {
-                        format!("no rule matched -> default backend \"{}\"", backend.name)
-                    }
-                    (None, Some(redirect)) => {
-                        let rendered = eqproxy_core::rules::render_location(
-                            &redirect.location,
-                            host,
-                            req_path,
-                        )
-                        .unwrap_or_else(|why| format!("(invalid template: {why})"));
-                        format!(
-                            "no rule matched -> redirect {} -> {rendered:?}",
-                            redirect.status
-                        )
-                    }
-                    (None, None) => "no rule matched -> no fallback".to_owned(),
-                }
-            },
-            |action| format!(
-                "first matching rule -> {}{}",
-                action_summary(action, host, req_path),
-                headers_summary(chosen_headers)
-            )
-        )
-    );
-    // Data maps in force (C10): what `map` conditions see (the file
-    // watchers keep this data fresh without any reload).
-    for map in listener.maps.iter() {
-        let _ = writeln!(out, "map \"{}\": {}", map.name(), map.describe());
-    }
-    // Backend involvement (v0.6 slice 2): local actions (redirect /
-    // direct_response) never contact one, so the backend, balancer and
-    // server lines only appear when a backend is actually used. For a
-    // `split` (B-I11) the shown backend is the target a throwaway
-    // splitter picks first — the simulated pick advances no shared
-    // state, same contract as the sim balancer.
-    let sim_backend: Option<Arc<ResolvedBackend>> = match chosen {
+    let trace = trace_routes(listener, &facts);
+    let chosen_action = trace.winner.and_then(|index| {
+        trace.rules.get(index).and_then(|rule| match &rule.outcome {
+            RuleOutcome::Matched { action, .. } => Some(*action),
+            _ => None,
+        })
+    });
+    let sim_backend: Option<Arc<ResolvedBackend>> = match chosen_action {
         Some(
             eqproxy_net::RouteAction::Redirect { .. } | eqproxy_net::RouteAction::Direct { .. },
         ) => None,
@@ -2333,101 +4587,31 @@ fn explain_report(
         }
         None => listener.backend.as_ref().map(Arc::clone),
     };
-    let sim_pick: Option<(eqproxy_net::Balancer, Option<eqproxy_net::Endpoint>)> =
-        match &sim_backend {
-            None => {
-                let _ = writeln!(out, "action: local response (no backend contacted)");
-                None
-            }
-            Some(backend) => {
-                let backend_cfg = config.backend.get(&backend.name);
-                let (fall, rise) = backend_cfg
-                    .and_then(|b| b.health_check.as_ref())
-                    .map_or((3, 2), |hc| (hc.fall, hc.rise));
-                let (algorithm, slow_start, all_backups) = backend_cfg.map_or(
-                    (
-                        eqproxy_config::schema::BalanceAlgorithm::RoundRobin,
-                        std::time::Duration::ZERO,
-                        false,
-                    ),
-                    |b| (b.balance, b.slow_start, b.all_backups),
-                );
-                // Throwaway balancer: the simulated pick advances no shared state.
-                let sim = eqproxy_net::Balancer::with_options(
-                    backend.servers.clone(),
-                    fall,
-                    rise,
-                    balance_algorithm(algorithm),
-                    slow_start,
-                )
-                .with_all_backups(all_backups);
-                let pick = sim.pick();
-                let affinity = match &backend.affinity {
-                    Some(affinity) => match affinity.mode {
-                        eqproxy_net::AffinityMode::Cookie => format!("cookie({})", affinity.cookie),
-                        eqproxy_net::AffinityMode::Source => "source".to_owned(),
-                    },
-                    None => "none".to_owned(),
-                };
-                let proxy_protocol = match backend.proxy_protocol {
-                    ProxyProtocolMode::None => "none",
-                    ProxyProtocolMode::V1 => "v1",
-                    ProxyProtocolMode::V2 => "v2",
-                };
-                let health = backend.health_check.as_ref().map_or_else(
-                    || "none".to_owned(),
-                    |hc| {
-                        format!(
-                            "interval={:?} timeout={:?} fall={} rise={}",
-                            hc.interval, hc.timeout, fall, rise
-                        )
-                    },
-                );
-                let balance_name = match algorithm {
-                    eqproxy_config::schema::BalanceAlgorithm::RoundRobin => "roundrobin",
-                    eqproxy_config::schema::BalanceAlgorithm::LeastConn => "leastconn",
-                };
-                let slow = if slow_start.is_zero() {
-                    String::new()
-                } else {
-                    format!(" slow_start={slow_start:?}")
-                };
-                // `option allbackups` (B8) changes which server the simulated
-                // pick reaches, so `explain` names it when it is on.
-                let backups_pool = if all_backups {
-                    " all_backups=true".to_owned()
-                } else {
-                    String::new()
-                };
-                let _ = writeln!(
-                    out,
-                    "backend \"{}\": balance={} servers={} tls={} proxy_protocol={} health_check={} affinity={}{}{}",
-                    backend.name,
-                    balance_name,
-                    backend.servers.len(),
-                    if backend.tls.is_some() { "yes" } else { "no" },
-                    proxy_protocol,
-                    health,
-                    affinity,
-                    backups_pool,
-                    slow
-                );
-                Some((sim, pick))
-            }
-        };
-    // Phase timeouts and their observable outcome when they fire (Q4/H5:
-    // no surprises — `explain` documents what each timeout does BEFORE it
-    // can fire, including the response the client receives).
-    let _ = writeln!(
-        out,
-        "timeouts: connect={:?} idle={:?} client_header={:?} server_header={:?} max_stream={:?}",
-        listener.connect_timeout,
-        listener.idle_timeout,
-        listener.client_header_timeout,
-        listener.server_header_timeout,
-        listener.max_stream_duration
-    );
-    let fire = match listener.mode {
+    let simulation = sim_backend
+        .as_ref()
+        .map(|backend| simulate_backend(config, backend));
+    ExplainModel {
+        config,
+        listener,
+        file,
+        source_map,
+        method,
+        host,
+        req_path,
+        headers,
+        client_ip,
+        trace,
+        rule_locations: source_map.rules(&listener.name),
+        listener_location: source_map.listener(&listener.name),
+        sim_backend,
+        simulation,
+    }
+}
+
+/// What each timeout does when it fires, as a human line (and the JSON
+/// `timeout_on_fire` string).
+fn timeout_on_fire_text(listener: &ResolvedListener) -> String {
+    match listener.mode {
         ProxyMode::Tcp => format!(
             "connect=close after {:?}; idle=close after {:?} (tcp: no response channel)",
             listener.connect_timeout, listener.idle_timeout
@@ -2450,8 +4634,209 @@ fn explain_report(
             }
             fire
         }
+    }
+}
+
+fn duration_ms(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+#[allow(clippy::too_many_lines)]
+fn explain_report(model: &ExplainModel<'_>) -> String {
+    use std::fmt::Write as _;
+    let config = model.config;
+    let listener = model.listener;
+    let host = model.host;
+    let req_path = model.req_path;
+    let mode = match listener.mode {
+        ProxyMode::Tcp => "tcp",
+        ProxyMode::Http => "http",
     };
-    let _ = writeln!(out, "timeout_on_fire: {fire}");
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "simulation: true (no requests issued, no state changed)"
+    );
+    let _ = writeln!(out, "request: {} {} host={host}", model.method, req_path);
+    // TLS with its SNI names (B-I2/B-H10/B-E9) when the listener has more
+    // than the default certificate.
+    let tls = match listener.server_tls.as_ref() {
+        None => "no".to_owned(),
+        Some(t) if t.sni_names().is_empty() => "yes".to_owned(),
+        Some(t) => {
+            let names: Vec<String> = t.sni_names().iter().map(|entry| entry.join(",")).collect();
+            format!("yes sni=[{}]", names.join("; "))
+        }
+    };
+    let _ = writeln!(
+        out,
+        "listener \"{}\": listen={} mode={} maxconn={} tls={tls}",
+        listener.name, listener.listen, mode, listener.maxconn,
+    );
+    // Routing (B-H3/B-H4, H4): every rule up to the first match, with the
+    // predicate that failed, the winning rule and its source location.
+    let rule_location = |index: usize| model.rule_locations.get(index).and_then(Option::as_ref);
+    if !listener.routes.is_empty() {
+        let _ = writeln!(out, "rules: {} (first match wins)", listener.routes.len());
+    }
+    let mut chosen_headers: Option<&eqproxy_net::ResolvedHeaders> = None;
+    for evaluated in &model.trace.rules {
+        let label = format!("rule[{}] \"{}\"", evaluated.index, evaluated.name);
+        let source = source_suffix(model.file, rule_location(evaluated.index));
+        match &evaluated.outcome {
+            RuleOutcome::Matched { action, headers } => {
+                let _ = writeln!(
+                    out,
+                    "{label}: match -> {}{}{source}",
+                    action_summary(action, host, req_path),
+                    headers_summary(*headers)
+                );
+                chosen_headers = *headers;
+            }
+            RuleOutcome::NoMatch { reason } => {
+                let _ = writeln!(out, "{label}: no match ({reason}){source}");
+            }
+            RuleOutcome::NotEvaluated => {
+                let _ = writeln!(out, "{label}: not evaluated (first match wins){source}");
+            }
+        }
+    }
+    let winner = model
+        .trace
+        .winner
+        .and_then(|index| model.trace.rules.get(index));
+    let winner_action = winner.and_then(|evaluated| match &evaluated.outcome {
+        RuleOutcome::Matched { action, .. } => Some(*action),
+        _ => None,
+    });
+    let route_decision = match (winner, winner_action) {
+        (Some(evaluated), Some(action)) => format!(
+            "first matching rule -> {}{} (rule \"{}\"{})",
+            action_summary(action, host, req_path),
+            headers_summary(chosen_headers),
+            evaluated.name,
+            at_text(model.file, rule_location(evaluated.index))
+        ),
+        _ => {
+            if let Some(default) = &listener.default_response {
+                format!(
+                    "no rule matched -> default_response {} (listener \"{}\"{})",
+                    default.status,
+                    listener.name,
+                    at_text(model.file, model.listener_location.as_ref())
+                )
+            } else {
+                match (&listener.backend, &listener.redirect) {
+                    (Some(backend), _) => format!(
+                        "no rule matched -> default backend \"{}\" (backend \"{}\"{})",
+                        backend.name,
+                        backend.name,
+                        at_text(model.file, model.source_map.backend(&backend.name).as_ref())
+                    ),
+                    (None, Some(redirect)) => {
+                        let rendered = eqproxy_core::rules::render_location(
+                            &redirect.location,
+                            host,
+                            req_path,
+                        )
+                        .unwrap_or_else(|why| format!("(invalid template: {why})"));
+                        format!(
+                            "no rule matched -> redirect {} -> {rendered:?} (listener \"{}\"{})",
+                            redirect.status,
+                            listener.name,
+                            at_text(model.file, model.listener_location.as_ref())
+                        )
+                    }
+                    (None, None) => format!(
+                        "no rule matched -> no fallback (listener \"{}\"{})",
+                        listener.name,
+                        at_text(model.file, model.listener_location.as_ref())
+                    ),
+                }
+            }
+        }
+    };
+    let _ = writeln!(out, "route_decision: {route_decision}");
+    // Data maps in force (C10): what `map` conditions see (the file
+    // watchers keep this data fresh without any reload).
+    for map in listener.maps.iter() {
+        let _ = writeln!(out, "map \"{}\": {}", map.name(), map.describe());
+    }
+    // Backend involvement (v0.6 slice 2): local actions (redirect /
+    // direct_response) never contact one, so the backend, balancer and
+    // server lines only appear when a backend is actually used. For a
+    // `split` (B-I11) the shown backend is the target a throwaway
+    // splitter picks first — the simulated pick advances no shared
+    // state, same contract as the sim balancer.
+    let mut backend_source = String::new();
+    if let (Some(backend), Some(simulation)) = (&model.sim_backend, &model.simulation) {
+        let backend: &ResolvedBackend = backend;
+        let affinity = match &backend.affinity {
+            Some(affinity) => match affinity.mode {
+                eqproxy_net::AffinityMode::Cookie => format!("cookie({})", affinity.cookie),
+                eqproxy_net::AffinityMode::Source => "source".to_owned(),
+            },
+            None => "none".to_owned(),
+        };
+        let proxy_protocol = match backend.proxy_protocol {
+            ProxyProtocolMode::None => "none",
+            ProxyProtocolMode::V1 => "v1",
+            ProxyProtocolMode::V2 => "v2",
+        };
+        let health = backend.health_check.as_ref().map_or_else(
+            || "none".to_owned(),
+            |hc| {
+                format!(
+                    "interval={:?} timeout={:?} fall={} rise={}",
+                    hc.interval, hc.timeout, simulation.fall, simulation.rise
+                )
+            },
+        );
+        let balance = balance_name(simulation.algorithm);
+        let slow = if simulation.slow_start.is_zero() {
+            String::new()
+        } else {
+            format!(" slow_start={:?}", simulation.slow_start)
+        };
+        // `option allbackups` (B8) changes which server the simulated
+        // pick reaches, so `explain` names it when it is on.
+        let backups_pool = if simulation.all_backups {
+            " all_backups=true".to_owned()
+        } else {
+            String::new()
+        };
+        if let Some(location) = model.source_map.backend(&backend.name) {
+            backend_source = format!(" source={}", location_text(model.file, &location));
+        }
+        let _ = writeln!(
+            out,
+            "backend \"{}\": balance={} servers={} tls={} proxy_protocol={} health_check={} affinity={}{}{}{backend_source}",
+            backend.name,
+            balance,
+            backend.servers.len(),
+            if backend.tls.is_some() { "yes" } else { "no" },
+            proxy_protocol,
+            health,
+            affinity,
+            backups_pool,
+            slow
+        );
+    } else {
+        let _ = writeln!(out, "action: local response (no backend contacted)");
+    }
+    // Phase timeouts and their observable outcome when they fire (Q4/H5:
+    // no surprises — `explain` documents what each timeout does BEFORE it
+    // can fire, including the response the client receives).
+    let _ = writeln!(
+        out,
+        "timeouts: connect={:?} idle={:?} client_header={:?} server_header={:?} max_stream={:?}",
+        listener.connect_timeout,
+        listener.idle_timeout,
+        listener.client_header_timeout,
+        listener.server_header_timeout,
+        listener.max_stream_duration
+    );
+    let _ = writeln!(out, "timeout_on_fire: {}", timeout_on_fire_text(listener));
     if listener.quic {
         let _ = writeln!(
             out,
@@ -2490,7 +4875,7 @@ fn explain_report(
             local.body.len()
         );
     }
-    if let (Some((sim, pick)), Some(backend)) = (&sim_pick, &sim_backend) {
+    if let (Some(backend), Some(simulation)) = (&model.sim_backend, &model.simulation) {
         let backend: &ResolvedBackend = backend;
         let queue = backend.queue.as_ref().map_or_else(
             || "none (no server up -> 503 immediately)".to_owned(),
@@ -2519,7 +4904,7 @@ fn explain_report(
         for server in &backend.servers {
             let state = match server.addr.endpoint() {
                 Some(endpoint) => {
-                    if sim.is_up(&endpoint) {
+                    if simulation.balance.is_up(&endpoint) {
                         "UP(initial)"
                     } else {
                         "DOWN(initial)"
@@ -2535,9 +4920,9 @@ fn explain_report(
                 server.addr, server.weight
             );
         }
-        match pick {
+        match &simulation.pick {
             Some(addr) => {
-                let reason = match sim.algorithm() {
+                let reason = match simulation.balance.algorithm() {
                     eqproxy_net::Balance::RoundRobin => "first weighted round-robin pick",
                     eqproxy_net::Balance::LeastConn => "first least-connections pick",
                 };
@@ -2554,10 +4939,313 @@ fn explain_report(
             }
         }
     }
+    let _ = config;
     out
 }
 
-/// Base directory for relative config paths (certs, keys, CAs).
+/// Machine-readable shape of one explain report (docs/config-json.md):
+/// request, listener, every rule trace entry with its source location and
+/// failed predicate, the decision (winning rule or fallback, with location,
+/// backend, pool and chosen server) and the backend/timeout facts the text
+/// report prints.
+#[allow(clippy::too_many_lines)]
+fn explain_json(model: &ExplainModel<'_>, warnings: &[String]) -> Json {
+    let listener = model.listener;
+    let host = model.host;
+    let req_path = model.req_path;
+    let mode = match listener.mode {
+        ProxyMode::Tcp => "tcp",
+        ProxyMode::Http => "http",
+    };
+    let tls = match listener.server_tls.as_ref() {
+        None => json!(false),
+        Some(t) if t.sni_names().is_empty() => json!(true),
+        Some(t) => json!({
+            "enabled": true,
+            "sni": t.sni_names().iter().map(|entry| entry.join(",")).collect::<Vec<_>>(),
+        }),
+    };
+    let rule_location = |index: usize| model.rule_locations.get(index).and_then(Option::as_ref);
+    let mut rules = Vec::with_capacity(model.trace.rules.len());
+    for evaluated in &model.trace.rules {
+        let location = rule_location(evaluated.index).map(|loc| location_json(model.file, loc));
+        let (matched, was_evaluated, failed_predicate, action) = match &evaluated.outcome {
+            RuleOutcome::Matched { action, .. } => (
+                true,
+                true,
+                Json::Null,
+                json!(action_summary(action, host, req_path)),
+            ),
+            RuleOutcome::NoMatch { reason } => (false, true, json!(reason), Json::Null),
+            RuleOutcome::NotEvaluated => (false, false, Json::Null, Json::Null),
+        };
+        rules.push(json!({
+            "index": evaluated.index,
+            "name": evaluated.name,
+            "location": location,
+            "matched": matched,
+            "evaluated": was_evaluated,
+            "failed_predicate": failed_predicate,
+            "action": action,
+        }));
+    }
+    let winner = model
+        .trace
+        .winner
+        .and_then(|index| model.trace.rules.get(index));
+    let winner_action = winner.and_then(|evaluated| match &evaluated.outcome {
+        RuleOutcome::Matched { action, headers } => Some((*action, *headers)),
+        _ => None,
+    });
+    // Decision: the winning rule (or the fallback) and everything it reaches.
+    let mut decision_kind = "no_fallback";
+    let mut decision_rule: Option<Json> = None;
+    let decision_location: Option<Json>;
+    let decision_action: Option<String>;
+    let mut decision_headers: Option<String> = None;
+    let mut decision_backend: Option<String> = None;
+    let mut decision_backend_location: Option<Json> = None;
+    let decision_summary: String;
+    if let (Some(evaluated), Some((action, headers))) = (winner, winner_action) {
+        decision_kind = "rule";
+        let loc = rule_location(evaluated.index);
+        decision_rule = Some(json!({
+            "index": evaluated.index,
+            "name": evaluated.name,
+            "location": loc.map(|loc| location_json(model.file, loc)),
+        }));
+        decision_location = loc.map(|loc| location_json(model.file, loc));
+        let action_text = action_summary(action, host, req_path);
+        decision_summary = format!("first matching rule -> {action_text}");
+        decision_action = Some(action_text);
+        let header_text = headers_summary(headers);
+        if !header_text.trim().is_empty() {
+            decision_headers = Some(header_text.trim().to_owned());
+        }
+        decision_backend = match action {
+            eqproxy_net::RouteAction::Backend { backend, .. } => Some(backend.name.clone()),
+            eqproxy_net::RouteAction::Split { .. } => model
+                .sim_backend
+                .as_ref()
+                .map(|backend| backend.name.clone()),
+            _ => None,
+        };
+        if let Some(name) = &decision_backend {
+            decision_backend_location = model
+                .source_map
+                .backend(name)
+                .as_ref()
+                .map(|loc| location_json(model.file, loc));
+        }
+    } else if let Some(default) = &listener.default_response {
+        decision_kind = "default_response";
+        decision_action = Some(format!("default_response {}", default.status));
+        decision_summary = format!(
+            "no rule matched -> {}",
+            decision_action.as_deref().unwrap_or("")
+        );
+        decision_location = model
+            .listener_location
+            .as_ref()
+            .map(|loc| location_json(model.file, loc));
+    } else if let Some(redirect) = &listener.redirect {
+        decision_kind = "default_redirect";
+        let rendered = eqproxy_core::rules::render_location(&redirect.location, host, req_path)
+            .unwrap_or_else(|why| format!("(invalid template: {why})"));
+        decision_action = Some(format!("redirect {} -> {rendered:?}", redirect.status));
+        decision_summary = format!(
+            "no rule matched -> {}",
+            decision_action.as_deref().unwrap_or("")
+        );
+        decision_location = model
+            .listener_location
+            .as_ref()
+            .map(|loc| location_json(model.file, loc));
+    } else if let Some(backend) = &listener.backend {
+        decision_kind = "default_backend";
+        decision_action = Some(format!("default backend \"{}\"", backend.name));
+        decision_summary = format!(
+            "no rule matched -> {}",
+            decision_action.as_deref().unwrap_or("")
+        );
+        decision_backend = Some(backend.name.clone());
+        let loc = model.source_map.backend(&backend.name);
+        decision_location = loc.as_ref().map(|loc| location_json(model.file, loc));
+        decision_backend_location = loc.as_ref().map(|loc| location_json(model.file, loc));
+    } else {
+        decision_action = Some("no fallback".to_owned());
+        decision_summary = "no rule matched -> no fallback".to_owned();
+        decision_location = model
+            .listener_location
+            .as_ref()
+            .map(|loc| location_json(model.file, loc));
+    }
+    let chosen_server = model
+        .simulation
+        .as_ref()
+        .and_then(|simulation| simulation.pick.as_ref().map(ToString::to_string));
+    let pool = model.simulation.as_ref().map(|simulation| {
+        json!({
+            "balance": balance_name(simulation.algorithm),
+            "servers": model.sim_backend.as_ref().map_or(0, |backend| backend.servers.len()),
+            "all_backups": simulation.all_backups,
+            "slow_start_ms": duration_ms(simulation.slow_start),
+        })
+    });
+    let decision = json!({
+        "kind": decision_kind,
+        "summary": decision_summary,
+        "rule": decision_rule,
+        "location": decision_location,
+        "action": decision_action,
+        "action_headers": decision_headers,
+        "backend": decision_backend,
+        "backend_location": decision_backend_location,
+        "pool": pool,
+        "chosen_server": chosen_server,
+    });
+    let backend_json = match (&model.sim_backend, &model.simulation) {
+        (Some(backend), Some(simulation)) => {
+            let backend: &ResolvedBackend = backend;
+            let servers: Vec<Json> = backend
+                .servers
+                .iter()
+                .map(|server| {
+                    let state = match server.addr.endpoint() {
+                        Some(endpoint) => {
+                            if simulation.balance.is_up(&endpoint) {
+                                "UP(initial)"
+                            } else {
+                                "DOWN(initial)"
+                            }
+                        }
+                        None => "UNRESOLVED(dns)",
+                    };
+                    json!({
+                        "addr": server.addr.to_string(),
+                        "weight": server.weight,
+                        "state": state,
+                    })
+                })
+                .collect();
+            let affinity = match &backend.affinity {
+                Some(affinity) => match affinity.mode {
+                    eqproxy_net::AffinityMode::Cookie => format!("cookie({})", affinity.cookie),
+                    eqproxy_net::AffinityMode::Source => "source".to_owned(),
+                },
+                None => "none".to_owned(),
+            };
+            let proxy_protocol = match backend.proxy_protocol {
+                ProxyProtocolMode::None => "none",
+                ProxyProtocolMode::V1 => "v1",
+                ProxyProtocolMode::V2 => "v2",
+            };
+            let health = backend.health_check.as_ref().map(|hc| {
+                json!({
+                    "interval_ms": duration_ms(hc.interval),
+                    "timeout_ms": duration_ms(hc.timeout),
+                    "fall": simulation.fall,
+                    "rise": simulation.rise,
+                })
+            });
+            let queue = backend.queue.as_ref().map(|queue| {
+                json!({
+                    "maxqueue": queue.settings.maxqueue,
+                    "timeout_ms": duration_ms(queue.settings.timeout),
+                })
+            });
+            let location = model
+                .source_map
+                .backend(&backend.name)
+                .as_ref()
+                .map(|loc| location_json(model.file, loc));
+            Some(json!({
+                "name": backend.name,
+                "location": location,
+                "balance": balance_name(simulation.algorithm),
+                "servers": servers,
+                "tls": backend.tls.is_some(),
+                "proxy_protocol": proxy_protocol,
+                "health_check": health,
+                "affinity": affinity,
+                "all_backups": simulation.all_backups,
+                "slow_start_ms": duration_ms(simulation.slow_start),
+                "queue": queue,
+                "retries": {
+                    "max": backend.retries.max,
+                    "non_idempotent": backend.retries.non_idempotent,
+                },
+            }))
+        }
+        _ => None,
+    };
+    let compression = match &listener.compression {
+        None => Json::Null,
+        Some(compression) => json!({
+            "gzip": compression.gzip,
+            "brotli": compression.brotli,
+            "gzip_level": compression.level,
+            "brotli_quality": compression.brotli_quality,
+            "min_size": compression.min_size,
+            "types": compression.types.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        }),
+    };
+    let local_response = listener.local_response.as_ref().map(|local| {
+        json!({
+            "status": local.status,
+            "content_type": local.content_type,
+            "body_bytes": local.body.len(),
+        })
+    });
+    let maps: Vec<Json> = listener
+        .maps
+        .iter()
+        .map(|map| json!({"name": map.name(), "describe": map.describe()}))
+        .collect();
+    let request_headers: Vec<Json> = model
+        .headers
+        .iter()
+        .map(|(name, value)| json!({"name": name, "value": value}))
+        .collect();
+    json!({
+        "schema_version": JSON_SCHEMA_VERSION,
+        "command": "config.explain",
+        "ok": true,
+        "file": model.file.display().to_string(),
+        "warnings": warnings,
+        "request": {
+            "method": model.method,
+            "host": host,
+            "path": req_path,
+            "client_ip": model.client_ip.to_string(),
+            "headers": request_headers,
+        },
+        "listener": {
+            "name": listener.name,
+            "listen": listener.listen.to_string(),
+            "mode": mode,
+            "maxconn": listener.maxconn,
+            "tls": tls,
+            "location": model.listener_location.as_ref().map(|loc| location_json(model.file, loc)),
+        },
+        "rules": rules,
+        "decision": decision,
+        "backend": backend_json,
+        "timeouts": {
+            "connect_ms": duration_ms(listener.connect_timeout),
+            "idle_ms": duration_ms(listener.idle_timeout),
+            "client_header_ms": duration_ms(listener.client_header_timeout),
+            "server_header_ms": duration_ms(listener.server_header_timeout),
+            "max_stream_ms": duration_ms(listener.max_stream_duration),
+        },
+        "timeout_on_fire": timeout_on_fire_text(listener),
+        "http3": listener.quic,
+        "compression": compression,
+        "local_response": local_response,
+        "maps": maps,
+    })
+}
+
 fn base_dir(path: &Path) -> &Path {
     path.parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -2817,6 +5505,9 @@ struct ConfigApplier {
     topology: Arc<RwLock<AdminTopology>>,
     reloads: tokio::sync::mpsc::Sender<SwapRequest>,
     metrics: Arc<Metrics>,
+    /// D-05: last apply outcome and `serving_previous` flag, shared with the
+    /// admin status; every message handled here records exactly one result.
+    apply_state: Arc<eqproxy_net::ApplyTracker>,
     /// Integrated ACME managers; the candidate reload keeps the same runtime
     /// so an issued certificate is never replaced by a bootstrap one.
     acme: Option<Arc<crate::acme::AcmeRuntime>>,
@@ -2844,9 +5535,33 @@ impl ConfigApplier {
                 message = messages.recv() => {
                     let Some(message) = message else { break };
                     let reply = self.handle(&message).await;
+                    self.observe(&message.change, &reply);
                     // A closed receiver (the caller went away) is not an error.
                     let _ = message.reply.send(reply);
                 }
+            }
+        }
+    }
+
+    /// D-05: records the outcome of one handled message (exactly once per
+    /// apply attempt) and leaves the single actionable failure line in the
+    /// log. Success and swap rejection are already logged by the dataplane;
+    /// an invalid candidate was not, so it is logged here.
+    fn observe(&self, change: &ConfigChange, reply: &ApplyReply) {
+        match reply {
+            ApplyReply::Applied { .. } => self.apply_state.record_ok(),
+            ApplyReply::Invalid { message } => {
+                self.apply_state
+                    .record_invalid(eqproxy_net::CODE_INVALID_CONFIG, message);
+                if matches!(change, ConfigChange::Reload) {
+                    eprintln!("ERROR config reload rejected: {message}");
+                } else {
+                    eprintln!("ERROR config apply rejected: {message}");
+                }
+            }
+            ApplyReply::Rejected { message } => self.apply_state.record_rejected(message),
+            ApplyReply::Precondition { revision } => {
+                self.apply_state.record_precondition(revision);
             }
         }
     }
@@ -2887,15 +5602,15 @@ impl ConfigApplier {
             }
             ConfigChange::Reload => unreachable!("handled above"),
         }
-        self.apply_candidate(candidate).await
+        self.apply_candidate(candidate, None).await
     }
 
     async fn reload(&mut self) -> ApplyReply {
-        let loaded = match load_and_check(&self.path) {
+        let loaded = match load_and_check_with_source(&self.path) {
             Ok(loaded) => loaded,
             Err(err) => return self.reload_failed(err.to_string()),
         };
-        let (config, result) = loaded;
+        let (source, config, result) = loaded;
         for warning in &result.warnings {
             eprintln!("warning: {warning}");
         }
@@ -2909,18 +5624,17 @@ impl ConfigApplier {
                     .join("; "),
             );
         }
-        let reply = self.apply_candidate(config).await;
+        let reply = self.apply_candidate(config, Some(&source)).await;
         // A candidate rejected after validation (an impossible socket policy,
         // an inconsistent topology, a certificate that does not parse) is
         // still a failed reload: the counter must show it and the process log
         // must say why, or an operator sees a green metric and a silent
         // rejected renewal. Validation failures were already reported by
         // `reload_failed`.
-        if let ApplyReply::Invalid { message } = &reply {
+        if let ApplyReply::Invalid { .. } = &reply {
             self.metrics
                 .config_reload_failures
                 .fetch_add(1, Ordering::Relaxed);
-            eprintln!("ERROR config reload rejected: {message}");
         }
         reply
     }
@@ -2929,7 +5643,6 @@ impl ConfigApplier {
         self.metrics
             .config_reload_failures
             .fetch_add(1, Ordering::Relaxed);
-        eprintln!("ERROR config reload rejected: {message}");
         ApplyReply::Invalid { message }
     }
 
@@ -2937,8 +5650,8 @@ impl ConfigApplier {
     /// swap. Nothing is committed until the dataplane confirms, and a failed
     /// validation never reaches it (the running generation keeps serving).
     #[allow(clippy::too_many_lines)]
-    async fn apply_candidate(&mut self, candidate: Config) -> ApplyReply {
-        let result = validate::check(&candidate, "", &self.path);
+    async fn apply_candidate(&mut self, candidate: Config, source: Option<&str>) -> ApplyReply {
+        let result = validate::check(&candidate, source.unwrap_or(""), &self.path);
         for warning in &result.warnings {
             eprintln!("warning: {warning}");
         }
@@ -2967,9 +5680,15 @@ impl ConfigApplier {
         ) {
             Ok(resolved) => resolved,
             Err(message) => {
-                return ApplyReply::Invalid {
-                    message: format!("inconsistent configuration after validation: {message}"),
-                };
+                let message = source
+                    .and_then(|source| {
+                        resolution_config_error(&self.path, source, &message)
+                            .map(|err| err.to_string())
+                    })
+                    .unwrap_or_else(|| {
+                        format!("inconsistent configuration after validation: {message}")
+                    });
+                return ApplyReply::Invalid { message };
             }
         };
         if listeners.is_empty() {
@@ -4097,14 +6816,14 @@ async fn run(path: PathBuf, metrics_interval: String) -> u8 {
         }
     };
 
-    let (config, result) = match load_and_check(&path) {
+    let (source, config, result) = match load_and_check_with_source(&path) {
         Ok(loaded) => loaded,
         Err(err) => {
             eprintln!("{err}");
             return 1;
         }
     };
-    let prepared = match gate(config, result, &path, GateMode::Serve).await {
+    let prepared = match gate(config, result, &source, &path, GateMode::Serve).await {
         Ok(prepared) => prepared,
         Err(code) => return code,
     };
@@ -4126,6 +6845,9 @@ async fn run(path: PathBuf, metrics_interval: String) -> u8 {
         access,
         access_handle,
     } = serve;
+    // D-05: one tracker shared by the admin plane (status) and the single
+    // configuration task (every apply, reload or SIGHUP records exactly once).
+    let apply_state = Arc::new(eqproxy_net::ApplyTracker::new(Arc::clone(&metrics)));
 
     // The shutdown and reload signals are armed before any listener is bound
     // or announced. `tokio::signal::unix::signal` installs the OS handler when
@@ -4279,6 +7001,8 @@ async fn run(path: PathBuf, metrics_interval: String) -> u8 {
                 // Without a write token the plane stays read-only; the sender
                 // exists so a later-generated token cannot be implied.
                 apply: writable.then(|| apply_tx.clone()),
+                // D-05: the tracker the applier records every attempt into.
+                apply_state: Some(Arc::clone(&apply_state)),
                 panel,
             });
             match eqproxy_net::admin::bind(cfg, state).await {
@@ -4316,6 +7040,7 @@ async fn run(path: PathBuf, metrics_interval: String) -> u8 {
             topology: Arc::clone(&topology),
             reloads: reload_tx,
             metrics: Arc::clone(&metrics),
+            apply_state: Arc::clone(&apply_state),
             acme: acme.clone(),
             access: access.clone(),
             admin_unix: admin
@@ -4477,6 +7202,33 @@ mod tests {
 
     const CLIENT_IP: std::net::IpAddr = std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
 
+    /// Renders the explain report of a test listener against an unlocated
+    /// source (no `SourceMap` positions), so unit tests pin the text fields
+    /// without depending on a TOML file.
+    fn render_explain(
+        config: &Config,
+        listener: &ResolvedListener,
+        method: &str,
+        host: &str,
+        path: &str,
+        headers: &[(String, String)],
+    ) -> String {
+        let source_map = SourceMap::new("");
+        let file = Path::new("test.toml");
+        let model = explain_model(
+            config,
+            listener,
+            &source_map,
+            file,
+            method,
+            host,
+            path,
+            headers,
+            CLIENT_IP,
+        );
+        explain_report(&model)
+    }
+
     #[test]
     fn diff_report_is_empty_for_identical_configs() {
         let source = "schema_version = 1\n[listener.web]\nlisten = \"127.0.0.1:8080\"\nbackend = \"api\"\n[backend.api]\nserver = \"127.0.0.1:9000\"\n";
@@ -4555,6 +7307,79 @@ mod tests {
     }
 
     #[test]
+    fn explain_report_golden_is_stable_with_locations() {
+        // Golden output: changing any field or source line ordering breaks
+        // this test on purpose (D-01: stable, located explain output).
+        let source = "schema_version = 1\n[listener.web]\nlisten = \"127.0.0.1:8080\"\nmode = \"http\"\nbackend = \"fallback\"\n[[listener.web.rules]]\nname = \"api\"\npath_prefix = \"/api/\"\nuse_backend = \"api\"\n[[listener.web.rules]]\nname = \"shop\"\nhost = \"shop.example.com\"\nuse_backend = \"web\"\n[[listener.web.rules]]\nname = \"after\"\nhost = \"shop.example.com\"\nuse_backend = \"api\"\n[backend.web]\nserver = \"127.0.0.1:9000\"\n[backend.api]\nserver = \"127.0.0.1:9001\"\n[backend.fallback]\nserver = \"127.0.0.1:9002\"\n";
+        let config = parse_config(source);
+        let source_map = SourceMap::new(source);
+        let file = Path::new("/tmp/golden/eqproxy.toml");
+        let listeners = resolve(&config, base_dir(file)).expect("resolve golden config");
+        let listener = select_listener(&listeners, Some("web")).expect("listener web");
+        let model = explain_model(
+            &config,
+            listener,
+            &source_map,
+            file,
+            "GET",
+            "shop.example.com",
+            "/",
+            &[],
+            CLIENT_IP,
+        );
+        let expected = concat!(
+            "simulation: true (no requests issued, no state changed)\n",
+            "request: GET / host=shop.example.com\n",
+            "listener \"web\": listen=127.0.0.1:8080 mode=http maxconn=1024 tls=no\n",
+            "rules: 3 (first match wins)\n",
+            "rule[0] \"api\": no match (path: expected prefix \"/api/\", got \"/\") [source: /tmp/golden/eqproxy.toml:6:1]\n",
+            "rule[1] \"shop\": match -> use_backend \"web\" [source: /tmp/golden/eqproxy.toml:10:1]\n",
+            "rule[2] \"after\": not evaluated (first match wins) [source: /tmp/golden/eqproxy.toml:14:1]\n",
+            "route_decision: first matching rule -> use_backend \"web\" (rule \"shop\" at /tmp/golden/eqproxy.toml:10:1)\n",
+            "backend \"web\": balance=roundrobin servers=1 tls=no proxy_protocol=none health_check=none affinity=none source=/tmp/golden/eqproxy.toml:18:1\n",
+            "timeouts: connect=5s idle=60s client_header=5s server_header=30s max_stream=0ns\n",
+            "timeout_on_fire: connect=502 after 5s; client_header=408(first exchange)/close after 5s; server_header=504 after 30s; idle=close after 60s\n",
+            "queue: none (no server up -> 503 immediately)\n",
+            "retries: none (one dial per exchange)\n",
+            "server 127.0.0.1:9000 weight=1 state=UP(initial)\n",
+            "decision: server 127.0.0.1:9000 reason=\"first weighted round-robin pick on a throwaway balancer (simulation)\"\n",
+        );
+        assert_eq!(explain_report(&model), expected);
+    }
+
+    #[test]
+    fn explain_report_golden_fallback_states_the_default_backend_location() {
+        let source = "schema_version = 1\n[listener.web]\nlisten = \"127.0.0.1:8080\"\nmode = \"http\"\nbackend = \"fallback\"\n[[listener.web.rules]]\nname = \"shop\"\nhost = \"shop.example.com\"\nuse_backend = \"web\"\n[backend.web]\nserver = \"127.0.0.1:9000\"\n[backend.fallback]\nserver = \"127.0.0.1:9002\"\n";
+        let config = parse_config(source);
+        let source_map = SourceMap::new(source);
+        let file = Path::new("/tmp/golden/eqproxy.toml");
+        let listeners = resolve(&config, base_dir(file)).expect("resolve golden config");
+        let listener = select_listener(&listeners, Some("web")).expect("listener web");
+        let model = explain_model(
+            &config,
+            listener,
+            &source_map,
+            file,
+            "GET",
+            "other.example.com",
+            "/x",
+            &[],
+            CLIENT_IP,
+        );
+        let report = explain_report(&model);
+        for expected in [
+            "rule[0] \"shop\": no match (host: expected \"shop.example.com\", got \"other.example.com\") [source: /tmp/golden/eqproxy.toml:6:1]",
+            "route_decision: no rule matched -> default backend \"fallback\" (backend \"fallback\" at /tmp/golden/eqproxy.toml:12:1)",
+            "backend \"fallback\": balance=roundrobin servers=1 tls=no proxy_protocol=none health_check=none affinity=none source=/tmp/golden/eqproxy.toml:12:1",
+        ] {
+            assert!(
+                report.contains(expected),
+                "missing {expected:?} in:\n{report}"
+            );
+        }
+    }
+
+    #[test]
     fn plan_report_inventories_listeners_backends_and_servers() {
         let (config, listener) = two_server_listener();
         let report = plan_report(&config, &[listener]);
@@ -4575,15 +7400,7 @@ mod tests {
     #[test]
     fn explain_report_labels_simulation_and_decision() {
         let (config, listener) = two_server_listener();
-        let report = explain_report(
-            &config,
-            &listener,
-            "GET",
-            "example.com",
-            "/a",
-            &[],
-            CLIENT_IP,
-        );
+        let report = render_explain(&config, &listener, "GET", "example.com", "/a", &[]);
         for expected in [
             "simulation: true",
             "request: GET /a host=example.com",
@@ -4605,15 +7422,7 @@ mod tests {
         let backend = config.backend.get_mut("api").expect("backend api");
         backend.balance = eqproxy_config::schema::BalanceAlgorithm::LeastConn;
         backend.slow_start = Duration::from_secs(30);
-        let report = explain_report(
-            &config,
-            &listener,
-            "GET",
-            "example.com",
-            "/a",
-            &[],
-            CLIENT_IP,
-        );
+        let report = render_explain(&config, &listener, "GET", "example.com", "/a", &[]);
         for expected in [
             "backend \"api\": balance=leastconn servers=2",
             "slow_start=30s",
@@ -4647,15 +7456,7 @@ mod tests {
             content_type: "text/plain".to_owned(),
             body: "back soon".to_owned(),
         });
-        let report = explain_report(
-            &config,
-            &listener,
-            "GET",
-            "example.com",
-            "/a",
-            &[],
-            CLIENT_IP,
-        );
+        let report = render_explain(&config, &listener, "GET", "example.com", "/a", &[]);
         for expected in [
             "timeouts: connect=5s idle=60s client_header=5s server_header=30s",
             "timeout_on_fire: connect=502 after 5s; client_header=408(first exchange)/close after 5s; server_header=504 after 30s; idle=close after 60s",

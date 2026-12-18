@@ -5,21 +5,22 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::time::Duration;
 
-use eqproxy_core::expectation::{IpBlock, RegexMatcher, StatusExpectation};
+use eqproxy_core::expectation::{IpAllowlist, IpBlock, RegexMatcher, StatusExpectation};
 use eqproxy_core::maps;
 use eqproxy_core::rules::{Rule, validate_header_value, validate_location};
 use eqproxy_core::tls_policy::{KxGroupName, PqMode, validate_groups};
 
-use crate::error::{ConfigError, Location};
+use crate::error::{ConfigError, Location, codes};
 use crate::find_line;
 use crate::schema::{
-    Config, ErrorPageFormat, ForwardedHeaders, HealthCheckKind, ListenerConfig, ListenerMode,
-    MAX_ADMIN_ACL_UIDS, MAX_AUTH_USERS, MAX_ERROR_PAGE_BYTES, MAX_ERROR_PAGES,
-    MAX_LOCAL_RESPONSE_BYTES, MAX_MAP_RELOAD_INTERVAL, MAX_METRICS_SERIES, MAX_QUEUE, MAX_RETRIES,
-    MAX_RULES, MAX_SECTIONS, MAX_SERVER_MAXCONN, MAX_SERVER_PRIORITY, MAX_SERVER_WEIGHT,
-    MAX_SPLIT_TARGETS, MIN_ADMIN_TOKEN_BYTES, MIN_MAP_RELOAD_INTERVAL, PqcMode, RuleConfig,
-    SCHEMA_VERSION, TlsVersion,
+    Config, CookieConditionConfig, ErrorPageFormat, ForwardedHeaders, HeaderConditionConfig,
+    HealthCheckKind, ListenerConfig, ListenerMode, MAX_ADMIN_ACL_UIDS, MAX_AUTH_USERS,
+    MAX_ERROR_PAGE_BYTES, MAX_ERROR_PAGES, MAX_LOCAL_RESPONSE_BYTES, MAX_MAP_RELOAD_INTERVAL,
+    MAX_METRICS_SERIES, MAX_QUEUE, MAX_RETRIES, MAX_RULES, MAX_SECTIONS, MAX_SERVER_MAXCONN,
+    MAX_SERVER_PRIORITY, MAX_SERVER_WEIGHT, MAX_SPLIT_TARGETS, MIN_ADMIN_TOKEN_BYTES,
+    MIN_MAP_RELOAD_INTERVAL, MapConditionConfig, PqcMode, RuleConfig, SCHEMA_VERSION, TlsVersion,
 };
+use crate::source::SourceMap;
 
 /// Result of validating a full configuration.
 #[derive(Debug, Default)]
@@ -37,18 +38,53 @@ impl CheckResult {
     }
 }
 
+/// Pushes a semantic error. The location is refined from the error's field
+/// path by the [`SourceMap`] in [`check`], which overrides the needle
+/// fallback when the field or its enclosing table is indexed.
+#[allow(clippy::too_many_arguments)]
+fn push_semantic_error(
+    result: &mut CheckResult,
+    file: &Path,
+    source: &str,
+    field: String,
+    cause: String,
+    example: String,
+    needle: &str,
+    code: &'static str,
+) {
+    result.errors.push(ConfigError {
+        file: file.to_path_buf(),
+        location: find_line(source, needle).map(|line| Location { line, column: None }),
+        field: Some(field),
+        cause,
+        example,
+        code,
+    });
+}
+
 /// Validates `config` (parsed) against the `source` text to locate lines.
 #[must_use]
 pub fn check(config: &Config, source: &str, file: &Path) -> CheckResult {
     let mut result = CheckResult::default();
+    let source_map = SourceMap::new(source);
     check_globals(config, source, file, &mut result);
     check_admin(config, source, file, &mut result);
     check_access_log(config, source, file, &mut result);
     check_maps(config, source, file, &mut result);
-    check_listeners(config, source, file, &mut result);
+    check_listeners(config, source, file, &source_map, &mut result);
     check_backends(config, source, file, &mut result);
     check_listener_tls(config, source, file, &mut result);
     crate::validate_acme::check(config, source, file, &mut result);
+    // Every semantic error cites the source position of its field (or the
+    // closest enclosing table/rule) when the text has it. The line found by
+    // the error-site needle is only the fallback for unindexed fields.
+    for error in &mut result.errors {
+        if let Some(field) = error.field.as_deref()
+            && let Some(location) = source_map.locate(field)
+        {
+            error.location = Some(location);
+        }
+    }
     result
 }
 
@@ -65,25 +101,36 @@ fn check_globals(config: &Config, source: &str, file: &Path, result: &mut CheckR
             example: format!(
                 "reduce to {MAX_SECTIONS} combined sections; split the configuration per service (ADR-0002)"
             ),
+            code: codes::E_GLOBAL,
         });
     }
 
-    let mut err = |field: String, cause: String, example: String, needle: &str| {
-        result.errors.push(ConfigError {
-            file: file.to_path_buf(),
-            location: find_line(source, needle).map(|line| Location { line, column: None }),
-            field: Some(field),
-            cause,
-            example,
-        });
-    };
+    macro_rules! err {
+        ($field:expr, $cause:expr, $example:expr, $needle:expr $(,)?) => {
+            push_semantic_error(
+                result,
+                file,
+                source,
+                $field,
+                $cause,
+                $example,
+                $needle,
+                codes::E_GLOBAL,
+            )
+        };
+        ($field:expr, $cause:expr, $example:expr, $needle:expr, $code:expr $(,)?) => {
+            push_semantic_error(
+                result, file, source, $field, $cause, $example, $needle, $code,
+            )
+        };
+    }
 
     // Compatibility policy (Q3, declared): a binary accepts every
     // schema version it knows — 1 up to its own — so older configs keep
     // working (backward compatible). Newer ones and the invalid 0 are
     // rejected naming the supported range.
     if config.schema_version == 0 || config.schema_version > SCHEMA_VERSION {
-        err(
+        err!(
             "schema_version".to_owned(),
             format!(
                 "schema_version = {} not supported by this binary (supported: 1..={SCHEMA_VERSION})",
@@ -91,6 +138,7 @@ fn check_globals(config: &Config, source: &str, file: &Path, result: &mut CheckR
             ),
             "schema_version = 1".to_owned(),
             "schema_version",
+            codes::E_SCHEMA_VERSION
         );
     }
 
@@ -101,7 +149,7 @@ fn check_globals(config: &Config, source: &str, file: &Path, result: &mut CheckR
     }
 
     if config.shutdown_grace.is_zero() {
-        err(
+        err!(
             "shutdown_grace".to_owned(),
             "shutdown_grace must be greater than 0".to_owned(),
             "shutdown_grace = \"10s\"".to_owned(),
@@ -113,7 +161,7 @@ fn check_globals(config: &Config, source: &str, file: &Path, result: &mut CheckR
     // would refuse every series and make `detailed = true` a lie) and
     // anything above the resource cap are rejected, never clamped.
     if config.metrics.max_series == 0 || config.metrics.max_series > MAX_METRICS_SERIES {
-        err(
+        err!(
             "metrics.max_series".to_owned(),
             format!(
                 "metrics.max_series must be between 1 and {MAX_METRICS_SERIES} (got {})",
@@ -128,13 +176,16 @@ fn check_globals(config: &Config, source: &str, file: &Path, result: &mut CheckR
 #[allow(clippy::too_many_lines)]
 fn check_admin(config: &Config, source: &str, file: &Path, result: &mut CheckResult) {
     let mut err = |field: String, cause: String, example: String, needle: &str| {
-        result.errors.push(ConfigError {
-            file: file.to_path_buf(),
-            location: find_line(source, needle).map(|line| Location { line, column: None }),
-            field: Some(field),
+        push_semantic_error(
+            result,
+            file,
+            source,
+            field,
             cause,
             example,
-        });
+            needle,
+            codes::E_ADMIN,
+        );
     };
     // Administration plane (v0.8, D6): loopback by default, a real secret,
     // and never the public listener's address. SPEC §9 requires the strict
@@ -444,13 +495,16 @@ fn check_admin(config: &Config, source: &str, file: &Path, result: &mut CheckRes
 
 fn check_access_log(config: &Config, source: &str, file: &Path, result: &mut CheckResult) {
     let mut err = |field: String, cause: String, example: String, needle: &str| {
-        result.errors.push(ConfigError {
-            file: file.to_path_buf(),
-            location: find_line(source, needle).map(|line| Location { line, column: None }),
-            field: Some(field),
+        push_semantic_error(
+            result,
+            file,
+            source,
+            field,
             cause,
             example,
-        });
+            needle,
+            codes::E_ACCESS_LOG,
+        );
     };
     // Structured access log (v0.8, ADR-0020): absent = off. A destination
     // that cannot be represented as one line is refused at the gate, before
@@ -481,15 +535,20 @@ fn check_access_log(config: &Config, source: &str, file: &Path, result: &mut Che
 
 #[allow(clippy::too_many_lines)]
 fn check_maps(config: &Config, source: &str, file: &Path, result: &mut CheckResult) {
-    let mut err = |field: String, cause: String, example: String, needle: &str| {
-        result.errors.push(ConfigError {
-            file: file.to_path_buf(),
-            location: find_line(source, needle).map(|line| Location { line, column: None }),
-            field: Some(field),
-            cause,
-            example,
-        });
-    };
+    macro_rules! err {
+        ($field:expr, $cause:expr, $example:expr, $needle:expr $(,)?) => {
+            push_semantic_error(
+                result,
+                file,
+                source,
+                $field,
+                $cause,
+                $example,
+                $needle,
+                codes::E_MAP,
+            )
+        };
+    }
     // Data maps (C10/PP-02): one source per map, bounded data, sane
     // reload window. The file itself is read at load time (`run`), like
     // certificates.
@@ -503,7 +562,7 @@ fn check_maps(config: &Config, source: &str, file: &Path, result: &mut CheckResu
         let section = format!("[maps.{name}]");
         let field = |suffix: &str| format!("maps.{name}.{suffix}");
         match (&map.file, &map.entries) {
-            (Some(_), Some(_)) | (None, None) => err(
+            (Some(_), Some(_)) | (None, None) => err!(
                 field(""),
                 "set exactly one of file or entries".to_owned(),
                 "file = \"tenants.map\" (hot-reloaded) or entries = { acme = \"vip\" } (static)"
@@ -512,7 +571,7 @@ fn check_maps(config: &Config, source: &str, file: &Path, result: &mut CheckResu
             ),
             (Some(file), None) => {
                 if file.trim().is_empty() {
-                    err(
+                    err!(
                         field("file"),
                         "file is empty".to_owned(),
                         "file = \"tenants.map\" (relative to the config file)".to_owned(),
@@ -521,8 +580,20 @@ fn check_maps(config: &Config, source: &str, file: &Path, result: &mut CheckResu
                 }
             }
             (None, Some(entries)) => {
+                // D-09: a static map with no entries and no default can
+                // never answer a lookup; report it with the rest of the
+                // configuration, before any socket is opened. A map with a
+                // default stays useful for keys without an entry.
+                if entries.is_empty() && map.default.is_none() {
+                    err!(
+                        field("entries"),
+                        "the map has no entries and no default: every lookup would miss".to_owned(),
+                        "entries = { acme = \"vip\" } (or default = \"free\")".to_owned(),
+                        &section,
+                    );
+                }
                 if entries.len() > maps::MAX_MAP_ENTRIES {
-                    err(
+                    err!(
                         field("entries"),
                         format!(
                             "too many entries: {} (maximum {})",
@@ -538,7 +609,7 @@ fn check_maps(config: &Config, source: &str, file: &Path, result: &mut CheckResu
                 }
                 for (key, value) in entries {
                     if let Err(why) = maps::validate_key(key) {
-                        err(
+                        err!(
                             field("entries"),
                             why,
                             "acme = \"vip\" (keys are single tokens)".to_owned(),
@@ -546,7 +617,7 @@ fn check_maps(config: &Config, source: &str, file: &Path, result: &mut CheckResu
                         );
                     }
                     if let Err(why) = maps::validate_value(value) {
-                        err(
+                        err!(
                             field("entries"),
                             why,
                             "acme = \"vip\" (values are single-line)".to_owned(),
@@ -559,7 +630,7 @@ fn check_maps(config: &Config, source: &str, file: &Path, result: &mut CheckResu
         if let Some(default) = &map.default
             && let Err(why) = maps::validate_value(default)
         {
-            err(
+            err!(
                 field("default"),
                 why,
                 "default = \"free\" (value for keys without an entry)".to_owned(),
@@ -570,7 +641,7 @@ fn check_maps(config: &Config, source: &str, file: &Path, result: &mut CheckResu
         if !interval.is_zero()
             && (interval < MIN_MAP_RELOAD_INTERVAL || interval > MAX_MAP_RELOAD_INTERVAL)
         {
-            err(
+            err!(
                 field("reload_interval"),
                 format!(
                     "reload_interval = {interval:?} out of range (\"0s\" = load once; otherwise between {MIN_MAP_RELOAD_INTERVAL:?} and {MAX_MAP_RELOAD_INTERVAL:?})"
@@ -587,7 +658,13 @@ fn check_maps(config: &Config, source: &str, file: &Path, result: &mut CheckResu
     }
 }
 
-fn check_listeners(config: &Config, source: &str, file: &Path, result: &mut CheckResult) {
+fn check_listeners(
+    config: &Config,
+    source: &str,
+    file: &Path,
+    source_map: &SourceMap,
+    result: &mut CheckResult,
+) {
     for (name, listener) in &config.listener {
         check_listener_endpoint(name, listener, config, source, file, result);
         check_listener_plugin(name, listener, source, file, result);
@@ -601,6 +678,7 @@ fn check_listeners(config: &Config, source: &str, file: &Path, result: &mut Chec
         check_listener_compression(name, listener, source, file, result);
         check_listener_rules(name, listener, config, source, file, result);
         check_listener_warnings(name, listener, result);
+        check_rule_shadowing(name, listener, source_map, file, result);
     }
     check_listener_addresses(config, source, file, result);
 }
@@ -647,6 +725,7 @@ fn check_listener_addresses(config: &Config, source: &str, file: &Path, result: 
                 cause,
                 example: "give each listener its own port, e.g. listen = \"127.0.0.1:8081\""
                     .to_owned(),
+                code: codes::E_LISTENER_ADDRESS,
             });
         }
         seen.push((addr, name.as_str()));
@@ -693,20 +772,30 @@ fn check_listener_endpoint(
     file: &Path,
     result: &mut CheckResult,
 ) {
-    let mut err = |field: String, cause: String, example: String, needle: &str| {
-        result.errors.push(ConfigError {
-            file: file.to_path_buf(),
-            location: find_line(source, needle).map(|line| Location { line, column: None }),
-            field: Some(field),
-            cause,
-            example,
-        });
-    };
+    macro_rules! err {
+        ($field:expr, $cause:expr, $example:expr, $needle:expr $(,)?) => {
+            push_semantic_error(
+                result,
+                file,
+                source,
+                $field,
+                $cause,
+                $example,
+                $needle,
+                codes::E_LISTENER,
+            )
+        };
+        ($field:expr, $cause:expr, $example:expr, $needle:expr, $code:expr $(,)?) => {
+            push_semantic_error(
+                result, file, source, $field, $cause, $example, $needle, $code,
+            )
+        };
+    }
     let section = format!("[listener.{name}]");
     let field = |suffix: &str| format!("listener.{name}.{suffix}");
 
     if listener.listen.parse::<SocketAddr>().is_err() {
-        err(
+        err!(
             field("listen"),
             format!(
                 "\"{}\" is not a valid address (expected IP:PORT)",
@@ -725,80 +814,86 @@ fn check_listener_endpoint(
         && listener.redirect.is_none()
         && listener.default_response.is_none()
     {
-        err(
+        err!(
             field("backend"),
             "the listener has no fallback: set backend, redirect or default_response".to_owned(),
             "backend = \"api\" (or [listener.web.redirect] location = \"https://$host$request_uri\", or [listener.web.default_response] status = 404)".to_owned(),
             &section,
-        );
+        codes::E_FALLBACK);
     }
     if listener.backend.is_some() && listener.redirect.is_some() {
-        err(
+        err!(
             field("redirect"),
             "`backend` and `redirect` are mutually exclusive: set only one fallback".to_owned(),
             "redirect = { location = \"https://$host$request_uri\" } (remove `backend`)".to_owned(),
             &section,
+            codes::E_FALLBACK
         );
     }
     if listener.redirect.is_some() && listener.default_response.is_some() {
-        err(
+        err!(
             field("default_response"),
             "`redirect` and `default_response` are mutually exclusive: they are both the unmatched-request fallback".to_owned(),
             "remove one of the two".to_owned(),
             &section,
-        );
+        codes::E_FALLBACK);
     }
     if let Some(backend) = &listener.backend
         && !config.backend.contains_key(backend)
     {
-        err(
+        err!(
             field("backend"),
             format!("backend \"{backend}\" does not exist"),
             format!(
                 "backend = \"{backend}\" requires a [backend.{backend}] section with server = \"127.0.0.1:9000\""
             ),
             &section,
+            codes::E_BACKEND
         );
     }
     if let Some(redirect) = &listener.redirect {
         if listener.mode != ListenerMode::Http {
-            err(
+            err!(
                 field("redirect"),
                 "a redirect fallback needs mode = \"http\"".to_owned(),
                 "mode = \"http\"".to_owned(),
                 &section,
+                codes::E_FALLBACK
             );
         }
         if let Some(status) = redirect.status
             && !matches!(status, 301 | 302 | 303 | 307 | 308)
         {
-            err(
+            err!(
                 field("redirect.status"),
                 format!("redirect status {status} is not a redirect (301, 302, 303, 307, 308)"),
                 "status = 308".to_owned(),
                 &section,
+                codes::E_FALLBACK
             );
         }
         if let Err(cause) = validate_location(&redirect.location) {
-            err(
+            err!(
                 field("redirect.location"),
                 cause.to_string(),
                 "location = \"https://$host$request_uri\"".to_owned(),
                 &section,
+                codes::E_FALLBACK
             );
         }
     }
     if let Some(default) = &listener.default_response {
         if listener.mode != ListenerMode::Http {
-            err(
+            err!(
                 field("default_response"),
                 "a default response needs mode = \"http\"".to_owned(),
                 "mode = \"http\"".to_owned(),
                 &section,
+                codes::E_LOCAL_RESPONSE
             );
         }
         if !(200..=599).contains(&default.status) {
-            err(
+            err!(
                 field("default_response.status"),
                 format!(
                     "default_response.status = {} out of range (200-599)",
@@ -806,22 +901,24 @@ fn check_listener_endpoint(
                 ),
                 "status = 404".to_owned(),
                 &section,
+                codes::E_LOCAL_RESPONSE
             );
         }
         if let Some(content_type) = &default.content_type
             && content_type.bytes().any(|b| b < 0x20 || b == 0x7f)
         {
-            err(
+            err!(
                 field("default_response.content_type"),
                 "content_type contains control characters".to_owned(),
                 "content_type = \"text/plain\"".to_owned(),
                 &section,
+                codes::E_LOCAL_RESPONSE
             );
         }
         if let Some(body) = &default.body
             && body.len() > MAX_LOCAL_RESPONSE_BYTES
         {
-            err(
+            err!(
                 field("default_response.body"),
                 format!(
                     "default_response.body is {} bytes (maximum {MAX_LOCAL_RESPONSE_BYTES})",
@@ -829,12 +926,13 @@ fn check_listener_endpoint(
                 ),
                 "shorter body, or a backend for large payloads".to_owned(),
                 &section,
+                codes::E_LOCAL_RESPONSE
             );
         }
     }
 
     if listener.maxconn == 0 {
-        err(
+        err!(
             field("maxconn"),
             "maxconn must be at least 1".to_owned(),
             "maxconn = 1024".to_owned(),
@@ -843,7 +941,7 @@ fn check_listener_endpoint(
     }
 
     if listener.connect_timeout.is_zero() {
-        err(
+        err!(
             field("connect_timeout"),
             "connect_timeout must be greater than 0".to_owned(),
             "connect_timeout = \"5s\"".to_owned(),
@@ -852,7 +950,7 @@ fn check_listener_endpoint(
     }
 
     if listener.idle_timeout.is_zero() {
-        err(
+        err!(
             field("idle_timeout"),
             "idle_timeout must be greater than 0".to_owned(),
             "idle_timeout = \"60s\"".to_owned(),
@@ -861,7 +959,7 @@ fn check_listener_endpoint(
     }
 
     if listener.client_header_timeout.is_zero() {
-        err(
+        err!(
             field("client_header_timeout"),
             "client_header_timeout must be greater than 0".to_owned(),
             "client_header_timeout = \"5s\"".to_owned(),
@@ -870,7 +968,7 @@ fn check_listener_endpoint(
     }
 
     if listener.server_header_timeout.is_zero() {
-        err(
+        err!(
             field("server_header_timeout"),
             "server_header_timeout must be greater than 0".to_owned(),
             "server_header_timeout = \"30s\"".to_owned(),
@@ -882,7 +980,7 @@ fn check_listener_endpoint(
     // typo (`max_head_bytes = 16`, thought of as KiB) from turning into
     // an outage, and a zero-sized pipe from deadlocking every stream.
     if !(1024..=1_048_576).contains(&listener.limits.max_head_bytes) {
-        err(
+        err!(
             field("limits.max_head_bytes"),
             format!(
                 "{} is outside 1024..=1048576 bytes",
@@ -894,7 +992,7 @@ fn check_listener_endpoint(
     }
 
     if !(1..=1000).contains(&listener.limits.max_headers) {
-        err(
+        err!(
             field("limits.max_headers"),
             format!(
                 "{} is outside 1..=1000 header fields",
@@ -908,7 +1006,7 @@ fn check_listener_endpoint(
     if let Some(buffer) = listener.limits.stream_buffer_bytes
         && !(1024..=1_048_576).contains(&buffer)
     {
-        err(
+        err!(
             field("limits.stream_buffer_bytes"),
             format!("{buffer} is outside 1024..=1048576 bytes"),
             "stream_buffer_bytes = 16384 (omit for the protocol default)".to_owned(),
@@ -926,13 +1024,16 @@ fn check_listener_plugin(
     result: &mut CheckResult,
 ) {
     let mut err = |field: String, cause: String, example: String, needle: &str| {
-        result.errors.push(ConfigError {
-            file: file.to_path_buf(),
-            location: find_line(source, needle).map(|line| Location { line, column: None }),
-            field: Some(field),
+        push_semantic_error(
+            result,
+            file,
+            source,
+            field,
             cause,
             example,
-        });
+            needle,
+            codes::E_PLUGIN,
+        );
     };
     let section = format!("[listener.{name}]");
     let field = |suffix: &str| format!("listener.{name}.{suffix}");
@@ -1023,13 +1124,16 @@ fn check_listener_proxy(
     result: &mut CheckResult,
 ) {
     let mut err = |field: String, cause: String, example: String, needle: &str| {
-        result.errors.push(ConfigError {
-            file: file.to_path_buf(),
-            location: find_line(source, needle).map(|line| Location { line, column: None }),
-            field: Some(field),
+        push_semantic_error(
+            result,
+            file,
+            source,
+            field,
             cause,
             example,
-        });
+            needle,
+            codes::E_LISTENER,
+        );
     };
     let section = format!("[listener.{name}]");
     let field = |suffix: &str| format!("listener.{name}.{suffix}");
@@ -1065,13 +1169,16 @@ fn check_listener_cache(
     result: &mut CheckResult,
 ) {
     let mut err = |field: String, cause: String, example: String, needle: &str| {
-        result.errors.push(ConfigError {
-            file: file.to_path_buf(),
-            location: find_line(source, needle).map(|line| Location { line, column: None }),
-            field: Some(field),
+        push_semantic_error(
+            result,
+            file,
+            source,
+            field,
             cause,
             example,
-        });
+            needle,
+            codes::E_CACHE,
+        );
     };
     let section = format!("[listener.{name}]");
     let field = |suffix: &str| format!("listener.{name}.{suffix}");
@@ -1158,13 +1265,16 @@ fn check_listener_quic(
     result: &mut CheckResult,
 ) {
     let mut err = |field: String, cause: String, example: String, needle: &str| {
-        result.errors.push(ConfigError {
-            file: file.to_path_buf(),
-            location: find_line(source, needle).map(|line| Location { line, column: None }),
-            field: Some(field),
+        push_semantic_error(
+            result,
+            file,
+            source,
+            field,
             cause,
             example,
-        });
+            needle,
+            codes::E_QUIC,
+        );
     };
     let section = format!("[listener.{name}]");
     let field = |suffix: &str| format!("listener.{name}.{suffix}");
@@ -1223,13 +1333,16 @@ fn check_listener_alpn(
     result: &mut CheckResult,
 ) {
     let mut err = |field: String, cause: String, example: String, needle: &str| {
-        result.errors.push(ConfigError {
-            file: file.to_path_buf(),
-            location: find_line(source, needle).map(|line| Location { line, column: None }),
-            field: Some(field),
+        push_semantic_error(
+            result,
+            file,
+            source,
+            field,
             cause,
             example,
-        });
+            needle,
+            codes::E_ALPN,
+        );
     };
     let section = format!("[listener.{name}]");
     let field = |suffix: &str| format!("listener.{name}.{suffix}");
@@ -1259,13 +1372,16 @@ fn check_listener_forwarded(
     result: &mut CheckResult,
 ) {
     let mut err = |field: String, cause: String, example: String, needle: &str| {
-        result.errors.push(ConfigError {
-            file: file.to_path_buf(),
-            location: find_line(source, needle).map(|line| Location { line, column: None }),
-            field: Some(field),
+        push_semantic_error(
+            result,
+            file,
+            source,
+            field,
             cause,
             example,
-        });
+            needle,
+            codes::E_FORWARDED,
+        );
     };
     let section = format!("[listener.{name}]");
     let field = |suffix: &str| format!("listener.{name}.{suffix}");
@@ -1328,13 +1444,16 @@ fn check_listener_local_response(
     result: &mut CheckResult,
 ) {
     let mut err = |field: String, cause: String, example: String, needle: &str| {
-        result.errors.push(ConfigError {
-            file: file.to_path_buf(),
-            location: find_line(source, needle).map(|line| Location { line, column: None }),
-            field: Some(field),
+        push_semantic_error(
+            result,
+            file,
+            source,
+            field,
             cause,
             example,
-        });
+            needle,
+            codes::E_LOCAL_RESPONSE,
+        );
     };
     let section = format!("[listener.{name}]");
     let field = |suffix: &str| format!("listener.{name}.{suffix}");
@@ -1391,13 +1510,16 @@ fn check_listener_error_pages(
     result: &mut CheckResult,
 ) {
     let mut err = |field: String, cause: String, example: String, needle: &str| {
-        result.errors.push(ConfigError {
-            file: file.to_path_buf(),
-            location: find_line(source, needle).map(|line| Location { line, column: None }),
-            field: Some(field),
+        push_semantic_error(
+            result,
+            file,
+            source,
+            field,
             cause,
             example,
-        });
+            needle,
+            codes::E_ERROR_PAGES,
+        );
     };
     let section = format!("[listener.{name}]");
     let field = |suffix: &str| format!("listener.{name}.{suffix}");
@@ -1602,13 +1724,16 @@ fn check_listener_compression(
     result: &mut CheckResult,
 ) {
     let mut err = |field: String, cause: String, example: String, needle: &str| {
-        result.errors.push(ConfigError {
-            file: file.to_path_buf(),
-            location: find_line(source, needle).map(|line| Location { line, column: None }),
-            field: Some(field),
+        push_semantic_error(
+            result,
+            file,
+            source,
+            field,
             cause,
             example,
-        });
+            needle,
+            codes::E_COMPRESSION,
+        );
     };
     let section = format!("[listener.{name}]");
     let field = |suffix: &str| format!("listener.{name}.{suffix}");
@@ -1677,13 +1802,16 @@ fn check_listener_rules(
     result: &mut CheckResult,
 ) {
     let mut err = |field: String, cause: String, example: String, needle: &str| {
-        result.errors.push(ConfigError {
-            file: file.to_path_buf(),
-            location: find_line(source, needle).map(|line| Location { line, column: None }),
-            field: Some(field),
+        push_semantic_error(
+            result,
+            file,
+            source,
+            field,
             cause,
             example,
-        });
+            needle,
+            codes::E_RULE,
+        );
     };
     let section = format!("[listener.{name}]");
     let field = |suffix: &str| format!("listener.{name}.{suffix}");
@@ -1729,15 +1857,25 @@ fn check_rule_action(
     file: &Path,
     result: &mut CheckResult,
 ) {
-    let mut err = |field: String, cause: String, example: String, needle: &str| {
-        result.errors.push(ConfigError {
-            file: file.to_path_buf(),
-            location: find_line(source, needle).map(|line| Location { line, column: None }),
-            field: Some(field),
-            cause,
-            example,
-        });
-    };
+    macro_rules! err {
+        ($field:expr, $cause:expr, $example:expr, $needle:expr $(,)?) => {
+            push_semantic_error(
+                result,
+                file,
+                source,
+                $field,
+                $cause,
+                $example,
+                $needle,
+                codes::E_RULE_ACTION,
+            )
+        };
+        ($field:expr, $cause:expr, $example:expr, $needle:expr, $code:expr $(,)?) => {
+            push_semantic_error(
+                result, file, source, $field, $cause, $example, $needle, $code,
+            )
+        };
+    }
     let section = format!("[listener.{name}]");
     let rule_field = |suffix: &str| {
         if suffix.is_empty() {
@@ -1753,7 +1891,7 @@ fn check_rule_action(
         + u8::from(rule.redirect.is_some())
         + u8::from(rule.direct_response.is_some());
     if actions != 1 {
-        err(
+        err!(
             rule_field(""),
             "set exactly one of use_backend, split, redirect or direct_response"
                 .to_owned(),
@@ -1765,16 +1903,16 @@ fn check_rule_action(
     // bounded targets, no duplicates, at least one enabled.
     if let Some(targets) = &rule.split {
         if targets.len() < 2 {
-            err(
+            err!(
                 rule_field("split"),
                 "a split needs at least two targets (use use_backend for one backend)"
                     .to_owned(),
                 "split = [{ backend = \"stable\", weight = 90 }, { backend = \"canary\", weight = 10 }]".to_owned(),
                 &section,
-            );
+            codes::E_SPLIT);
         }
         if targets.len() > MAX_SPLIT_TARGETS {
-            err(
+            err!(
                 rule_field("split"),
                 format!(
                     "too many targets: {} (maximum {MAX_SPLIT_TARGETS})",
@@ -1782,20 +1920,22 @@ fn check_rule_action(
                 ),
                 format!("reduce split to {MAX_SPLIT_TARGETS} targets"),
                 &section,
+                codes::E_SPLIT
             );
         }
         let mut seen = std::collections::BTreeSet::new();
         for (j, target) in targets.iter().enumerate() {
             if !seen.insert(target.backend.as_str()) {
-                err(
+                err!(
                     rule_field(&format!("split[{j}].backend")),
                     format!("backend \"{}\" is listed twice", target.backend),
                     "each backend appears exactly once in split".to_owned(),
                     &section,
+                    codes::E_SPLIT
                 );
             }
             if !config.backend.contains_key(&target.backend) {
-                err(
+                err!(
                     rule_field(&format!("split[{j}].backend")),
                     format!("backend \"{}\" does not exist", target.backend),
                     format!(
@@ -1803,10 +1943,11 @@ fn check_rule_action(
                         target.backend, target.backend
                     ),
                     &section,
+                    codes::E_SPLIT
                 );
             }
             if target.weight > MAX_SERVER_WEIGHT {
-                err(
+                err!(
                     rule_field(&format!("split[{j}].weight")),
                     format!(
                         "weight = {} out of range (0..={MAX_SERVER_WEIGHT})",
@@ -1814,31 +1955,34 @@ fn check_rule_action(
                     ),
                     "weight = 10 (0 = target disabled)".to_owned(),
                     &section,
+                    codes::E_SPLIT
                 );
             }
         }
         if !targets.iter().any(|target| target.weight > 0) {
-            err(
+            err!(
                 rule_field("split"),
                 "every target has weight = 0 (no request would ever be routed)".to_owned(),
                 "give at least one target a weight above 0".to_owned(),
                 &section,
+                codes::E_SPLIT
             );
         }
     }
     if let Some(backend) = &rule.use_backend
         && !config.backend.contains_key(backend)
     {
-        err(
+        err!(
             rule_field("use_backend"),
             format!("backend \"{backend}\" does not exist"),
             format!("use_backend = \"{backend}\" requires a [backend.{backend}] section"),
             &section,
+            codes::E_BACKEND
         );
     } // `rewrite` modifies a forwarding action only.
     if let Some(rewrite) = &rule.rewrite {
         if !rule.forwards() {
-            err(
+            err!(
                 rule_field("rewrite"),
                 "rewrite only applies to forwarding rules (use_backend or split)".to_owned(),
                 "use_backend = \"api\" + [listener.LISTENER.rules.rewrite] (or use redirect)"
@@ -1851,7 +1995,7 @@ fn check_rule_action(
             && rewrite.path_regex_replace.is_none()
             && rewrite.host_rewrite.is_none()
         {
-            err(
+            err!(
                 rule_field("rewrite"),
                 "rewrite sets no field".to_owned(),
                 "path_prefix_rewrite = \"/v2\", path_replace = \"/v2\" or host_rewrite = \"internal\""
@@ -1860,7 +2004,7 @@ fn check_rule_action(
             );
         }
         if rewrite.path_regex_replace.is_some() && rule.path_regex.is_none() {
-            err(
+            err!(
                 rule_field("rewrite.path_regex_replace"),
                 "path_regex_replace needs the rule's path_regex".to_owned(),
                 "path_regex = \"/api(/|$)(.*)\" plus rewrite.path_regex_replace = \"/$2\""
@@ -1873,7 +2017,7 @@ fn check_rule_action(
             + usize::from(rewrite.path_regex_replace.is_some())
             + usize::from(rewrite.host_rewrite.is_some());
         if set_fields > 1 {
-            err(
+            err!(
                 rule_field("rewrite"),
                 "set exactly one rewrite action".to_owned(),
                 "path_prefix_rewrite, path_replace, path_regex_replace or host_rewrite".to_owned(),
@@ -1886,7 +2030,7 @@ fn check_rule_action(
                     .bytes()
                     .any(|b| b <= 0x20 || b == 0x7f || b == b'?' || b == b'#'))
         {
-            err(
+            err!(
                 rule_field("rewrite.path_replace"),
                 "not a valid path".to_owned(),
                 "path_replace = \"/v2\" (starts with /; no spaces, ? or #)".to_owned(),
@@ -1895,7 +2039,7 @@ fn check_rule_action(
         }
         if let Some(prefix) = &rewrite.path_prefix_rewrite {
             if rule.path_prefix.is_none() {
-                err(
+                err!(
                     rule_field("rewrite.path_prefix_rewrite"),
                     "path_prefix_rewrite needs the rule's path_prefix to replace".to_owned(),
                     "path_prefix = \"/api\" plus path_prefix_rewrite = \"/v2\"".to_owned(),
@@ -1907,7 +2051,7 @@ fn check_rule_action(
                     .bytes()
                     .any(|b| b <= 0x20 || b == 0x7f || b == b'?' || b == b'#')
             {
-                err(
+                err!(
                     rule_field("rewrite.path_prefix_rewrite"),
                     "not a valid path prefix".to_owned(),
                     "path_prefix_rewrite = \"/v2\" (starts with /; no spaces, ? or #)".to_owned(),
@@ -1918,7 +2062,7 @@ fn check_rule_action(
         if let Some(host) = &rewrite.host_rewrite
             && (host.is_empty() || host.bytes().any(|b| b <= 0x20 || b == 0x7f))
         {
-            err(
+            err!(
                 rule_field("rewrite.host_rewrite"),
                 "not a valid host value".to_owned(),
                 "host_rewrite = \"internal.svc\" (no spaces or control characters)".to_owned(),
@@ -1939,13 +2083,16 @@ fn check_rule_hash_and_mirror(
     result: &mut CheckResult,
 ) {
     let mut err = |field: String, cause: String, example: String, needle: &str| {
-        result.errors.push(ConfigError {
-            file: file.to_path_buf(),
-            location: find_line(source, needle).map(|line| Location { line, column: None }),
-            field: Some(field),
+        push_semantic_error(
+            result,
+            file,
+            source,
+            field,
             cause,
             example,
-        });
+            needle,
+            codes::E_RULE,
+        );
     };
     let section = format!("[listener.{name}]");
     let rule_field = |suffix: &str| {
@@ -2034,13 +2181,16 @@ fn check_rule_headers(
     result: &mut CheckResult,
 ) {
     let mut err = |field: String, cause: String, example: String, needle: &str| {
-        result.errors.push(ConfigError {
-            file: file.to_path_buf(),
-            location: find_line(source, needle).map(|line| Location { line, column: None }),
-            field: Some(field),
+        push_semantic_error(
+            result,
+            file,
+            source,
+            field,
             cause,
             example,
-        });
+            needle,
+            codes::E_RULE_HEADERS,
+        );
     };
     let section = format!("[listener.{name}]");
     let rule_field = |suffix: &str| {
@@ -2179,13 +2329,16 @@ fn check_rule_rate_and_auth(
     result: &mut CheckResult,
 ) {
     let mut err = |field: String, cause: String, example: String, needle: &str| {
-        result.errors.push(ConfigError {
-            file: file.to_path_buf(),
-            location: find_line(source, needle).map(|line| Location { line, column: None }),
-            field: Some(field),
+        push_semantic_error(
+            result,
+            file,
+            source,
+            field,
             cause,
             example,
-        });
+            needle,
+            codes::E_RULE_AUTH,
+        );
     };
     let section = format!("[listener.{name}]");
     let rule_field = |suffix: &str| {
@@ -2307,15 +2460,25 @@ fn check_rule_terminal(
     file: &Path,
     result: &mut CheckResult,
 ) {
-    let mut err = |field: String, cause: String, example: String, needle: &str| {
-        result.errors.push(ConfigError {
-            file: file.to_path_buf(),
-            location: find_line(source, needle).map(|line| Location { line, column: None }),
-            field: Some(field),
-            cause,
-            example,
-        });
-    };
+    macro_rules! err {
+        ($field:expr, $cause:expr, $example:expr, $needle:expr $(,)?) => {
+            push_semantic_error(
+                result,
+                file,
+                source,
+                $field,
+                $cause,
+                $example,
+                $needle,
+                codes::E_RULE_TERMINAL,
+            )
+        };
+        ($field:expr, $cause:expr, $example:expr, $needle:expr, $code:expr $(,)?) => {
+            push_semantic_error(
+                result, file, source, $field, $cause, $example, $needle, $code,
+            )
+        };
+    }
     let section = format!("[listener.{name}]");
     let rule_field = |suffix: &str| {
         if suffix.is_empty() {
@@ -2329,7 +2492,7 @@ fn check_rule_terminal(
         if let Some(status) = redirect.status
             && !matches!(status, 301 | 302 | 303 | 307 | 308)
         {
-            err(
+            err!(
                 rule_field("redirect.status"),
                 format!("redirect status {status} is not a redirect (301, 302, 303, 307, 308)"),
                 "status = 308".to_owned(),
@@ -2337,7 +2500,7 @@ fn check_rule_terminal(
             );
         }
         if let Err(cause) = validate_location(&redirect.location) {
-            err(
+            err!(
                 rule_field("redirect.location"),
                 cause.to_string(),
                 "location = \"https://$host$request_uri\"".to_owned(),
@@ -2347,7 +2510,7 @@ fn check_rule_terminal(
     }
     if let Some(direct) = &rule.direct_response {
         if !(200..=599).contains(&direct.status) {
-            err(
+            err!(
                 rule_field("direct_response.status"),
                 format!(
                     "direct_response.status = {} out of range (200-599)",
@@ -2360,7 +2523,7 @@ fn check_rule_terminal(
         if let Some(content_type) = &direct.content_type
             && content_type.bytes().any(|b| b < 0x20 || b == 0x7f)
         {
-            err(
+            err!(
                 rule_field("direct_response.content_type"),
                 "content_type contains control characters".to_owned(),
                 "content_type = \"text/plain\"".to_owned(),
@@ -2370,7 +2533,7 @@ fn check_rule_terminal(
         if let Some(body) = &direct.body
             && body.len() > MAX_LOCAL_RESPONSE_BYTES
         {
-            err(
+            err!(
                 rule_field("direct_response.body"),
                 format!(
                     "direct_response.body is {} bytes (maximum {MAX_LOCAL_RESPONSE_BYTES})",
@@ -2386,7 +2549,7 @@ fn check_rule_terminal(
     if let Some(map) = &rule.map
         && !config.maps.contains_key(&map.name)
     {
-        err(
+        err!(
             rule_field("map.name"),
             format!("map \"{}\" does not exist", map.name),
             format!(
@@ -2394,6 +2557,7 @@ fn check_rule_terminal(
                 map.name, map.name
             ),
             &section,
+            codes::E_MAP
         );
     }
     let spec = match rule.to_spec(i) {
@@ -2404,7 +2568,7 @@ fn check_rule_terminal(
             } else {
                 cause.example
             };
-            err(
+            err!(
                 rule_field(cause.field.as_deref().unwrap_or("")),
                 cause.cause,
                 example,
@@ -2421,7 +2585,7 @@ fn check_rule_terminal(
         } else {
             cause.example
         };
-        err(
+        err!(
             rule_field(cause.field.as_deref().unwrap_or("")),
             cause.cause,
             example,
@@ -2448,17 +2612,369 @@ fn check_listener_warnings(name: &str, listener: &ListenerConfig, result: &mut C
     }
 }
 
+/// Warnings that depend on the rule order and on split weights (D-03).
+///
+/// `first match wins`: a rule whose predicate is implied by an earlier rule
+/// can never win, so the warning names both rules and their source lines.
+/// Only a proven implication is reported (see [`rule_implies`]); conditions
+/// that overlap without one containing the other stay silent.
+fn check_rule_shadowing(
+    name: &str,
+    listener: &ListenerConfig,
+    source_map: &SourceMap,
+    file: &Path,
+    result: &mut CheckResult,
+) {
+    for (later_index, later) in listener.rules.iter().enumerate() {
+        if let Some(earlier_index) = listener.rules[..later_index]
+            .iter()
+            .position(|earlier| rule_implies(earlier, later))
+        {
+            let earlier = &listener.rules[earlier_index];
+            let later_name = rule_display_name(later, later_index);
+            let earlier_name = rule_display_name(earlier, earlier_index);
+            result.warnings.push(format!(
+                "listener \"{name}\": rule \"{later_name}\" ({}) is unreachable — shadowed by earlier rule \"{earlier_name}\" ({}): every request it can match also matches the earlier rule (first match wins)",
+                rule_at(file, rule_location(source_map, name, later_index).as_ref()),
+                rule_at(file, rule_location(source_map, name, earlier_index).as_ref()),
+            ));
+        }
+    }
+    for (index, rule) in listener.rules.iter().enumerate() {
+        let Some(targets) = &rule.split else {
+            continue;
+        };
+        // An all-zero split is already an error; warn only about a target
+        // left disabled in a split that still routes traffic.
+        if !targets.iter().any(|target| target.weight > 0) {
+            continue;
+        }
+        for target in targets.iter().filter(|target| target.weight == 0) {
+            let rule_name = rule_display_name(rule, index);
+            result.warnings.push(format!(
+                "listener \"{name}\": rule \"{rule_name}\" ({}) split target \"{}\" has weight = 0: it is disabled and receives no traffic; raise its weight above 0 to enable it, or remove the target",
+                rule_at(file, rule_location(source_map, name, index).as_ref()),
+                target.backend,
+            ));
+        }
+    }
+}
+
+/// `name` of a rule, or the documented default `rule-N`.
+fn rule_display_name(rule: &RuleConfig, index: usize) -> String {
+    rule.name.clone().unwrap_or_else(|| format!("rule-{index}"))
+}
+
+/// Source position of rule `index`: its `[[listener.<name>.rules]]` header
+/// (or the `rules` key for an inline array), falling back to the listener.
+fn rule_location(source_map: &SourceMap, listener: &str, index: usize) -> Option<Location> {
+    if let Some(location) = source_map.rules(listener).get(index).cloned().flatten() {
+        return Some(location);
+    }
+    source_map
+        .locate(&format!("listener.{listener}.rules"))
+        .or_else(|| source_map.listener(listener))
+}
+
+/// `file:line` for a warning, or a named placeholder when the line is unknown.
+fn rule_at(file: &Path, location: Option<&Location>) -> String {
+    match location {
+        Some(location) => format!("{}:{}", file.display(), location.line),
+        None => format!("{} (line unknown)", file.display()),
+    }
+}
+
+/// ASCII-only case-insensitive prefix check (same result as lowercasing
+/// both sides, which is what the compiled host patterns do).
+fn starts_with_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
+    haystack.len() >= needle.len()
+        && haystack.as_bytes()[..needle.len()].eq_ignore_ascii_case(needle.as_bytes())
+}
+
+/// Host condition of a rule (`Any` matches every host).
+#[derive(Clone, Copy)]
+enum HostCondition<'a> {
+    Any,
+    Exact(&'a str),
+    Prefix(&'a str),
+    Regex(&'a str),
+    Invalid,
+}
+
+fn host_condition(rule: &RuleConfig) -> HostCondition<'_> {
+    match (&rule.host, &rule.host_prefix, &rule.host_regex) {
+        (None, None, None) => HostCondition::Any,
+        (Some(host), None, None) => HostCondition::Exact(host),
+        (None, Some(prefix), None) => HostCondition::Prefix(prefix),
+        (None, None, Some(regex)) => HostCondition::Regex(regex),
+        _ => HostCondition::Invalid,
+    }
+}
+
+/// True when every host matching `later` also matches `earlier`.
+fn host_implied(earlier: HostCondition<'_>, later: HostCondition<'_>) -> bool {
+    use HostCondition as H;
+    match (earlier, later) {
+        (H::Invalid, _) | (_, H::Invalid) => false,
+        (H::Any, _) => true,
+        (H::Exact(want), H::Exact(got)) => want.eq_ignore_ascii_case(got),
+        (H::Prefix(prefix), H::Exact(host)) => starts_with_ignore_ascii_case(host, prefix),
+        (H::Prefix(prefix), H::Prefix(got)) => starts_with_ignore_ascii_case(got, prefix),
+        // Host regexes run over the lowercased host (Q8).
+        (H::Regex(regex), H::Exact(host)) => RegexMatcher::parse(regex)
+            .is_ok_and(|matcher| matcher.is_match(&host.to_ascii_lowercase())),
+        (H::Regex(want), H::Regex(got)) => want == got,
+        _ => false,
+    }
+}
+
+/// Path condition of a rule (`Any` matches every path).
+#[derive(Clone, Copy)]
+enum PathCondition<'a> {
+    Any,
+    Exact(&'a str),
+    Prefix(&'a str),
+    Regex(&'a str),
+    Invalid,
+}
+
+fn path_condition(rule: &RuleConfig) -> PathCondition<'_> {
+    match (&rule.path, &rule.path_prefix, &rule.path_regex) {
+        (None, None, None) => PathCondition::Any,
+        (Some(path), None, None) => PathCondition::Exact(path),
+        (None, Some(prefix), None) => PathCondition::Prefix(prefix),
+        (None, None, Some(regex)) => PathCondition::Regex(regex),
+        _ => PathCondition::Invalid,
+    }
+}
+
+/// True when every path matching `later` also matches `earlier`.
+fn path_implied(earlier: PathCondition<'_>, later: PathCondition<'_>) -> bool {
+    use PathCondition as P;
+    match (earlier, later) {
+        (P::Invalid, _) | (_, P::Invalid) => false,
+        (P::Any, _) => true,
+        (P::Exact(want), P::Exact(got)) | (P::Regex(want), P::Regex(got)) => want == got,
+        (P::Prefix(prefix), P::Exact(path)) => path.starts_with(prefix),
+        (P::Prefix(prefix), P::Prefix(got)) => got.starts_with(prefix),
+        (P::Regex(regex), P::Exact(path)) => {
+            RegexMatcher::parse(regex).is_ok_and(|matcher| matcher.is_match(path))
+        }
+        _ => false,
+    }
+}
+
+/// True when every path `later` can match also survives `earlier`'s
+/// `not_path_prefix` exclusions.
+fn not_path_prefix_implied(earlier: &RuleConfig, later: &RuleConfig) -> bool {
+    let later_path = path_condition(later);
+    earlier.not_path_prefix.iter().all(|excluded| {
+        // `later` itself removes every path with this prefix.
+        if later
+            .not_path_prefix
+            .iter()
+            .any(|own| excluded.starts_with(own.as_str()))
+        {
+            return true;
+        }
+        match later_path {
+            PathCondition::Any | PathCondition::Invalid | PathCondition::Regex(_) => false,
+            PathCondition::Exact(path) => !path.starts_with(excluded.as_str()),
+            PathCondition::Prefix(prefix) => {
+                !prefix.starts_with(excluded.as_str()) && !excluded.starts_with(prefix)
+            }
+        }
+    })
+}
+
+fn methods_implied(earlier: &RuleConfig, later: &RuleConfig) -> bool {
+    if earlier.methods.is_empty() {
+        return true;
+    }
+    if later.methods.is_empty() {
+        return false;
+    }
+    later
+        .methods
+        .iter()
+        .all(|method| earlier.methods.contains(method))
+}
+
+/// One header or cookie value condition.
+#[derive(Clone, Copy)]
+enum ValueCondition<'a> {
+    Present,
+    Exact(&'a str),
+    Regex(&'a str),
+    Invalid,
+}
+
+fn header_condition(condition: &HeaderConditionConfig) -> ValueCondition<'_> {
+    match (&condition.exact, &condition.regex, condition.present) {
+        (Some(exact), None, false) => ValueCondition::Exact(exact),
+        (None, Some(regex), false) => ValueCondition::Regex(regex),
+        (None, None, true) => ValueCondition::Present,
+        _ => ValueCondition::Invalid,
+    }
+}
+
+fn cookie_condition(condition: &CookieConditionConfig) -> ValueCondition<'_> {
+    match (&condition.exact, &condition.regex, condition.present) {
+        (Some(exact), None, false) => ValueCondition::Exact(exact),
+        (None, Some(regex), false) => ValueCondition::Regex(regex),
+        (None, None, true) => ValueCondition::Present,
+        _ => ValueCondition::Invalid,
+    }
+}
+
+/// True when every value satisfying `later` also satisfies `earlier`.
+fn value_implied(earlier: ValueCondition<'_>, later: ValueCondition<'_>) -> bool {
+    use ValueCondition as V;
+    match (earlier, later) {
+        (V::Invalid, _) | (_, V::Invalid) => false,
+        (V::Present, _) => true,
+        (V::Exact(want), V::Exact(got)) | (V::Regex(want), V::Regex(got)) => want == got,
+        (V::Regex(regex), V::Exact(value)) => {
+            RegexMatcher::parse(regex).is_ok_and(|matcher| matcher.is_match(value))
+        }
+        _ => false,
+    }
+}
+
+fn headers_implied(earlier: &[HeaderConditionConfig], later: &[HeaderConditionConfig]) -> bool {
+    earlier.iter().all(|want| {
+        later.iter().any(|got| {
+            want.name.eq_ignore_ascii_case(&got.name)
+                && value_implied(header_condition(want), header_condition(got))
+        })
+    })
+}
+
+fn cookies_implied(earlier: &[CookieConditionConfig], later: &[CookieConditionConfig]) -> bool {
+    earlier.iter().all(|want| {
+        later.iter().any(|got| {
+            want.name.eq_ignore_ascii_case(&got.name)
+                && value_implied(cookie_condition(want), cookie_condition(got))
+        })
+    })
+}
+
+/// Start and end addresses of one CIDR entry, or `None` when it does not
+/// parse (the compiler already reports that error).
+fn cidr_bounds(entry: &str) -> Option<(IpAddr, IpAddr)> {
+    let (address, prefix) = match entry.split_once('/') {
+        Some((address, prefix)) => (
+            address.trim().parse::<IpAddr>().ok()?,
+            Some(prefix.trim().parse::<u8>().ok()?),
+        ),
+        None => (entry.trim().parse::<IpAddr>().ok()?, None),
+    };
+    match address {
+        IpAddr::V4(v4) => {
+            let prefix = prefix.unwrap_or(32);
+            if prefix > 32 {
+                return None;
+            }
+            let host_bits = u32::from(32 - prefix);
+            let mask = u32::MAX.checked_shl(host_bits).unwrap_or(0);
+            let network = u32::from(v4) & mask;
+            Some((
+                IpAddr::V4(Ipv4Addr::from(network)),
+                IpAddr::V4(Ipv4Addr::from(network | !mask)),
+            ))
+        }
+        IpAddr::V6(v6) => {
+            let prefix = prefix.unwrap_or(128);
+            if prefix > 128 {
+                return None;
+            }
+            let host_bits = u32::from(128 - prefix);
+            let mask = u128::MAX.checked_shl(host_bits).unwrap_or(0);
+            let network = u128::from(v6) & mask;
+            Some((
+                IpAddr::V6(std::net::Ipv6Addr::from(network)),
+                IpAddr::V6(std::net::Ipv6Addr::from(network | !mask)),
+            ))
+        }
+    }
+}
+
+fn ip_implied(earlier: &RuleConfig, later: &RuleConfig) -> bool {
+    if earlier.ip.is_empty() {
+        return true;
+    }
+    if later.ip.is_empty() {
+        return false;
+    }
+    let Ok(allowed) = IpAllowlist::parse(&earlier.ip) else {
+        return false;
+    };
+    later.ip.iter().all(|entry| match cidr_bounds(entry) {
+        Some((low, high)) => allowed.contains(low) && allowed.contains(high),
+        None => false,
+    })
+}
+
+/// The lookup-key source of a map condition, normalized for comparison.
+fn map_key_source(condition: &MapConditionConfig) -> Option<(String, Option<String>)> {
+    match (&condition.key, &condition.header) {
+        (Some(key), None) => Some((key.clone(), None)),
+        (None, Some(header)) => Some((String::new(), Some(header.to_ascii_lowercase()))),
+        _ => None,
+    }
+}
+
+fn map_implied(earlier: &RuleConfig, later: &RuleConfig) -> bool {
+    let Some(want) = &earlier.map else {
+        return true;
+    };
+    let Some(got) = &later.map else {
+        return false;
+    };
+    if want.name != got.name {
+        return false;
+    }
+    match (map_key_source(want), map_key_source(got)) {
+        (Some(want_key), Some(got_key)) if want_key == got_key => {}
+        _ => return false,
+    }
+    match (&want.equals, &got.equals) {
+        (None, _) => true,
+        (Some(want), Some(got)) => want == got,
+        (Some(_), None) => false,
+    }
+}
+
+/// True when every request `later` can match also matches `earlier`: a
+/// conservative implication over the compiled rule conditions. `false` means
+/// "not proven", never "disjoint".
+fn rule_implies(earlier: &RuleConfig, later: &RuleConfig) -> bool {
+    host_implied(host_condition(earlier), host_condition(later))
+        && path_implied(path_condition(earlier), path_condition(later))
+        && not_path_prefix_implied(earlier, later)
+        && methods_implied(earlier, later)
+        && headers_implied(&earlier.headers, &later.headers)
+        && cookies_implied(&earlier.cookies, &later.cookies)
+        && ip_implied(earlier, later)
+        && map_implied(earlier, later)
+}
+
 #[allow(clippy::too_many_lines)]
 fn check_backends(config: &Config, source: &str, file: &Path, result: &mut CheckResult) {
-    let mut err = |field: String, cause: String, example: String, needle: &str| {
-        result.errors.push(ConfigError {
-            file: file.to_path_buf(),
-            location: find_line(source, needle).map(|line| Location { line, column: None }),
-            field: Some(field),
-            cause,
-            example,
-        });
-    };
+    macro_rules! err {
+        ($field:expr, $cause:expr, $example:expr, $needle:expr $(,)?) => {
+            push_semantic_error(
+                result,
+                file,
+                source,
+                $field,
+                $cause,
+                $example,
+                $needle,
+                codes::E_BACKEND,
+            )
+        };
+    }
     let mut kx_errors: Vec<ConfigError> = Vec::new();
     for (name, backend) in &config.backend {
         let section = format!("[backend.{name}]");
@@ -2466,7 +2982,7 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
         // Session affinity (B-H8/B-N13/B-I8).
         if let Some(affinity) = &backend.affinity {
             if affinity.mode != "cookie" && affinity.mode != "source" {
-                err(
+                err!(
                     field("affinity.mode"),
                     "mode must be \"cookie\" or \"source\"".to_owned(),
                     "mode = \"cookie\"".to_owned(),
@@ -2479,7 +2995,7 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
                         .bytes()
                         .any(|b| b <= 0x20 || b == 0x7f || b == b';' || b == b'='))
             {
-                err(
+                err!(
                     field("affinity.cookie"),
                     "not a valid cookie name".to_owned(),
                     "cookie = \"eqproxy_affinity\"".to_owned(),
@@ -2489,13 +3005,13 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
         }
 
         match (&backend.server, &backend.servers) {
-            (None, None) => err(
+            (None, None) => err!(
                 field("server"),
                 "the backend defines no servers".to_owned(),
                 "server = \"127.0.0.1:9000\" (one server) or servers = [{ addr = \"127.0.0.1:9000\", weight = 1 }]".to_owned(),
                 &section,
             ),
-            (Some(_), Some(_)) => err(
+            (Some(_), Some(_)) => err!(
                 field("servers"),
                 "`server` and `servers` are mutually exclusive: define only one".to_owned(),
                 "servers = [{ addr = \"127.0.0.1:9000\", weight = 1 }] (remove `server`)".to_owned(),
@@ -2507,7 +3023,7 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
         if let Some(servers) = &backend.servers
             && servers.is_empty()
         {
-            err(
+            err!(
                 field("servers"),
                 "`servers` is empty: the backend would have no destination".to_owned(),
                 "servers = [{ addr = \"127.0.0.1:9000\", weight = 1 }]".to_owned(),
@@ -2527,7 +3043,7 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
             };
             let target = crate::schema::parse_server_target(addr);
             if let Err(why) = &target {
-                err(
+                err!(
                     field(&suffix),
                     format!("{why} (expected IP:PORT, HOSTNAME:PORT or unix:/absolute/path)"),
                     "addr = \"127.0.0.1:9000\" (or \"api.internal:9000\", or \"unix:/run/app.sock\")"
@@ -2540,7 +3056,7 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
             // so the three knobs that need one cannot be silently ignored.
             if is_unix {
                 if backend.proxy_protocol != crate::schema::ProxyProtocolMode::None {
-                    err(
+                    err!(
                         field("proxy_protocol"),
                         "proxy_protocol cannot be sent to a Unix socket backend: there is no peer address to announce"
                             .to_owned(),
@@ -2549,7 +3065,7 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
                     );
                 }
                 if backend.tls.is_some() {
-                    err(
+                    err!(
                         field("tls"),
                         "TLS does not apply to a Unix socket backend: the connection never leaves the host"
                             .to_owned(),
@@ -2558,7 +3074,7 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
                     );
                 }
                 if entry.source.is_some() {
-                    err(
+                    err!(
                         field(&format!("servers[{idx}].source")),
                         "source binds a TCP socket and cannot apply to a Unix target".to_owned(),
                         "drop `source` from this server, or use a TCP `addr`".to_owned(),
@@ -2569,7 +3085,7 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
             if let Some(source) = entry.source
                 && source.parse::<std::net::IpAddr>().is_err()
             {
-                err(
+                err!(
                     field(&format!("servers[{idx}].source")),
                     format!(
                         "source = \"{source}\" is not an IP address (hostnames are not resolved here)"
@@ -2579,7 +3095,7 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
                 );
             }
             if weight > MAX_SERVER_WEIGHT {
-                err(
+                err!(
                     field(&format!("servers[{idx}].weight")),
                     format!("weight = {weight} out of range (maximum {MAX_SERVER_WEIGHT})"),
                     "weight = 1 (range 0..=256; 0 = drained)".to_owned(),
@@ -2587,7 +3103,7 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
                 );
             }
             if entry.maxconn > MAX_SERVER_MAXCONN {
-                err(
+                err!(
                     field(&format!("servers[{idx}].maxconn")),
                     format!(
                         "maxconn = {} out of range (maximum {MAX_SERVER_MAXCONN})",
@@ -2599,7 +3115,7 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
                 );
             }
             if entry.maxconn > 0 && weight == 0 {
-                err(
+                err!(
                     field(&format!("servers[{idx}].maxconn")),
                     "maxconn on a drained server (weight = 0) can never be reached: the slot is never selected"
                         .to_owned(),
@@ -2608,7 +3124,7 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
                 );
             }
             if entry.priority > MAX_SERVER_PRIORITY {
-                err(
+                err!(
                     field(&format!("servers[{idx}].priority")),
                     format!(
                         "priority = {} out of range (maximum {MAX_SERVER_PRIORITY})",
@@ -2619,7 +3135,7 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
                 );
             }
             if entry.priority > 0 && !entry.backup {
-                err(
+                err!(
                     field(&format!("servers[{idx}].priority")),
                     "priority is only meaningful on a backup server, and this slot is not `backup`"
                         .to_owned(),
@@ -2637,7 +3153,7 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
                 _ => addr.to_ascii_lowercase(),
             };
             if !seen_addrs.insert(duplicate_key) {
-                err(
+                err!(
                     field(&suffix),
                     format!("duplicate server: \"{addr}\" appears more than once"),
                     "each `addr` must be unique within the backend".to_owned(),
@@ -2654,7 +3170,7 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
         // to balance would be exactly that.
         if backend.all_backups {
             if let Some(idx) = entries.iter().position(|entry| entry.priority > 0) {
-                err(
+                err!(
                     field(&format!("servers[{idx}].priority")),
                     "all_backups = true balances every backup at once: no failover ladder is left for `priority` to order".to_owned(),
                     "drop `priority` (keep it only when one backup serves at a time)".to_owned(),
@@ -2662,7 +3178,7 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
                 );
             }
             if !entries.iter().any(|entry| entry.backup) {
-                err(
+                err!(
                     field("all_backups"),
                     "all_backups = true has no `backup = true` server to balance".to_owned(),
                     "mark the pool members `backup = true`, or drop `all_backups`".to_owned(),
@@ -2674,7 +3190,7 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
         // Slow start (B14): bounded like HAProxy `slowstart` (0 = off,
         // maximum 1h). A silent unbounded ramp would be a footgun.
         if backend.slow_start > std::time::Duration::from_secs(3600) {
-            err(
+            err!(
                 field("slow_start"),
                 format!(
                     "slow_start = \"{:?}\" out of range (maximum 1h)",
@@ -2688,7 +3204,7 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
         // Re-resolution (B-H13/B-N18/B-E15): bounded. "0s" = resolve
         // once at startup (no periodic re-resolution).
         if backend.resolve_interval > std::time::Duration::from_hours(24) {
-            err(
+            err!(
                 field("resolve_interval"),
                 format!(
                     "resolve_interval = \"{:?}\" out of range (maximum 24h)",
@@ -2701,7 +3217,7 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
 
         if let Some(hc) = &backend.health_check {
             if hc.interval.is_zero() {
-                err(
+                err!(
                     field("health_check.interval"),
                     "health_check.interval must be greater than 0".to_owned(),
                     "interval = \"2s\"".to_owned(),
@@ -2709,7 +3225,7 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
                 );
             }
             if hc.timeout.is_zero() {
-                err(
+                err!(
                     field("health_check.timeout"),
                     "health_check.timeout must be greater than 0".to_owned(),
                     "timeout = \"1s\"".to_owned(),
@@ -2717,7 +3233,7 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
                 );
             }
             if hc.fall == 0 {
-                err(
+                err!(
                     field("health_check.fall"),
                     "health_check.fall must be at least 1".to_owned(),
                     "fall = 3".to_owned(),
@@ -2725,7 +3241,7 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
                 );
             }
             if hc.rise == 0 {
-                err(
+                err!(
                     field("health_check.rise"),
                     "health_check.rise must be at least 1".to_owned(),
                     "rise = 2".to_owned(),
@@ -2735,7 +3251,7 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
 
             if hc.kind == HealthCheckKind::Https {
                 if backend.tls.is_none() {
-                    err(
+                    err!(
                         field("health_check.type"),
                         "type = \"https\" needs [backend.<name>.tls]: the check uses that TLS configuration (CA, SNI, key-exchange policy and client certificate)"
                             .to_owned(),
@@ -2748,7 +3264,7 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
                     if let Ok(crate::schema::ServerTarget::Unix(_)) =
                         crate::schema::parse_server_target(entry.addr)
                     {
-                        err(
+                        err!(
                             field("health_check.type"),
                             "type = \"https\" cannot probe a Unix-domain socket: TLS needs an IP or hostname"
                                 .to_owned(),
@@ -2760,7 +3276,7 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
             }
             if hc.kind == HealthCheckKind::Http || hc.kind == HealthCheckKind::Https {
                 if let Err(cause) = StatusExpectation::parse(&hc.expect_status) {
-                    err(
+                    err!(
                         field("health_check.expect_status"),
                         cause,
                         "expect_status = \"200-299\"".to_owned(),
@@ -2770,7 +3286,7 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
                 if let Some(rstring) = &hc.expect_rstring
                     && let Err(cause) = RegexMatcher::parse(rstring)
                 {
-                    err(
+                    err!(
                         field("health_check.expect_rstring"),
                         cause,
                         "expect_rstring = \"^ok$\"".to_owned(),
@@ -2778,7 +3294,7 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
                     );
                 }
                 if !hc.http_path.starts_with('/') {
-                    err(
+                    err!(
                         field("health_check.http_path"),
                         format!(
                             "http_path = \"{}\" must start with '/' (rule: origin-form path)",
@@ -2792,7 +3308,7 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
         }
 
         if backend.maxqueue > MAX_QUEUE {
-            err(
+            err!(
                 field("maxqueue"),
                 format!(
                     "maxqueue = {} exceeds the budget (rule: 0..={MAX_QUEUE})",
@@ -2803,7 +3319,7 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
             );
         }
         if backend.maxqueue > 0 && backend.timeout_queue.is_zero() {
-            err(
+            err!(
                 field("timeout_queue"),
                 "timeout_queue must be greater than 0 when maxqueue > 0".to_owned(),
                 "timeout_queue = \"5s\"".to_owned(),
@@ -2811,7 +3327,7 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
             );
         }
         if backend.retries > MAX_RETRIES {
-            err(
+            err!(
                 field("retries"),
                 format!(
                     "retries = {} exceeds the maximum (rule: 0..={MAX_RETRIES})",
@@ -2829,7 +3345,7 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
 
         if let Some(tls) = &backend.tls {
             for (cause, example) in alpn_problems(&tls.alpn) {
-                err(field("tls.alpn"), cause, example, &section);
+                err!(field("tls.alpn"), cause, example, &section);
             }
             // Post-quantum key-exchange policy offered to the backend
             // (`backend.*.tls.pqc`/`groups`): same names and coherence rules
@@ -2847,14 +3363,14 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
             // either one alone is a configuration error, never a silent
             // half-identity.
             match (&tls.client_cert, &tls.client_key) {
-                (Some(_), None) => err(
+                (Some(_), None) => err!(
                     field("tls.client_cert"),
                     "client_cert needs client_key: both PEMs are required to present a client certificate"
                         .to_owned(),
                     "client_key = \"certs/client.key\"".to_owned(),
                     &section,
                 ),
-                (None, Some(_)) => err(
+                (None, Some(_)) => err!(
                     field("tls.client_key"),
                     "client_key needs client_cert: both PEMs are required to present a client certificate"
                         .to_owned(),
@@ -2873,24 +3389,39 @@ fn check_backends(config: &Config, source: &str, file: &Path, result: &mut Check
             }
         }
     }
-    drop(err);
     result.errors.extend(kx_errors);
 }
 
+#[allow(clippy::too_many_lines)]
 fn check_listener_tls(config: &Config, source: &str, file: &Path, result: &mut CheckResult) {
-    let mut err = |field: String, cause: String, example: String, needle: &str| {
-        result.errors.push(ConfigError {
-            file: file.to_path_buf(),
-            location: find_line(source, needle).map(|line| Location { line, column: None }),
-            field: Some(field),
-            cause,
-            example,
-        });
-    };
+    macro_rules! err {
+        ($field:expr, $cause:expr, $example:expr, $needle:expr $(,)?) => {
+            push_semantic_error(
+                result,
+                file,
+                source,
+                $field,
+                $cause,
+                $example,
+                $needle,
+                codes::E_TLS,
+            )
+        };
+    }
     let mut kx_errors: Vec<ConfigError> = Vec::new();
     for (name, listener) in &config.listener {
         if let Some(tls) = &listener.tls {
             let section = format!("[listener.{name}]");
+            // A TLS listener needs certificate material: cert+key files or an
+            // ACME set. Checked statically, before any socket or file read.
+            if tls.acme.is_none() && (tls.cert.is_empty() || tls.key.is_empty()) {
+                err!(
+                    format!("listener.{name}.tls"),
+                    "a TLS listener needs cert and key, or acme = \"<set>\"".to_owned(),
+                    "cert = \"certs/fullchain.pem\" and key = \"certs/privkey.pem\", or acme = \"main\"".to_owned(),
+                    &section,
+                );
+            }
             if let Some(max) = tls.max_version
                 && max < tls.min_version
             {
@@ -2898,7 +3429,7 @@ fn check_listener_tls(config: &Config, source: &str, file: &Path, result: &mut C
                     TlsVersion::V1_2 => "1.2",
                     TlsVersion::V1_3 => "1.3",
                 };
-                err(
+                err!(
                     format!("listener.{name}.tls.max_version"),
                     format!(
                         "max_version = \"{}\" is lower than min_version = \"{}\": no TLS version could be negotiated",
@@ -2910,7 +3441,7 @@ fn check_listener_tls(config: &Config, source: &str, file: &Path, result: &mut C
                 );
             }
             for (cause, example) in alpn_problems(&tls.alpn) {
-                err(
+                err!(
                     format!("listener.{name}.tls.alpn"),
                     cause,
                     example,
@@ -2940,7 +3471,7 @@ fn check_listener_tls(config: &Config, source: &str, file: &Path, result: &mut C
             for (index, cert) in tls.certs.iter().enumerate() {
                 let field = format!("listener.{name}.tls.certs[{index}].names");
                 if cert.names.is_empty() {
-                    err(
+                    err!(
                         field.clone(),
                         "an SNI certificate needs at least one name (exact DNS name or *.domain)"
                             .to_owned(),
@@ -2951,7 +3482,7 @@ fn check_listener_tls(config: &Config, source: &str, file: &Path, result: &mut C
                 }
                 for raw in &cert.names {
                     if let Some(cause) = sni_name_problem(raw) {
-                        err(
+                        err!(
                             field.clone(),
                             cause,
                             "names = [\"api.example.com\", \"*.api.example.com\"]".to_owned(),
@@ -2963,7 +3494,7 @@ fn check_listener_tls(config: &Config, source: &str, file: &Path, result: &mut C
                     if let Some(previous) = claimed.insert(key.clone(), index)
                         && previous != index
                     {
-                        err(
+                        err!(
                             field.clone(),
                             format!(
                                 "\"{key}\" is already claimed by listener.{name}.tls.certs[{previous}]"
@@ -2976,7 +3507,6 @@ fn check_listener_tls(config: &Config, source: &str, file: &Path, result: &mut C
             }
         }
     }
-    drop(err);
     result.errors.extend(kx_errors);
 }
 
@@ -3022,6 +3552,7 @@ fn tls_kx_policy_errors(
                         cause,
                         example: "groups = [\"X25519MLKEM768\", \"X25519\", \"secp256r1\", \"secp384r1\"]"
                             .to_owned(),
+                        code: codes::E_TLS,
                     });
                 }
             }
@@ -3034,6 +3565,7 @@ fn tls_kx_policy_errors(
             field: Some(field("groups")),
             cause,
             example: "groups = [\"X25519MLKEM768\", \"X25519\"] with pqc = \"prefer\"".to_owned(),
+            code: codes::E_TLS,
         });
     }
     if mode == PqMode::Require && max == Some(TlsVersion::V1_2) {
@@ -3046,6 +3578,7 @@ fn tls_kx_policy_errors(
                     could ever satisfy both"
                 .to_owned(),
             example: "max_version = \"1.3\" (or remove it), or use pqc = \"prefer\"".to_owned(),
+            code: codes::E_TLS,
         });
     }
     errors
@@ -4179,8 +4712,11 @@ server = "127.0.0.1:9000"
         assert!(!result.is_valid());
         let err = &result.errors[0];
         assert_eq!(err.field.as_deref(), Some("listener.web.backend"));
+        // D-02: the location is the `backend` key itself (line 5, column 1),
+        // not the enclosing `[listener.web]` header.
         let loc = err.location.as_ref().expect("must locate the line");
-        assert_eq!(loc.line, 3, "[listener.web] line: {source:?}");
+        assert_eq!(loc.line, 5, "backend key line: {source:?}");
+        assert_eq!(loc.column, Some(1), "backend key column: {source:?}");
         assert!(err.cause.contains("ghost"), "cause: {}", err.cause);
         assert!(
             err.example.contains("[backend.ghost]"),
@@ -5773,5 +6309,352 @@ server = "127.0.0.1:9000"
             "{base}[listener.web]\nlisten = \"127.0.0.1:8080\"\nmode = \"http\"\nbackend = \"api\"\nbackend_read_timeout = \"5s\"\nbackend_send_timeout = \"7s\"\nreal_ip_cidrs = [\"10.0.0.0/8\"]\nreal_ip_header = \"X-Forwarded-For\"\nreal_ip_recursive = true\n[listener.web.limits]\nresponse_head_bytes = 4096\n"
         ));
         assert!(good.is_valid(), "{:?}", good.errors);
+    }
+
+    // --- D-03: unreachable rules, split weight 0; D-09: empty maps ---
+
+    /// Source text with two named rules (and two backends to route to).
+    fn shadow_source(rules: &str) -> String {
+        format!(
+            "schema_version = 1\n\
+             [listener.web]\n\
+             listen = \"127.0.0.1:0\"\n\
+             mode = \"http\"\n\
+             backend = \"stable\"\n\
+             {rules}\
+             [backend.stable]\n\
+             server = \"127.0.0.1:9000\"\n\
+             [backend.canary]\n\
+             server = \"127.0.0.1:9001\"\n"
+        )
+    }
+
+    /// 1-based line of the `[[listener.web.rules]]` header that names `name`
+    /// (the name line is one below its header).
+    fn rule_header_line(source: &str, name: &str) -> usize {
+        source
+            .lines()
+            .position(|line| line.trim() == format!("name = \"{name}\""))
+            .unwrap_or_else(|| panic!("rule {name} not found"))
+    }
+
+    fn unreachable_warnings(result: &CheckResult) -> Vec<&str> {
+        result
+            .warnings
+            .iter()
+            .map(String::as_str)
+            .filter(|warning| warning.contains("is unreachable"))
+            .collect()
+    }
+
+    #[test]
+    fn identical_rule_condition_is_reported_unreachable_with_both_lines() {
+        let source = shadow_source(
+            "[[listener.web.rules]]\n\
+             name = \"first\"\n\
+             host = \"shop.example.com\"\n\
+             path_prefix = \"/admin\"\n\
+             use_backend = \"stable\"\n\
+             [[listener.web.rules]]\n\
+             name = \"second\"\n\
+             host = \"shop.example.com\"\n\
+             path_prefix = \"/admin\"\n\
+             use_backend = \"canary\"\n\
+             ",
+        );
+        let result = check_source(&source);
+        assert!(result.is_valid(), "errors: {:?}", result.errors);
+        let warnings = unreachable_warnings(&result);
+        assert_eq!(warnings.len(), 1, "warnings: {:?}", result.warnings);
+        let warning = warnings[0];
+        let first_line = rule_header_line(&source, "first");
+        let second_line = rule_header_line(&source, "second");
+        assert!(
+            warning.contains(&format!("rule \"second\" (eqproxy.toml:{second_line})")),
+            "{warning}"
+        );
+        assert!(
+            warning.contains(&format!("rule \"first\" (eqproxy.toml:{first_line})")),
+            "{warning}"
+        );
+        assert!(warning.contains("shadowed by earlier rule"), "{warning}");
+        assert!(warning.contains("first match wins"), "{warning}");
+        assert!(warning.contains("listener \"web\""), "{warning}");
+    }
+
+    #[test]
+    fn broader_earlier_rule_shadows_a_narrower_later_rule() {
+        let source = shadow_source(
+            "[[listener.web.rules]]\n\
+             name = \"broad\"\n\
+             host = \"shop.example.com\"\n\
+             path_prefix = \"/admin\"\n\
+             use_backend = \"stable\"\n\
+             [[listener.web.rules]]\n\
+             name = \"narrow\"\n\
+             host = \"shop.example.com\"\n\
+             path_prefix = \"/admin/writes\"\n\
+             use_backend = \"canary\"\n\
+             ",
+        );
+        let result = check_source(&source);
+        assert!(result.is_valid(), "errors: {:?}", result.errors);
+        let warnings = unreachable_warnings(&result);
+        assert_eq!(warnings.len(), 1, "warnings: {:?}", result.warnings);
+        let warning = warnings[0];
+        let broad_line = rule_header_line(&source, "broad");
+        let narrow_line = rule_header_line(&source, "narrow");
+        assert!(
+            warning.contains(&format!("rule \"narrow\" (eqproxy.toml:{narrow_line})")),
+            "{warning}"
+        );
+        assert!(
+            warning.contains(&format!("rule \"broad\" (eqproxy.toml:{broad_line})")),
+            "{warning}"
+        );
+    }
+
+    #[test]
+    fn narrow_before_broad_is_not_shadowed() {
+        let source = shadow_source(
+            "[[listener.web.rules]]\n\
+             name = \"narrow\"\n\
+             host = \"shop.example.com\"\n\
+             path_prefix = \"/admin/writes\"\n\
+             use_backend = \"canary\"\n\
+             [[listener.web.rules]]\n\
+             name = \"broad\"\n\
+             host = \"shop.example.com\"\n\
+             path_prefix = \"/admin\"\n\
+             use_backend = \"stable\"\n\
+             ",
+        );
+        let result = check_source(&source);
+        assert!(result.is_valid(), "errors: {:?}", result.errors);
+        assert!(
+            unreachable_warnings(&result).is_empty(),
+            "warnings: {:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn header_and_ip_conditions_only_warn_when_the_implication_is_provable() {
+        // Earlier rule requires the header to be present; the later one
+        // requires an exact value, which implies presence.
+        let header_shadow = shadow_source(
+            "[[listener.web.rules]]\n\
+             name = \"presence\"\n\
+             headers = [{ name = \"x-canary\", present = true }]\n\
+             use_backend = \"stable\"\n\
+             [[listener.web.rules]]\n\
+             name = \"exact\"\n\
+             headers = [{ name = \"x-canary\", exact = \"on\" }]\n\
+             use_backend = \"canary\"\n\
+             ",
+        );
+        let result = check_source(&header_shadow);
+        assert!(result.is_valid(), "errors: {:?}", result.errors);
+        assert_eq!(
+            unreachable_warnings(&result).len(),
+            1,
+            "{:?}",
+            result.warnings
+        );
+        assert!(unreachable_warnings(&result)[0].contains("rule \"exact\""));
+
+        // An exact value in the earlier rule does not shadow a presence
+        // check in the later rule: other values still reach it.
+        let header_open = shadow_source(
+            "[[listener.web.rules]]\n\
+             name = \"exact\"\n\
+             headers = [{ name = \"x-canary\", exact = \"on\" }]\n\
+             use_backend = \"stable\"\n\
+             [[listener.web.rules]]\n\
+             name = \"presence\"\n\
+             headers = [{ name = \"x-canary\", present = true }]\n\
+             use_backend = \"canary\"\n\
+             ",
+        );
+        let result = check_source(&header_open);
+        assert!(result.is_valid(), "errors: {:?}", result.errors);
+        assert!(
+            unreachable_warnings(&result).is_empty(),
+            "{:?}",
+            result.warnings
+        );
+
+        // A /16 inside an earlier /8 is shadowed; another network is not.
+        let ip_shadow = shadow_source(
+            "[[listener.web.rules]]\n\
+             name = \"office\"\n\
+             ip = [\"10.0.0.0/8\"]\n\
+             use_backend = \"stable\"\n\
+             [[listener.web.rules]]\n\
+             name = \"lab\"\n\
+             ip = [\"10.20.0.0/16\"]\n\
+             use_backend = \"canary\"\n\
+             ",
+        );
+        let result = check_source(&ip_shadow);
+        assert!(result.is_valid(), "errors: {:?}", result.errors);
+        assert_eq!(
+            unreachable_warnings(&result).len(),
+            1,
+            "{:?}",
+            result.warnings
+        );
+        assert!(unreachable_warnings(&result)[0].contains("rule \"lab\""));
+
+        let ip_disjoint = shadow_source(
+            "[[listener.web.rules]]\n\
+             name = \"office\"\n\
+             ip = [\"10.0.0.0/8\"]\n\
+             use_backend = \"stable\"\n\
+             [[listener.web.rules]]\n\
+             name = \"partner\"\n\
+             ip = [\"192.168.0.0/16\"]\n\
+             use_backend = \"canary\"\n\
+             ",
+        );
+        let result = check_source(&ip_disjoint);
+        assert!(result.is_valid(), "errors: {:?}", result.errors);
+        assert!(
+            unreachable_warnings(&result).is_empty(),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn cookie_and_header_rules_do_not_shadow_each_other() {
+        // The migration matrix's canary rules: one keyed by cookie, one by
+        // header. Neither condition implies the other.
+        let source = shadow_source(
+            "[[listener.web.rules]]\n\
+             name = \"canary-cookie\"\n\
+             host = \"shop.example.com\"\n\
+             cookies = [{ name = \"canary\", exact = \"on\" }]\n\
+             use_backend = \"canary\"\n\
+             [[listener.web.rules]]\n\
+             name = \"canary-header\"\n\
+             host = \"shop.example.com\"\n\
+             headers = [{ name = \"x-canary\", exact = \"on\" }]\n\
+             use_backend = \"canary\"\n\
+             ",
+        );
+        let result = check_source(&source);
+        assert!(result.is_valid(), "errors: {:?}", result.errors);
+        assert!(
+            unreachable_warnings(&result).is_empty(),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn split_target_with_zero_weight_warns_as_disabled() {
+        let source = split_config(
+            "{ backend = \"stable\", weight = 90 }, { backend = \"canary\", weight = 0 }",
+        );
+        let result = check_source(&source);
+        assert!(result.is_valid(), "errors: {:?}", result.errors);
+        let warning = result
+            .warnings
+            .iter()
+            .find(|warning| warning.contains("has weight = 0"))
+            .unwrap_or_else(|| panic!("no weight-0 warning: {:?}", result.warnings));
+        let rule_line = rule_header_line(&source, "canary");
+        assert!(
+            warning.contains(&format!("rule \"canary\" (eqproxy.toml:{rule_line})")),
+            "{warning}"
+        );
+        assert!(warning.contains("split target \"canary\""), "{warning}");
+        assert!(warning.contains("disabled"), "{warning}");
+        assert!(warning.contains("receives no traffic"), "{warning}");
+        assert!(warning.contains("raise its weight above 0"), "{warning}");
+
+        // All-zero splits are already an error; no redundant warning.
+        let all_zero = check_source(&split_config(
+            "{ backend = \"stable\", weight = 0 }, { backend = \"canary\", weight = 0 }",
+        ));
+        assert!(
+            all_zero.errors.iter().any(|e| e.code == codes::E_SPLIT),
+            "errors: {:?}",
+            all_zero.errors
+        );
+        assert!(
+            !all_zero
+                .warnings
+                .iter()
+                .any(|w| w.contains("has weight = 0")),
+            "warnings: {:?}",
+            all_zero.warnings
+        );
+    }
+
+    #[test]
+    fn migration_corpus_produces_no_shadowing_or_zero_weight_warnings() {
+        let source = include_str!("../../docs/migration/eqproxy.toml");
+        let file = PathBuf::from("docs/migration/eqproxy.toml");
+        let config = parse_str(source, &file).expect("migration config parses");
+        let result = check(&config, source, &file);
+        assert!(result.is_valid(), "errors: {:?}", result.errors);
+        for warning in &result.warnings {
+            assert!(
+                !warning.contains("is unreachable"),
+                "false shadowing warning: {warning}"
+            );
+            assert!(
+                !warning.contains("has weight = 0"),
+                "false zero-weight warning: {warning}"
+            );
+        }
+    }
+
+    #[test]
+    fn empty_map_without_default_is_reported_statically_with_location() {
+        let source = "schema_version = 1\n\
+             [listener.web]\n\
+             listen = \"127.0.0.1:0\"\n\
+             mode = \"http\"\n\
+             backend = \"api\"\n\
+             [[listener.web.rules]]\n\
+             name = \"tenant\"\n\
+             map = { name = \"tenants\", key = \"host\" }\n\
+             use_backend = \"api\"\n\
+             [maps.tenants]\n\
+             entries = {}\n\
+             [backend.api]\n\
+             server = \"127.0.0.1:9000\"\n";
+        let result = check_source(source);
+        let err = result
+            .errors
+            .iter()
+            .find(|e| e.field.as_deref() == Some("maps.tenants.entries"))
+            .unwrap_or_else(|| panic!("no empty-map error: {:?}", result.errors));
+        assert_eq!(err.code, codes::E_MAP);
+        assert!(err.cause.contains("no entries and no default"), "{err}");
+        assert!(err.example.contains("default"), "{err}");
+        let loc = err.location.as_ref().expect("located");
+        let line = source
+            .lines()
+            .position(|l| l.trim() == "entries = {}")
+            .expect("entries line")
+            + 1;
+        assert_eq!(loc.line, line);
+        assert_eq!(loc.column, Some(1));
+
+        // A default keeps an entry-less map meaningful.
+        let with_default = source.replace("entries = {}", "entries = {}\ndefault = \"free\"");
+        let result = check_source(&with_default);
+        assert!(
+            !result
+                .errors
+                .iter()
+                .any(|e| e.field.as_deref() == Some("maps.tenants.entries")),
+            "errors: {:?}",
+            result.errors
+        );
     }
 }

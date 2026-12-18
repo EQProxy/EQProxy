@@ -73,6 +73,18 @@ pub struct Metrics {
     /// Duration of the last hot config swap in microseconds (PP-04/05:
     /// the swap latency is measured, never assumed).
     pub config_reload_duration_us: AtomicU64,
+    /// Configuration apply attempts that committed (D-05). Independent of
+    /// `config_reloads`/`config_reload_failures`; never reset.
+    pub config_apply_ok: AtomicU64,
+    /// Apply attempts refused as invalid (parse, validation or resolution):
+    /// the previous configuration keeps serving (D-05).
+    pub config_apply_invalid: AtomicU64,
+    /// Apply attempts the dataplane refused (bind conflict, swap error): the
+    /// previous configuration keeps serving (D-05).
+    pub config_apply_rejected: AtomicU64,
+    /// Apply attempts refused on a stale revision (`If-Match`); nothing was
+    /// attempted and the serving state is unchanged (D-05).
+    pub config_apply_precondition: AtomicU64,
     /// Explicit rejections because the bounded backend queue was full (B-H7).
     pub queue_full: AtomicU64,
     /// Requests that expired in the bounded queue (B-H7).
@@ -831,6 +843,44 @@ impl Serialize for TlsNegotiationSnapshot {
     }
 }
 
+/// Outcome of one configuration apply attempt (D-05). It is both the
+/// `result` label of `eqproxy_config_apply_total` and the value the admin
+/// API reports as the last outcome.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ApplyResult {
+    /// The candidate was committed and is serving.
+    Ok,
+    /// The candidate did not parse, validate or resolve; the previous
+    /// configuration keeps serving.
+    Invalid,
+    /// The dataplane refused the swap; the previous configuration keeps
+    /// serving.
+    Rejected,
+    /// The write was refused on a stale revision (`If-Match`); nothing was
+    /// attempted and the serving state is unchanged.
+    Precondition,
+}
+
+impl ApplyResult {
+    /// Every result, in the order the labelled series are exported and the
+    /// totals are reported. Bounded by construction: four values, no labels
+    /// from input.
+    pub const ALL: [Self; 4] = [Self::Ok, Self::Invalid, Self::Rejected, Self::Precondition];
+
+    /// Stable label value (`ok`, `invalid`, `rejected`, `precondition`), also
+    /// the JSON spelling of the last result.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Invalid => "invalid",
+            Self::Rejected => "rejected",
+            Self::Precondition => "precondition",
+        }
+    }
+}
+
 /// Immutable snapshot of the counters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct MetricsSnapshot {
@@ -858,6 +908,12 @@ pub struct MetricsSnapshot {
     pub config_reloads: u64,
     pub config_reload_failures: u64,
     pub config_reload_duration_us: u64,
+    /// Configuration apply attempts by result (D-05). Independent of
+    /// `config_reloads`/`config_reload_failures`; monotonic.
+    pub config_apply_ok: u64,
+    pub config_apply_invalid: u64,
+    pub config_apply_rejected: u64,
+    pub config_apply_precondition: u64,
     pub queue_full: u64,
     pub queue_timeout: u64,
     pub retry_attempts: u64,
@@ -1011,6 +1067,27 @@ impl MetricsSnapshot {
                 std::time::Duration::from_micros(self.config_reload_duration_us).as_secs_f64()
             ),
         );
+        // Configuration apply attempts (D-05): one labelled family, always
+        // exported for all four results so a scrape can tell "no apply yet"
+        // from "an apply failed" and from "the series vanished".
+        out.push_str(
+            "# HELP eqproxy_config_apply_total Configuration apply attempts by result (D-05).\n",
+        );
+        out.push_str("# TYPE eqproxy_config_apply_total counter\n");
+        for (result, value) in [
+            (ApplyResult::Ok, self.config_apply_ok),
+            (ApplyResult::Invalid, self.config_apply_invalid),
+            (ApplyResult::Rejected, self.config_apply_rejected),
+            (ApplyResult::Precondition, self.config_apply_precondition),
+        ] {
+            push_line(
+                &mut out,
+                format_args!(
+                    "eqproxy_config_apply_total{{result=\"{}\"}} {value}\n",
+                    result.as_str()
+                ),
+            );
+        }
         out.push_str("# TYPE eqproxy_build_info gauge\n");
         push_line(
             &mut out,
@@ -1062,6 +1139,10 @@ impl Metrics {
             config_reloads: self.config_reloads.load(Ordering::Relaxed),
             config_reload_failures: self.config_reload_failures.load(Ordering::Relaxed),
             config_reload_duration_us: self.config_reload_duration_us.load(Ordering::Relaxed),
+            config_apply_ok: self.config_apply_ok.load(Ordering::Relaxed),
+            config_apply_invalid: self.config_apply_invalid.load(Ordering::Relaxed),
+            config_apply_rejected: self.config_apply_rejected.load(Ordering::Relaxed),
+            config_apply_precondition: self.config_apply_precondition.load(Ordering::Relaxed),
             queue_full: self.queue_full.load(Ordering::Relaxed),
             queue_timeout: self.queue_timeout.load(Ordering::Relaxed),
             retry_attempts: self.retry_attempts.load(Ordering::Relaxed),
@@ -1205,6 +1286,19 @@ impl Metrics {
         self.tls.snapshot()
     }
 
+    /// Counts one configuration apply attempt by its result (D-05). Called
+    /// exactly once per attempt by the apply observer; independent of
+    /// `config_reloads`/`config_reload_failures` and never reset.
+    pub fn record_config_apply(&self, result: ApplyResult) {
+        let counter = match result {
+            ApplyResult::Ok => &self.config_apply_ok,
+            ApplyResult::Invalid => &self.config_apply_invalid,
+            ApplyResult::Rejected => &self.config_apply_rejected,
+            ApplyResult::Precondition => &self.config_apply_precondition,
+        };
+        counter.fetch_add(1, Ordering::Relaxed);
+    }
+
     /// Number of chunked trailer sections refused by the budget (AUD-03).
     #[must_use]
     pub fn trailer_limit_exceeded(&self) -> u64 {
@@ -1259,13 +1353,17 @@ impl fmt::Display for MetricsSnapshot {
         )?;
         write!(
             f,
-            " phases[header_timeouts={}] proxy_proto[denied={} invalid={}] cfg[reloads={} reload_failures={} last_swap_us={}]",
+            " phases[header_timeouts={}] proxy_proto[denied={} invalid={}] cfg[reloads={} reload_failures={} last_swap_us={} apply_ok={} apply_invalid={} apply_rejected={} apply_precondition={}]",
             self.header_timeouts,
             self.proxy_protocol_denied,
             self.proxy_protocol_invalid,
             self.config_reloads,
             self.config_reload_failures,
-            self.config_reload_duration_us
+            self.config_reload_duration_us,
+            self.config_apply_ok,
+            self.config_apply_invalid,
+            self.config_apply_rejected,
+            self.config_apply_precondition
         )?;
         write!(
             f,
@@ -1642,5 +1740,99 @@ mod tests {
         {
             assert!(line.contains("\"} "), "unparseable sample: {line}");
         }
+    }
+
+    #[test]
+    fn config_apply_counters_are_monotonic_and_independent() {
+        let metrics = Metrics::default();
+        let initial = metrics.snapshot();
+        assert_eq!(
+            (
+                initial.config_apply_ok,
+                initial.config_apply_invalid,
+                initial.config_apply_rejected,
+                initial.config_apply_precondition,
+            ),
+            (0, 0, 0, 0),
+            "no apply attempt has happened yet"
+        );
+        metrics.record_config_apply(ApplyResult::Ok);
+        metrics.record_config_apply(ApplyResult::Invalid);
+        metrics.record_config_apply(ApplyResult::Invalid);
+        metrics.record_config_apply(ApplyResult::Rejected);
+        metrics.record_config_apply(ApplyResult::Precondition);
+        let snap = metrics.snapshot();
+        assert_eq!(snap.config_apply_ok, 1);
+        assert_eq!(snap.config_apply_invalid, 2);
+        assert_eq!(snap.config_apply_rejected, 1);
+        assert_eq!(snap.config_apply_precondition, 1);
+        // The apply series are their own family: the reload counters do not
+        // move when an attempt is recorded.
+        assert_eq!(snap.config_reloads, 0);
+        assert_eq!(snap.config_reload_failures, 0);
+        // A later success adds to its own counter and never resets the
+        // failures: an operator can still see that an apply failed earlier.
+        metrics.record_config_apply(ApplyResult::Ok);
+        let snap = metrics.snapshot();
+        assert_eq!(snap.config_apply_ok, 2);
+        assert_eq!(snap.config_apply_invalid, 2);
+        assert_eq!(snap.config_apply_rejected, 1);
+        assert_eq!(snap.config_apply_precondition, 1);
+        let shown = snap.to_string();
+        assert!(
+            shown.contains("apply_ok=2 apply_invalid=2 apply_rejected=1 apply_precondition=1"),
+            "display: {shown}"
+        );
+    }
+
+    #[test]
+    fn prometheus_exports_all_four_config_apply_results() {
+        let metrics = Metrics::default();
+        // A fresh process already exports the four labelled series at zero,
+        // so a scrape can tell "no apply yet" from a missing family.
+        let fresh = metrics.snapshot().prometheus();
+        assert!(
+            fresh.contains("# HELP eqproxy_config_apply_total"),
+            "{fresh}"
+        );
+        assert!(
+            fresh.contains("# TYPE eqproxy_config_apply_total counter"),
+            "{fresh}"
+        );
+        for result in ApplyResult::ALL {
+            let line = format!(
+                "eqproxy_config_apply_total{{result=\"{}\"}} 0",
+                result.as_str()
+            );
+            assert!(fresh.contains(&line), "missing {line}: {fresh}");
+        }
+        assert_eq!(
+            fresh
+                .matches("# TYPE eqproxy_config_apply_total counter")
+                .count(),
+            1,
+            "the family is declared once"
+        );
+        metrics.record_config_apply(ApplyResult::Ok);
+        metrics.record_config_apply(ApplyResult::Ok);
+        metrics.record_config_apply(ApplyResult::Invalid);
+        metrics.record_config_apply(ApplyResult::Rejected);
+        metrics.record_config_apply(ApplyResult::Precondition);
+        let text = metrics.snapshot().prometheus();
+        for (label, value) in [
+            ("ok", 2),
+            ("invalid", 1),
+            ("rejected", 1),
+            ("precondition", 1),
+        ] {
+            let line = format!("eqproxy_config_apply_total{{result=\"{label}\"}} {value}");
+            assert!(text.contains(&line), "missing {line}: {text}");
+        }
+        // The reload family keeps its own series and its own count.
+        assert!(text.contains("eqproxy_config_reloads_total 0"), "{text}");
+        assert!(
+            text.contains("eqproxy_config_reload_failures_total 0"),
+            "{text}"
+        );
     }
 }

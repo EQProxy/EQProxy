@@ -10,15 +10,18 @@ pub mod error;
 pub mod error_page;
 pub mod import;
 pub mod schema;
+pub mod source;
 pub mod validate;
 
 use std::path::Path;
 
+use error::codes;
 pub use error::{ConfigError, Location};
 pub use schema::{
     AccessLogConfig, AccessLogFormat, BackendConfig, Config, ListenerConfig, ListenerMode,
     MAX_CONFIG_BYTES, MAX_SECTIONS, SCHEMA_VERSION,
 };
+pub use source::SourceMap;
 pub use validate::CheckResult;
 
 /// Loads and parses a TOML configuration file.
@@ -35,6 +38,7 @@ pub use validate::CheckResult;
 ///
 ///Returns `ConfigError` with the file, field and cause when the file cannot
 ///be read or the text is not a valid configuration.
+#[allow(clippy::result_large_err)]
 pub fn load(path: impl AsRef<Path>) -> Result<Config, ConfigError> {
     let path = path.as_ref();
     let meta = std::fs::metadata(path).map_err(|e| ConfigError {
@@ -44,6 +48,7 @@ pub fn load(path: impl AsRef<Path>) -> Result<Config, ConfigError> {
         cause: format!("could not read the file: {e}"),
         example: "create an eqproxy.toml (see eqproxy.toml.example) and pass --config <path>"
             .to_owned(),
+        code: codes::E_IO,
     })?;
     if meta.len() > MAX_CONFIG_BYTES as u64 {
         return Err(oversized(
@@ -58,6 +63,7 @@ pub fn load(path: impl AsRef<Path>) -> Result<Config, ConfigError> {
         cause: format!("could not read the file: {e}"),
         example: "create an eqproxy.toml (see eqproxy.toml.example) and pass --config <path>"
             .to_owned(),
+        code: codes::E_IO,
     })?;
     parse_str(&source, path)
 }
@@ -68,6 +74,7 @@ pub fn load(path: impl AsRef<Path>) -> Result<Config, ConfigError> {
 ///
 ///Returns `ConfigError` with file, field and cause when the text is not
 ///valid TOML or does not match the schema.
+#[allow(clippy::result_large_err)]
 pub fn parse_str(source: &str, file: &Path) -> Result<Config, ConfigError> {
     if source.len() > MAX_CONFIG_BYTES {
         return Err(oversized(file, source.len()));
@@ -76,7 +83,10 @@ pub fn parse_str(source: &str, file: &Path) -> Result<Config, ConfigError> {
     match serde_path_to_error::deserialize(deserializer) {
         Ok(config) => Ok(config),
         Err(err) => {
+            // A root-level failure has no field path (`"."` is serde's
+            // empty path); it stays `None` instead of naming a bogus field.
             let field_path = err.path().to_string();
+            let field_path = field_path.trim_matches('.');
             let inner = err.into_inner();
             let location = inner
                 .span()
@@ -85,12 +95,13 @@ pub fn parse_str(source: &str, file: &Path) -> Result<Config, ConfigError> {
             Err(ConfigError {
                 file: file.to_path_buf(),
                 location,
-                example: example_for(&field_path, &cause),
+                example: example_for(field_path, &cause),
                 field: if field_path.is_empty() {
                     None
                 } else {
-                    Some(field_path)
+                    Some(field_path.to_owned())
                 },
+                code: parse_error_code(&cause),
                 cause,
             })
         }
@@ -109,6 +120,7 @@ pub fn parse_str(source: &str, file: &Path) -> Result<Config, ConfigError> {
 ///
 ///Returns `ConfigError` naming the key when a backend entry is unknown or
 ///has the wrong type.
+#[allow(clippy::result_large_err)]
 pub fn parse_backend_table(
     source: &str,
     file: &Path,
@@ -123,6 +135,7 @@ pub fn parse_backend_table(
 ///
 ///Returns `ConfigError` naming the key when a listener entry is unknown or
 ///has the wrong type.
+#[allow(clippy::result_large_err)]
 pub fn parse_listener_table(
     source: &str,
     file: &Path,
@@ -136,6 +149,7 @@ pub fn parse_listener_table(
 /// file with numbered lines. A body that carries the section itself is
 /// unwrapped, so a copy-paste from the config keeps working; a body with only
 /// that table's keys is used as-is.
+#[allow(clippy::result_large_err)]
 fn parse_table<T: serde::de::DeserializeOwned>(
     source: &str,
     file: &Path,
@@ -150,6 +164,7 @@ fn parse_table<T: serde::de::DeserializeOwned>(
             .and_then(|span| offset_location(source, span.start)),
         example: example_for(&section, &err.to_string()),
         field: Some(section.clone()),
+        code: codes::E_PARSE_SYNTAX,
         cause: err.to_string(),
     })?;
     let unwrapped = value
@@ -180,6 +195,7 @@ fn parse_table<T: serde::de::DeserializeOwned>(
                 location: None,
                 example: example_for(&field, &cause),
                 field: Some(field),
+                code: parse_error_code(&cause),
                 cause,
             })
         }
@@ -195,6 +211,29 @@ fn oversized(file: &Path, size: usize) -> ConfigError {
         cause: format!("configuration too large: {size} bytes (maximum {MAX_CONFIG_BYTES})"),
         example: "shrink the file or split it per service; the limit is 1 MiB (ADR-0002)"
             .to_owned(),
+        code: codes::E_TOO_LARGE,
+    }
+}
+
+/// Schema-level code for a parse/deserialization failure: a key outside the
+/// schema is `E_SCHEMA_FIELD`, a missing required key is `E_SCHEMA_MISSING`,
+/// wrong types and invalid values (including unknown variants) are
+/// `E_SCHEMA_TYPE`, and a TOML syntax error stays `E_PARSE_SYNTAX`. The
+/// matcher runs on the deserializer message, which carries the schema
+/// diagnosis after the TOML position header.
+fn parse_error_code(cause: &str) -> &'static str {
+    if cause.contains("unknown field") {
+        codes::E_SCHEMA_FIELD
+    } else if cause.contains("missing field") {
+        codes::E_SCHEMA_MISSING
+    } else if cause.contains("invalid type")
+        || cause.contains("invalid value")
+        || cause.contains("unknown variant")
+        || cause.contains("invalid length")
+    {
+        codes::E_SCHEMA_TYPE
+    } else {
+        codes::E_PARSE_SYNTAX
     }
 }
 

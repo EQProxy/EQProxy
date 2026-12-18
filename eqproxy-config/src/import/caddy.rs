@@ -46,7 +46,7 @@ fn line_start_at(chars: &[char], index: usize) -> usize {
 }
 
 fn err(line: usize, column: usize, message: impl std::fmt::Display) -> ImportError {
-    ImportError::new(format!("Caddyfile line {line}:{column}: {message}"))
+    ImportError::new(format!("Caddyfile line {line}:{column}: {message}")).at(line, Some(column))
 }
 
 /// Tokenizes a Caddyfile.
@@ -2106,6 +2106,9 @@ fn convert_site(conv: &mut Conv, site: &Site) -> Result<(), ImportError> {
     let mut compression_gzip = false;
     let mut tls_review = false;
     let mut blocked = false;
+    // First directive that made the site unrepresentable, for the error's
+    // source location. It is that directive's own position in the Caddyfile.
+    let mut blocked_at: Option<(usize, usize)> = None;
     for index in order {
         let directive = &site.directives[index];
         let before = conv.notes.len();
@@ -2258,6 +2261,9 @@ fn convert_site(conv: &mut Conv, site: &Site) -> Result<(), ImportError> {
                 );
             }
         }
+        if blocked && blocked_at.is_none() {
+            blocked_at = Some((directive.line, directive.column));
+        }
         conv.touch(&directive.name, &context, before)?;
     }
 
@@ -2271,7 +2277,11 @@ fn convert_site(conv: &mut Conv, site: &Site) -> Result<(), ImportError> {
                 || "Caddy directive rejected: no partial TOML is written (C-08)".to_owned(),
                 |note| format!("{}: {}", note.directive, note.message),
             );
-        return Err(ImportError::new(reason));
+        let location = blocked_at.map(|(line, column)| super::ImportLocation {
+            line,
+            column: Some(column),
+        });
+        return Err(ImportError::new(reason).with_location(location));
     }
     if !pending_headers.is_empty() {
         let Some(backend) = default_backend.clone() else {

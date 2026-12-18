@@ -611,12 +611,18 @@ mod tests {
             "the live server must stay operational"
         );
 
-        // We close the listener: checks fail → down (fall=1).
+        // We close the listener: checks fail → down (fall=1). Wait for the
+        // state transition within a bounded deadline instead of relying on a
+        // fixed sleep: under parallel nextest the task may be descheduled for
+        // more than 150 ms even though the refused connect completes quickly.
         acceptor.abort();
-        tokio::time::sleep(Duration::from_millis(150)).await;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        while balancer.is_up(&endpoint(addr)) && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         assert!(
             !balancer.is_up(&endpoint(addr)),
-            "the dead server must drop"
+            "the dead server must drop within 3 s"
         );
 
         handle.trigger();

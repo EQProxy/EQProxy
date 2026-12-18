@@ -97,13 +97,57 @@ impl Value {
     }
 }
 
+/// One YAML parse failure with the one-based source line and column of the
+/// failing token. Both are always known: the reader carries the line
+/// indentation and the byte offset of every block value and every nested
+/// flow part, so columns are computed over the source characters (1-based,
+/// Unicode scalar values), never guessed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct YamlError {
+    message: String,
+    line: usize,
+    column: usize,
+}
+
+impl YamlError {
+    fn at(message: impl Into<String>, line: usize, column: usize) -> Self {
+        Self {
+            message: message.into(),
+            line,
+            column,
+        }
+    }
+
+    /// Failure at the first content character of an indented block line
+    /// (`line_indent` is the count of leading spaces): the parser knows that
+    /// exact column from the raw indentation.
+    fn at_block(message: impl Into<String>, line: usize, line_indent: usize) -> Self {
+        Self::at(message, line, line_indent + 1)
+    }
+
+    /// Source position of the failure for [`super::ImportError`].
+    pub(super) fn location(&self) -> super::ImportLocation {
+        super::ImportLocation {
+            line: self.line,
+            column: Some(self.column),
+        }
+    }
+}
+
+impl std::fmt::Display for YamlError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
 struct Lines {
-    items: Vec<(usize, String)>,
+    /// `(source line, indentation, content)`; the line is one-based.
+    items: Vec<(usize, usize, String)>,
     pos: usize,
 }
 
 impl Lines {
-    fn peek(&self) -> Option<&(usize, String)> {
+    fn peek(&self) -> Option<&(usize, usize, String)> {
         self.items.get(self.pos)
     }
 
@@ -116,12 +160,13 @@ impl Lines {
 const BLOCK: char = '\u{1}';
 
 /// Parses a document stream.
-pub(super) fn documents(text: &str) -> Result<Vec<Value>, String> {
+pub(super) fn documents(text: &str) -> Result<Vec<Value>, YamlError> {
     let mut documents = Vec::new();
-    let mut current: Vec<(usize, String)> = Vec::new();
-    let mut lines = text.lines().peekable();
+    let mut current: Vec<(usize, usize, String)> = Vec::new();
+    let mut lines = text.lines().enumerate().peekable();
 
-    while let Some(raw) = lines.next() {
+    while let Some((index, raw)) = lines.next() {
+        let line_no = index + 1;
         let line = strip_comment(raw).trim_end().to_owned();
         let indent = line.len() - line.trim_start().len();
         let content = line.trim_start().to_owned();
@@ -144,7 +189,7 @@ pub(super) fn documents(text: &str) -> Result<Vec<Value>, String> {
         if is_block_scalar {
             let mut scalar = String::new();
             while let Some(next) = lines.peek() {
-                let next_line = next.trim_end();
+                let next_line = next.1.trim_end();
                 if next_line.trim().is_empty() {
                     scalar.push('\n');
                     lines.next();
@@ -159,16 +204,20 @@ pub(super) fn documents(text: &str) -> Result<Vec<Value>, String> {
                 lines.next();
             }
             let key = content.trim_end_matches(['|', '>', '-', '+']);
-            current.push((indent, format!("{key}{BLOCK}{}", scalar.trim_end())));
+            current.push((
+                line_no,
+                indent,
+                format!("{key}{BLOCK}{}", scalar.trim_end()),
+            ));
             continue;
         }
-        current.push((indent, content));
+        current.push((line_no, indent, content));
     }
     flush(&mut current, &mut documents)?;
     Ok(documents)
 }
 
-fn flush(current: &mut Vec<(usize, String)>, out: &mut Vec<Value>) -> Result<(), String> {
+fn flush(current: &mut Vec<(usize, usize, String)>, out: &mut Vec<Value>) -> Result<(), YamlError> {
     if current.is_empty() {
         return Ok(());
     }
@@ -202,10 +251,10 @@ fn strip_comment(line: &str) -> &str {
     line
 }
 
-fn parse_block(lines: &mut Lines, indent: usize) -> Result<Value, String> {
+fn parse_block(lines: &mut Lines, indent: usize) -> Result<Value, YamlError> {
     match lines.peek() {
         None => Ok(Value::Null),
-        Some((line_indent, content)) => {
+        Some((_, line_indent, content)) => {
             if *line_indent < indent {
                 return Ok(Value::Null);
             }
@@ -218,24 +267,31 @@ fn parse_block(lines: &mut Lines, indent: usize) -> Result<Value, String> {
     }
 }
 
-fn parse_seq(lines: &mut Lines, indent: usize) -> Result<Value, String> {
+fn parse_seq(lines: &mut Lines, indent: usize) -> Result<Value, YamlError> {
     let mut items = Vec::new();
-    while let Some((line_indent, content)) = lines.peek() {
+    while let Some((line_no, line_indent, content)) = lines.peek() {
+        let line_no = *line_no;
         if *line_indent < indent {
             break;
         }
         if *line_indent > indent {
-            return Err(format!(
-                "secuencia: indentación inesperada ({line_indent} > {indent})"
+            return Err(YamlError::at_block(
+                format!("secuencia: indentación inesperada ({line_indent} > {indent})"),
+                line_no,
+                *line_indent,
             ));
         }
         if !(content.starts_with('-') && (content.len() == 1 || content.starts_with("- "))) {
             break;
         }
         let item = content[1..].trim_start().to_owned();
+        // The item is a suffix of the line content: its column is the
+        // indentation plus the characters before it (`- `), 1-based.
+        let item_offset = content.len() - item.len();
+        let item_column = *line_indent + content[..item_offset].chars().count() + 1;
         lines.advance();
         if item.is_empty() {
-            let next_indent = lines.peek().map(|(i, _)| *i);
+            let next_indent = lines.peek().map(|(_, i, _)| *i);
             match next_indent {
                 Some(next) if next > indent => items.push(parse_block(lines, next)?),
                 _ => items.push(Value::Null),
@@ -243,9 +299,18 @@ fn parse_seq(lines: &mut Lines, indent: usize) -> Result<Value, String> {
             continue;
         }
         if let Some((key, rest)) = split_key(&item) {
-            items.push(Value::Map(item_entries(lines, key, &rest, indent)?));
+            let rest_offset = item.len() - rest.len();
+            let rest_column = item_column + item[..rest_offset].chars().count();
+            items.push(Value::Map(item_entries(
+                lines,
+                key,
+                &rest,
+                indent,
+                line_no,
+                rest_column,
+            )?));
         } else {
-            items.push(scalar_value(&item)?);
+            items.push(scalar_value(&item, line_no, item_column)?);
         }
     }
     Ok(Value::Seq(items))
@@ -258,22 +323,27 @@ fn item_entries(
     key: String,
     rest: &str,
     indent: usize,
-) -> Result<Vec<(String, Value)>, String> {
+    line_no: usize,
+    rest_column: usize,
+) -> Result<Vec<(String, Value)>, YamlError> {
     let mut entries = Vec::new();
     if rest.is_empty() {
-        match lines.peek().map(|(i, _)| *i) {
+        match lines.peek().map(|(_, i, _)| *i) {
             Some(next) if next > indent => {
                 entries.push((key, parse_block(lines, next)?));
             }
             _ => entries.push((key, Value::Null)),
         }
     } else {
-        entries.push((key, scalar_value(rest)?));
+        entries.push((key, scalar_value(rest, line_no, rest_column)?));
     }
     // Sibling keys of the item live at any deeper indentation, not only at the
     // one the first nested block used (`load_balancing_weight` after a deeper
     // `endpoint:` map, for instance).
-    if let Some(next) = lines.peek().map(|(i, _)| *i).filter(|next| *next > indent)
+    if let Some(next) = lines
+        .peek()
+        .map(|(_, i, _)| *i)
+        .filter(|next| *next > indent)
         && let Value::Map(siblings) = parse_map(lines, next)?
     {
         entries.extend(siblings);
@@ -281,34 +351,42 @@ fn item_entries(
     Ok(entries)
 }
 
-fn parse_map(lines: &mut Lines, indent: usize) -> Result<Value, String> {
+fn parse_map(lines: &mut Lines, indent: usize) -> Result<Value, YamlError> {
     let mut entries = Vec::new();
-    while let Some((line_indent, content)) = lines.peek() {
+    while let Some((line_no, line_indent, content)) = lines.peek() {
+        let line_no = *line_no;
         if *line_indent < indent {
             break;
         }
         if *line_indent > indent {
-            return Err(format!(
-                "mapa: indentación inesperada ({line_indent} > {indent})"
+            return Err(YamlError::at_block(
+                format!("mapa: indentación inesperada ({line_indent} > {indent})"),
+                line_no,
+                *line_indent,
             ));
         }
         if content.starts_with('-') && (content.len() == 1 || content.starts_with("- ")) {
             break;
         }
         let Some((key, rest)) = split_key(content) else {
-            return Err(format!("mapa: se esperaba «clave: valor» en «{content}»"));
+            return Err(YamlError::at_block(
+                format!("mapa: se esperaba «clave: valor» en «{content}»"),
+                line_no,
+                *line_indent,
+            ));
         };
+        let rest_column = *line_indent + content[..content.len() - rest.len()].chars().count() + 1;
         lines.advance();
         if rest.is_empty() {
             match lines.peek() {
-                Some((next, _)) if *next > indent => {
+                Some((_, next, _)) if *next > indent => {
                     let next = *next;
                     entries.push((key, parse_block(lines, next)?));
                 }
                 // A sequence may sit at the same indentation as its key:
                 //   tls:
                 //   - hosts: …
-                Some((next, content))
+                Some((_, next, content))
                     if *next == indent && (content.starts_with("- ") || content == "-") =>
                 {
                     entries.push((key, parse_seq(lines, indent)?));
@@ -316,7 +394,7 @@ fn parse_map(lines: &mut Lines, indent: usize) -> Result<Value, String> {
                 _ => entries.push((key, Value::Null)),
             }
         } else {
-            entries.push((key, scalar_value(&rest)?));
+            entries.push((key, scalar_value(&rest, line_no, rest_column)?));
         }
     }
     Ok(Value::Map(entries))
@@ -354,8 +432,15 @@ fn split_key(content: &str) -> Option<(String, String)> {
     None
 }
 
-fn scalar_value(raw: &str) -> Result<Value, String> {
+fn scalar_value(raw: &str, line: usize, column: usize) -> Result<Value, YamlError> {
+    // Callers pass trimmed slices with the column of their first character;
+    // account for any leading whitespace anyway so the position stays exact.
+    let original = raw;
     let raw = raw.trim();
+    let column = column
+        + original[..original.len() - original.trim_start().len()]
+            .chars()
+            .count();
     if raw.is_empty() {
         return Ok(Value::Null);
     }
@@ -383,50 +468,70 @@ fn scalar_value(raw: &str) -> Result<Value, String> {
     if raw.starts_with('[') && raw.ends_with(']') {
         let inner = &raw[1..raw.len() - 1];
         let mut items = Vec::new();
-        for part in split_flow(inner) {
-            let part = part.trim();
+        for (offset, text) in split_flow(inner) {
+            let part = text.trim();
             if part.is_empty() {
                 continue;
             }
-            items.push(scalar_value(part)?);
+            let lead = text.len() - text.trim_start().len();
+            let part_column = column + 1 + inner[..offset + lead].chars().count();
+            items.push(scalar_value(part, line, part_column)?);
         }
         return Ok(Value::Seq(items));
     }
     if raw.starts_with('{') {
         if !raw.ends_with('}') {
-            return Err(format!("mapa en línea sin cerrar: «{raw}»"));
+            return Err(YamlError::at(
+                format!("mapa en línea sin cerrar: «{raw}»"),
+                line,
+                column,
+            ));
         }
         let inner = &raw[1..raw.len() - 1];
         let mut entries = Vec::new();
-        for part in split_flow(inner) {
-            let part = part.trim();
+        for (offset, text) in split_flow(inner) {
+            let part = text.trim();
             if part.is_empty() {
                 continue;
             }
-            let Some((key, value)) = split_flow_key(part) else {
-                return Err(format!(
-                    "mapa en línea: se esperaba «clave: valor» en «{part}»"
+            let lead = text.len() - text.trim_start().len();
+            let part_column = column + 1 + inner[..offset + lead].chars().count();
+            let Some((key, value, value_offset)) = split_flow_key(part) else {
+                return Err(YamlError::at(
+                    format!("mapa en línea: se esperaba «clave: valor» en «{part}»"),
+                    line,
+                    part_column,
                 ));
             };
-            entries.push((key, scalar_value(&value)?));
+            let value_column = part_column + part[..value_offset].chars().count();
+            entries.push((key, scalar_value(&value, line, value_column)?));
         }
         return Ok(Value::Map(entries));
     }
     if raw.starts_with('&') || raw.starts_with('*') || raw.starts_with('!') {
-        return Err(format!(
-            "anclas, alias y etiquetas YAML no soportados: «{raw}»"
+        return Err(YamlError::at(
+            format!("anclas, alias y etiquetas YAML no soportados: «{raw}»"),
+            line,
+            column,
         ));
     }
     if raw.starts_with('"') || raw.starts_with('\'') {
         let quote = raw.chars().next().unwrap_or('"');
         if raw.len() < 2 || !raw.ends_with(quote) {
-            return Err(format!("cadena sin cerrar: «{raw}»"));
+            return Err(YamlError::at(
+                format!("cadena sin cerrar: «{raw}»"),
+                line,
+                column,
+            ));
         }
         let inner = &raw[1..raw.len() - 1];
         // YAML escapes only apply inside double quotes; a single-quoted
         // scalar keeps its bytes (its only escape is `''`, below).
         if quote == '"' {
-            return Ok(Value::Scalar(unescape_double(inner)?));
+            let decoded = unescape_double(inner).map_err(|(offset, message)| {
+                YamlError::at(message, line, column + 1 + inner[..offset].chars().count())
+            })?;
+            return Ok(Value::Scalar(decoded));
         }
         return Ok(Value::Scalar(inner.replace("''", "'")));
     }
@@ -456,42 +561,52 @@ fn is_plain_number(raw: &str) -> bool {
     }
 }
 
-/// Resolves the YAML escapes of a double-quoted scalar.
-fn unescape_double(inner: &str) -> Result<String, String> {
+/// Resolves the YAML escapes of a double-quoted scalar. On failure returns
+/// the byte offset of the offending backslash inside `inner` next to the
+/// message, so the caller can report its exact source column.
+fn unescape_double(inner: &str) -> Result<String, (usize, String)> {
     let mut out = String::with_capacity(inner.len());
-    let mut chars = inner.chars();
-    while let Some(ch) = chars.next() {
+    let mut chars = inner.char_indices();
+    while let Some((offset, ch)) = chars.next() {
         if ch != '\\' {
             out.push(ch);
             continue;
         }
         match chars.next() {
-            Some('n') => out.push('\n'),
-            Some('r') => out.push('\r'),
-            Some('t') => out.push('\t'),
-            Some('0') => out.push('\0'),
-            Some('b') => out.push('\u{8}'),
-            Some('f') => out.push('\u{c}'),
-            Some('"') => out.push('"'),
-            Some('\\') => out.push('\\'),
-            Some('/') => out.push('/'),
-            Some(other) => {
-                return Err(format!(
-                    "escape «\\{other}» no soportado en una cadena entre comillas dobles"
+            Some((_, 'n')) => out.push('\n'),
+            Some((_, 'r')) => out.push('\r'),
+            Some((_, 't')) => out.push('\t'),
+            Some((_, '0')) => out.push('\0'),
+            Some((_, 'b')) => out.push('\u{8}'),
+            Some((_, 'f')) => out.push('\u{c}'),
+            Some((_, '"')) => out.push('"'),
+            Some((_, '\\')) => out.push('\\'),
+            Some((_, '/')) => out.push('/'),
+            Some((_, other)) => {
+                return Err((
+                    offset,
+                    format!("escape «\\{other}» no soportado en una cadena entre comillas dobles"),
                 ));
             }
-            None => return Err("cadena sin cerrar: termina en «\\»".to_owned()),
+            None => {
+                return Err((offset, "cadena sin cerrar: termina en «\\»".to_owned()));
+            }
         }
     }
     Ok(out)
 }
 
-fn split_flow(inner: &str) -> Vec<String> {
+/// Splits a flow collection body at its top-level commas, returning each raw
+/// part with the byte offset inside `inner` where it starts (after the
+/// previous comma). The offsets are what keeps nested-flow error columns
+/// anchored to the original line.
+fn split_flow(inner: &str) -> Vec<(usize, String)> {
     let mut out = Vec::new();
     let mut current = String::new();
+    let mut start = 0usize;
     let mut quote: Option<char> = None;
     let mut depth = 0i32;
-    for ch in inner.chars() {
+    for (offset, ch) in inner.char_indices() {
         match quote {
             Some(q) if ch == q => {
                 quote = None;
@@ -512,22 +627,25 @@ fn split_flow(inner: &str) -> Vec<String> {
                     current.push(ch);
                 }
                 ',' if depth == 0 => {
-                    out.push(std::mem::take(&mut current));
+                    out.push((start, std::mem::take(&mut current)));
+                    start = offset + ch.len_utf8();
                 }
                 _ => current.push(ch),
             },
         }
     }
     if !current.trim().is_empty() {
-        out.push(current);
+        out.push((start, current));
     }
     out
 }
 
 /// Splits one flow-mapping entry (`key: value`) at its top-level colon. A
 /// leading colon belongs to the key (`:method` in an Envoy header match), so
-/// the separator is the next colon that is followed by a value.
-fn split_flow_key(content: &str) -> Option<(String, String)> {
+/// the separator is the next colon that is followed by a value. Returns the
+/// key, the trimmed value and the value's byte offset in `content` so a nested
+/// value error can report its exact original column.
+fn split_flow_key(content: &str) -> Option<(String, String, usize)> {
     let mut quote: Option<char> = None;
     let mut depth = 0i32;
     for (index, ch) in content.char_indices() {
@@ -548,7 +666,9 @@ fn split_flow_key(content: &str) -> Option<(String, String)> {
                         || rest.starts_with('[');
                     if separator {
                         let key = content[..index].trim().trim_matches(['"', '\'']).to_owned();
-                        return Some((key, rest.trim_start().to_owned()));
+                        let value = rest.trim_start();
+                        let value_offset = index + 1 + (rest.len() - value.len());
+                        return Some((key, value.to_owned(), value_offset));
                     }
                 }
                 _ => {}

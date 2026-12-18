@@ -1,0 +1,11 @@
+2026-12-18 final tree (D-02 closed; wasmtime 50.0.5 security patch; test-only stabilizations)
+df3ff7acdbcaffab9ce8db79ca717b8bd5be4a7ec3744eb9ae17efd4fa4eaba0  target/release/eqproxy
+05ccc0440d830281b3e1053a02227ad069da30bb2f9dc974bf49284659fe74fd  target/debug/eqproxy
+eqproxy 0.10.3
+fmt check: exit 0
+clippy workspace --all-targets -D warnings: exit 0
+release build: exit 0
+cargo test --locked --workspace (Veyra final): 55 targets, 1191 passed, 0 failed, 8 ignored, exit 0
+nextest (Veyra final): 1191 run, 1191 passed, 8 skipped
+Veyra Proof final: ACCEPTED exit 0, .veyra/evidence/20261218T170629Z/; cargo-geiger INCONCLUSIVE
+Rust Audit final: PASS exit 0, report/rust-audit-20261218-185049.md

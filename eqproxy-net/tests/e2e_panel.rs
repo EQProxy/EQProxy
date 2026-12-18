@@ -74,6 +74,7 @@ fn state(metrics: Arc<Metrics>, modes: Arc<ServerModes>, panel: bool) -> AdminSt
         modes,
         metrics,
         apply: None,
+        apply_state: None,
         panel: panel.then(|| Arc::new(Panel::new())),
     }
 }

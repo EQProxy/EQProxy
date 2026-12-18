@@ -571,7 +571,7 @@ checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
 
 [[package]]
 name = "eqproxy-config"
-version = "0.10.3"
+version = "0.10.4"
 dependencies = [
  "eqproxy-core",
  "schemars",
@@ -583,7 +583,7 @@ dependencies = [
 
 [[package]]
 name = "eqproxy-core"
-version = "0.10.3"
+version = "0.10.4"
 dependencies = [
  "base64 0.22.1",
  "md-5",
@@ -604,7 +604,7 @@ dependencies = [
 
 [[package]]
 name = "eqproxy-net"
-version = "0.10.3"
+version = "0.10.4"
 dependencies = [
  "aws-lc-rs",
  "brotli",

@@ -1335,6 +1335,23 @@ impl ResolvedListener {
             .any(|route| route.rule.has_host_condition())
     }
 
+    /// Index of the first route whose rule matches (`first match wins`).
+    ///
+    /// This is the single first-match decision: the dataplane's
+    /// [`decide_routed`](Self::decide_routed) and the offline diagnostics
+    /// (`config explain`, `config diff --journey`) call it, so neither can
+    /// disagree about which rule won. The rule conditions themselves are
+    /// evaluated by `eqproxy_core::rules::Rule`'s shared evaluator.
+    #[must_use]
+    pub fn first_matching_route(
+        &self,
+        facts: &eqproxy_core::rules::RequestFacts<'_>,
+    ) -> Option<usize> {
+        self.routes
+            .iter()
+            .position(|route| route.rule.matches(facts))
+    }
+
     /// Decision for one request: first matching rule wins; the listener's
     /// default backend or redirect is the fallback (per-request: keep-alive
     /// connections may route each exchange differently).
@@ -1352,7 +1369,7 @@ impl ResolvedListener {
         &self,
         facts: &eqproxy_core::rules::RequestFacts<'_>,
     ) -> (RouteDecision<'_>, Option<&str>) {
-        let Some(route) = self.routes.iter().find(|route| route.rule.matches(facts)) else {
+        let Some(route_index) = self.first_matching_route(facts) else {
             if let Some(default) = &self.default_response {
                 return (
                     RouteDecision::Direct {
@@ -1400,6 +1417,7 @@ impl ResolvedListener {
                 None,
             );
         };
+        let route = &self.routes[route_index];
         let decision = {
             let headers = route.headers.as_ref();
             match &route.action {

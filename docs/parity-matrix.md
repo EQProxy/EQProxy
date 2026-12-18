@@ -1,8 +1,8 @@
 # EQProxy parity matrix — v0.9.5 (reference scope)
 
 - Status: **complete classification** of the reference scope, reviewed
-  2026-11-11 against the v0.9.5 tree and unchanged through **v0.10.3**
-  ([release record](release-0.10.3.md)). The 120 rows classify the four
+  2026-11-11 against the v0.9.5 tree and unchanged through **v0.10.4**
+  ([release record](release-0.10.4.md)). The 120 rows classify the four
   original references; Caddy and Traefik are importer-only sources with their
   own corpus/differential evidence and are not extra rows here.
 - References: HAProxy **3.4.6 LTS** (primary) / 3.0.29, nginx **1.27.1**

@@ -1,9 +1,9 @@
-# Production verdict — EQProxy v0.10.3
+# Production verdict — EQProxy v0.10.4
 
 **Verdict: NOT PRODUCTION READY.**
 
-This page is the production verdict for the v0.10.3 tree and the published
-v0.10.3 artifact. It separates what has actually been executed from what is
+This page is the production verdict for the v0.10.4 tree and the published
+v0.10.4 artifact. It separates what has actually been executed from what is
 still a hypothesis, a local-only result or a known open gap. A green build,
 tag or release is not a production declaration.
 
@@ -11,43 +11,52 @@ tag or release is not a production declaration.
 
 | Item | State |
 |---|---|
-| Branch | `main`; release commit `23de6430873681076d413b3099e399b783d3feb4` (tag `v0.10.3`, SSH-signed, object `8983a4569d889382c26dd24a15f19df36ca1a0f0`) |
-| Version | `0.10.3` in `Cargo.toml`; `CHANGELOG.md` has `## [v0.10.3] — 2026-12-15` |
-| Release record | [release-0.10.3.md](release-0.10.3.md) |
-| Published artifact | GitHub release [v0.10.3](https://github.com/EQProxy/EQProxy/releases/tag/v0.10.3), 2026-12-15T21:36:45Z, run [49635261620](https://github.com/EQProxy/EQProxy/actions/runs/49635261620) attempt 2 `success`; ten assets, `SHA256SUMS.txt` verified 9/9 after download |
-| Image | OCI index `sha256:bbbffefa391e9bfdd84d5106bfbbcde9676df6279e0974f8f0c85c377dab5d52` on GHCR and Docker Hub (`:0.10.3`, `:latest`); amd64 `sha256:3ec14365…`, arm64 `sha256:0d9450dd…`; Scout **0C 0H 0M 0L** on both |
-| Binaries | amd64 `28e68cd95c42e25fd8cabdb755942c401b086104185b180b1cddc24d0988201e`; arm64 `8a682db06681e4026b4ec55b393299b1035da6aca11ab1690730dabd2f7d4db1`; both downloaded, executed on their native hosts as `eqproxy 0.10.3` |
+| Branch | `main`; release commit `cff9b9acb1eb4abc3dedab55e8b2898dabd82123` (tag `v0.10.4`, SSH-signed, object `6dc1d00b9830ea8715fa05d7351f55ceb1b052b6`) |
+| Version | `0.10.4` in `Cargo.toml`; `CHANGELOG.md` has `## [v0.10.4] — 2026-12-18` |
+| Release record | [release-0.10.4.md](release-0.10.4.md) |
+| Published artifact | GitHub release [v0.10.4](https://github.com/EQProxy/EQProxy/releases/tag/v0.10.4), 2026-12-18T20:39:12Z, run [50373367466](https://github.com/EQProxy/EQProxy/actions/runs/50373367466) attempt 1 `success`; ten assets, `SHA256SUMS.txt` verified 9/9 after download |
+| Image | OCI index `sha256:4d312a571c78fe271ed5b26562a09a391cff7c7bc0197c8ea5207ff575e1c99c` on GHCR and Docker Hub (`:0.10.4`, `:latest`); amd64 `sha256:68731e38…`, arm64 `sha256:1d9c6fb3…`; Scout **0C 0H 0M 0L** on both |
+| Binaries | amd64 `f33fa9245acba5b56efae7f359e4348e4efe64849848dbff17d68e597d10ecd8`; arm64 `8e63cabc182b4998d9937430440f37b2c78279aa51ca3cbb6da920b7c0de7e7d`; built and verified on their native hosts by the release workflow as `eqproxy 0.10.4` |
 
 ## What the evidence shows
 
-- **Release workflow:** run `49635261620` attempt 2 completed **success**:
-  line gates (tests as unprivileged user and root, `cargo deny`, `cargo vet`,
-  semver, version and release-notes checks), native Linux builds plus SBOMs,
-  multiarch image builds, Docker Scout on both architectures, candidate image
-  E2E, admin ACL E2E on amd64 and arm64, promotion by digest, mirror to Docker
-  Hub, published-tag digest verification, re-pull/replay on both native hosts,
-  GitHub Release, `sync-main` and the Docker Hub page.
-- **Local audits:** Veyra **ACCEPTED** (`.veyra/evidence/20261215T183940Z/`);
+- **Release workflow:** run `50373367466` attempt 1 completed **success**:
+  line gates (secret scans, citations/health/docker-target/uid checks, tests as
+  unprivileged user and root, `cargo deny`, `cargo vet`, semver against
+  `v0.10.1`, version pin and release-notes checks), native Linux builds plus
+  SBOMs, multiarch image builds, Docker Scout on both architectures, candidate
+  image E2E, admin ACL E2E on amd64 and arm64, promotion by digest, mirror to
+  Docker Hub, published-tag digest verification, re-pull/replay on both native
+  hosts, GitHub Release, `sync-main` and the Docker Hub page.
+- **Local audits:** Veyra **ACCEPTED** (`.veyra/evidence/20261218T170629Z/`);
   Rust Audit **PASS** (6 reviewed baseline highs, 0 new,
-  `report/rust-audit-20261215-194231.md`). `geiger` remains **INCONCLUSIVE**.
-- **Supply chain:** `cargo deny` passed; `cargo vet --locked` passed with 65
-  newly exempted crates (32 obsolete exemptions removed; 316 exempted). Those
-  are **exemptions, not audits**; no new audit claims are made.
+  `report/rust-audit-20261218-185049.md`). `geiger` remains **INCONCLUSIVE**.
+- **Supply chain:** `cargo deny` passed; `cargo vet --locked` passed with 316
+  exempted crates (the version exemptions for Cranelift 0.137.5, Pulley 50.0.5
+  and Wasmtime 50.0.5 included). Those are **exemptions, not audits**; no new
+  audit claims are made. The root `Cargo.lock` updates Wasmtime to 50.0.5 for
+  RUSTSEC-2026-0691/0692/0693; the independent `fuzz` workspace lock is not
+  refreshed in this release and its update is a separate pending task.
 - **Images:** built natively on `netcup-bench` (amd64) and `oracle-quasar`
   (arm64), promoted by digest, re-pulled from GHCR and Docker Hub on both
   architectures and replayed with real validation, config apply and live HTTP
   200 traffic. Scout reports 0C/0H/0M/0L on both.
-- **Importers:** ingress-nginx joins nginx, HAProxy, Envoy, Caddy and Traefik.
-  The ingress-nginx surface classifies 117 annotations and 192 ConfigMap
-  options and was exercised with a real `kind` + ingress-nginx journey;
-  unsupported cases remain explicit `revisar`/`rechazada`. Envoy remains
-  detection/partial conversion.
-- **ACME:** integrated HTTP-01, TLS-ALPN-01 and DNS-01 issuance/renewal with
-  persistent state and hot rotation; the release includes the ACME work
-  already in the tree.
-- **Limits under test:** per-route connect/read/send/response-head limits apply
-  to H1/H2/H3. Send under backpressure was observed as a stream reset, not a
-  readable 504; the healthy stream completed.
+- **Diagnostics:** `config explain` names the winning rule/default and failed
+  predicates from the same evaluation the proxy uses; `config diff --journey`
+  classifies traffic changes; `config import --explain` traces each walked
+  directive; errors carry `archivo:línea:columna`, field, stable `E_*` code,
+  cause and example; `validate`/`explain`/`diff`/`import` emit versioned JSON;
+  failed applies leave `eqproxy_config_apply_total{result}` and
+  `/api/v1/status.config_apply` with `serving_previous`; static configuration
+  failures are detected before listener sockets.
+- **Limits under test:** D-02 keeps `location: null` for errors without a real
+  source position and the YAML nested-flow column stays `null`; D-03
+  unreachable-rule warnings stay conservative; D-09's bind trace is macOS-only
+  (earlier debug binary), with no Linux trace.
+- **Tests:** on the macOS preparation tree `cargo test --workspace` reported
+  1,191 passed, 0 failed, 8 ignored; on the tagged Linux tree the guard's
+  unprivileged and root runs and the linux job each reported 1,192 passed, 0
+  failed, 8 ignored (declared harnesses).
 
 ## What remains unproven
 
@@ -68,6 +77,8 @@ tag or release is not a production declaration.
   checksum is published and verified, not a reproducibility proof.
 - **geiger is INCONCLUSIVE**, so unsafe-count coverage is a lower bound; the
   cargo-vet exemptions are not audits.
+- **The fuzz workspace lock** still pins Wasmtime 50.0.1; the advisory update
+  is limited to the root lockfile and the fuzz refresh remains pending.
 
 ## Release gates that did run
 
@@ -75,13 +86,14 @@ tag or release is not a production declaration.
 |---|---|---|
 | `cargo fmt --all -- --check` | macOS workspace | exit 0 |
 | `cargo clippy --workspace --all-targets -- -D warnings` | macOS workspace | exit 0 |
-| Release workflow line gates (tests unprivileged + root, deny, vet, semver, notes) | GitHub + native hosts | success |
+| `cargo build --workspace --release` | macOS workspace | exit 0 |
+| Release workflow line gates (tests unprivileged + root, deny, vet, semver, pin, notes) | GitHub + native hosts | success |
 | `cargo build --workspace --release` and binary E2E | amd64 + arm64 | success |
 | Veyra `audit . --profile standard` | macOS workspace | ACCEPTED |
 | Rust Audit gate | macOS workspace | PASS |
 | Admin socket ACL E2E | native amd64 + arm64 | success |
 | Docker Scout both architectures | published candidate index | 0 critical / 0 high / 0 medium / 0 low |
-| Release workflow `49635261620` attempt 2 | native hosts + GitHub | success |
+| Release workflow `50373367466` attempt 1 | native hosts + GitHub | success |
 
 See [KNOWN_GAPS](../KNOWN_GAPS.md) for the full open list and
-[release-0.10.3.md](release-0.10.3.md) for the cut record.
+[release-0.10.4.md](release-0.10.4.md) for the cut record.

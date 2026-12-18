@@ -1,0 +1,47 @@
+version: 0.10.4
+tree: release commit cff9b9a (+ later docs refresh on main)
+
+# Preparation tree (2026-12-18, macOS workspace, before the release commit)
+cargo fmt --all -- --check: exit 0
+cargo clippy --workspace --all-targets -- -D warnings: exit 0
+cargo build --workspace --release: exit 0
+cargo test --workspace --no-fail-fast: exit 0, 55 targets, 1191 passed, 0 failed, 8 ignored
+cargo nextest: 1191 run / 1191 passed / 8 skipped
+veyra audit . --profile standard: ACCEPTED, exit 0, .veyra/evidence/20261218T170629Z/
+  (coverage 83.69%; cargo-geiger INCONCLUSIVE, not a pass)
+rust-audit-gate.sh: PASS, exit 0, report/rust-audit-20261218-185049.md
+  (6 reviewed baseline high, 0 new/extra/stale)
+cargo audit: exit 0; cargo deny check: advisories ok, bans ok, licenses ok, sources ok
+check-release-notes.py --version 0.10.4: OK (12 lines, 173 words, 6 highlights)
+git diff --check 2fd7879..HEAD: exit 0
+
+# Release-tree gates (run 50373367466, tag v0.10.4, attempt 1 success)
+guard (155405797062): success
+  secret self-test OK; no secrets in tracked files; no secrets added in origin/main..HEAD
+  detector self-tests and line gates (citations, short health probes, docker target, uid-skip) OK
+  tests unprivileged: 55 targets, 1192 passed, 0 failed, 8 ignored; uid-skip detector OK
+  tests as root: 55 targets, 1192 passed, 0 failed, 8 ignored; uid-skip detector OK
+  cargo deny check: advisories ok, bans ok, licenses ok, sources ok
+  cargo vet --locked: Vetting Succeeded (316 exempted)
+  cargo semver-checks --baseline-rev v0.10.1 --release-type major: no semver update required
+  version pin: tag=v0.10.4 workspace version=0.10.4
+  check-release-notes.py: OK
+linux (155419349445): success; cargo test --workspace 1192 passed, 0 failed, 8 ignored
+image (155433046811): success; Scout gate critical/high=0 on linux/amd64 and linux/arm64;
+  candidate E2E and admin ACL E2E on both native hosts; promoted by digest; mirror;
+  published tag verification; re-pull/replay on both native servers
+release (155443088473): success; ten assets; SHA256SUMS 9 lines / 9 assets
+sync-main (155443325731): success; dockerhub_page (155443331108): success
+
+# Local post-publication checks (2026-12-18)
+cargo vet --locked on cff9b9a: exit 0, Vetting Succeeded (316 exempted)
+git diff --name-only 2fd7879..cff9b9a: 70 paths, equal to proposed-inclusion.txt
+git show -s --format=%B HEAD | grep -iE '^(co-authored-by:|generated with)': no match
+gh release download v0.10.4: 10 assets; shasum -a 256 -c SHA256SUMS.txt: 9/9 OK
+local sha256 == GitHub asset digest for all 10 assets
+diff -r extracted source tarball vs git archive v0.10.4: empty (4210 files)
+docker buildx imagetools inspect: ghcr 0.10.4/latest and exyonq 0.10.4/latest -> sha256:4d312a57...
+docker run --platform linux/arm64 (native arm64 Mac): ghcr and exyonq 0.10.4 -> eqproxy 0.10.4
+SBOM: 4/4 CycloneDX 1.3, version 0.10.4, components 242/51/30/212
+NOT EXECUTED: re-running downloaded release binaries on native servers from this session
+  (/Volumes/GITHUB_KEYS not mounted).

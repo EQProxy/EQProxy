@@ -4,7 +4,7 @@ Language: **English** (public documentation).
 
 > **Historical record (2026-11-07).** This page documents the registry
 > migration as it was executed; it does not describe the current release.
-> Current release: [v0.10.3](release-0.10.3.md), published to
+> Current release: [v0.10.4](release-0.10.4.md), published to
 > `ghcr.io/eqproxy/eqproxy` and `exyonq/eqproxy`.
 
 Status: **package copy and historical-tag archive executed and verified;

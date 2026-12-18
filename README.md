@@ -64,10 +64,10 @@ JSON Schema for editor completion; `doctor` and the
 
 ## Status
 
-**v0.10.3 · pre-1.0 · not production-ready.** Published 2026-12-15
-([release record](docs/release-0.10.3.md)): GitHub release
-[v0.10.3](https://github.com/EQProxy/EQProxy/releases/tag/v0.10.3), image index
-`sha256:bbbffefa…` on GHCR and Docker Hub behind `:0.10.3` and `:latest`, Scout
+**v0.10.4 · pre-1.0 · not production-ready.** Published 2026-12-18
+([release record](docs/release-0.10.4.md)): GitHub release
+[v0.10.4](https://github.com/EQProxy/EQProxy/releases/tag/v0.10.4), image index
+`sha256:4d312a57…` on GHCR and Docker Hub behind `:0.10.4` and `:latest`, Scout
 0 critical / 0 high / 0 medium / 0 low on both architectures, and ten release
 assets with `SHA256SUMS.txt` verified after download. There are still no users
 outside the author.

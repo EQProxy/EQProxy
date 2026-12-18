@@ -1,7 +1,7 @@
 # EQProxy documentation
 
-**Current release: v0.10.3** (2026-12-15) —
-[release record](release-0.10.3.md) ·
+**Current release: v0.10.4** (2026-12-18) —
+[release record](release-0.10.4.md) ·
 [production verdict](production-verdict.md) ·
 [CHANGELOG](../CHANGELOG.md).
 
@@ -35,6 +35,7 @@ install. The current artifact is the one linked above and in the root
 | [ingress-nginx-configmap.md](ingress-nginx-configmap.md) | 192 ConfigMap options with generated verdicts, real conversions and limits |
 | [ingress-nginx-migration-guide.md](ingress-nginx-migration-guide.md) | Operator guide: inventory, import, validate, shadow, cutover, rollback and retirement |
 | [evidence/v0104-diagnostics.md](evidence/v0104-diagnostics.md) | v0.10.4 (D-01…D-10): explain/diff/journeys, error contract, import trace, apply observability, static gate and audits |
+| [evidence/v0104-release/README.md](evidence/v0104-release/README.md) | v0.10.4 release evidence index: publication record, gates, asset hashes and verification |
 | [evidence/v0103-i04-configmap.md](evidence/v0103-i04-configmap.md) | I-04: 192 ConfigMap rows, real body/timeout conversions and Dylint repair |
 | [evidence/v0103-i05-types.md](evidence/v0103-i05-types.md) | I-05: YAML types, string validation and h2/route remanentes |
 | [evidence/v0103-i06-passthrough-udp.md](evidence/v0103-i06-passthrough-udp.md) | I-06: ssl-passthrough/UDP rejection, TCP TLS alternative and H3 diagnosis |
@@ -54,7 +55,8 @@ Newest first. Each page is kept as published; later releases do not rewrite it.
 
 | Version | Date | Record |
 |---|---|---|
-| **v0.10.3** | 2026-12-15 | [release-0.10.3.md](release-0.10.3.md) — **current** |
+| **v0.10.4** | 2026-12-18 | [release-0.10.4.md](release-0.10.4.md) — **current** |
+| v0.10.3 | 2026-12-15 | [release-0.10.3.md](release-0.10.3.md) |
 | v0.10.2 | 2026-12-06 | [release-0.10.2.md](release-0.10.2.md) |
 | v0.10.1 | 2026-11-28 | [release-0.10.1.md](release-0.10.1.md) |
 | v0.10.0 | 2026-11-16 | [release-0.10.0.md](release-0.10.0.md) |
@@ -65,5 +67,5 @@ Newest first. Each page is kept as published; later releases do not rewrite it.
 | v0.8.5 | 2026-10-31 | [release-0.8.5.md](release-0.8.5.md) |
 
 The short, user-facing notes of the current release are in
-[release-notes/v0.10.3.md](release-notes/v0.10.3.md); the full record is
+[release-notes/v0.10.4.md](release-notes/v0.10.4.md); the full record is
 [CHANGELOG.md](../CHANGELOG.md).

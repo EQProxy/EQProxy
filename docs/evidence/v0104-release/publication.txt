@@ -1,0 +1,49 @@
+# v0.10.4 publication verification (executed 2026-12-18)
+commit: cff9b9acb1eb4abc3dedab55e8b2898dabd82123
+tag: v0.10.4 (SSH-signed annotated, object 6dc1d00b9830ea8715fa05d7351f55ceb1b052b6)
+main: cff9b9a at publication; sync-main job 155443325731 success; post-publication docs commit separate
+workflow: run 50373367466 attempt 1, success (2026-12-18T19:37:51Z -> 20:39:55Z)
+  https://github.com/EQProxy/EQProxy/actions/runs/50373367466
+  guard 155405797062 success; native-preflight 155405797336 success;
+  linux 155419349445 success; image 155433046811 success;
+  release 155443088473 success; sync-main 155443325731 success;
+  dockerhub_page 155443331108 success
+other runs: CI 50373363028 success; CodeQL 50373360791 success
+release: https://github.com/EQProxy/EQProxy/releases/tag/v0.10.4
+  published 2026-12-18T20:39:12Z, 10 assets, SHA256SUMS 9/9 OK after download
+published image index (GHCR and Docker Hub):
+  sha256:4d312a571c78fe271ed5b26562a09a391cff7c7bc0197c8ea5207ff575e1c99c
+  tags: ghcr.io/eqproxy/eqproxy:0.10.4, :latest, :0.10.4-candidate;
+        docker.io/exyonq/eqproxy:0.10.4, :latest
+  linux/amd64 manifest: sha256:68731e38564410d3b57214108bb4c55a37d6ca92170ed75aab1721fc60ea5893
+  linux/arm64 manifest: sha256:1d9c6fb35b5cab1dd59f93900f20e669ff6c2a1f0511570de5a4b3bbc107970d
+  attestation manifests: amd64 sha256:9b71f2bd54d3ca68baf658f4c4df3b3b54f64aca32e6368c0d3fcf9bdbaf6519,
+                         arm64 sha256:4a84eacca512370680c04207e7bac84c60b8d3330a7f47b3533e8df8835a6ef3
+  provenance attestation: https://github.com/EQProxy/EQProxy/attestations/83669822
+  Scout: 0 critical / 0 high / 0 medium / 0 low on linux/amd64 and linux/arm64
+         (70 packages each; amd64 report digest 68731e38..., arm64 1d9c6fb3...)
+  candidate index scanned: sha256:4d312a57... (same digest that was promoted)
+  registry re-check: docker buildx imagetools inspect on ghcr 0.10.4/latest and
+    exyonq 0.10.4/latest -> index 4d312a57... with the manifests above
+release assets (local sha256 == SHA256SUMS == GitHub asset digest):
+  eqproxy-linux-amd64 f33fa9245acba5b56efae7f359e4348e4efe64849848dbff17d68e597d10ecd8
+  eqproxy-linux-arm64 8e63cabc182b4998d9937430440f37b2c78279aa51ca3cbb6da920b7c0de7e7d
+  eqproxy-0.10.4-src.tar.gz e7a150dca7583e994a6b6f64e7a712255d3ce30f30884a2e43f9c7792a2b5935
+  eqproxy-cli.cdx.json fd72d3bec04348a3c83d6fdae927bc7fde4d1d677149d7c5581bcf0c2866a900
+  eqproxy-config.cdx.json 905c90b79d61f5785c339354f46eb26e3b12ded4bc4d36d0d26601d96a9e5683
+  eqproxy-core.cdx.json 529fbf38347bc5c9013c883789e767caa4fb7f1e0d07c34a22b9617dbaf34c61
+  eqproxy-net.cdx.json 4b8e8b55b47c0e28c79f526697b532e8efcc0674607119e9379bd6577e03af3f
+  SCOUT-0.10.4-linux-amd64.md 72cb145cc54067357fbe18e6dbdf9bc1597329758030ac251ea909d5756550ce
+  SCOUT-0.10.4-linux-arm64.md 323bb880a00972abfb31f760a37fa0362470af7bffec046b7111555eb8e78c57
+  SHA256SUMS.txt ab2ccf25a9e45fbb7f8e569fcef7fd2e6950b87d52282f16264a3e29d8851460
+binaries: workflow verified natively on both servers -> eqproxy 0.10.4, sha256
+  matches the published assets; validate OK; live traffic HTTP 200
+SBOMs: 4/4 CycloneDX 1.3, version 0.10.4 (cli 242, config 51, core 30, net 212 components)
+source tarball: content and file list identical to git archive v0.10.4 (4210 files)
+re-pull/replay (workflow): GHCR + Docker Hub, amd64 + arm64 -> --version, ALPN h2,
+  reject h3 TCP, config apply, image validate, live traffic HTTP 200; both passed
+local image run (arm64 Mac, native): docker pull ghcr/exyonq 0.10.4 -> --version
+  says eqproxy 0.10.4; local image digest sha256:4d312a57...
+NOT EXECUTED: re-running the downloaded release binaries on the native servers
+  from this session; /Volumes/GITHUB_KEYS is not mounted (SSH key missing).
+  The workflow's native binary verification and image replay executed and passed.

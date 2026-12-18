@@ -1,8 +1,8 @@
 # Contributing to EQProxy
 
-EQProxy is a reverse proxy and load balancer in Rust. It is pre-1.0: v0.10.3 is
-the current release (2026-12-15); its publication record is in
-[docs/release-0.10.3.md](docs/release-0.10.3.md), and v0.10.2 remains the
+EQProxy is a reverse proxy and load balancer in Rust. It is pre-1.0: v0.10.4 is
+the current release (2026-12-18); its publication record is in
+[docs/release-0.10.4.md](docs/release-0.10.4.md), and v0.10.3 remains the
 previous published release. Issues and pull requests are
 welcome; for a change that touches behaviour, configuration or the wire
 protocol, open an issue first so the scope can be agreed before code is
@@ -179,22 +179,35 @@ git log origin/main..HEAD --format=%b | grep -iE '^co-authored-by:'
 
 ## Releases
 
-### Latest published release — v0.10.3
+### Latest published release — v0.10.4
+
+`v0.10.4` was published `2026-12-18T20:39:12Z` from the annotated, SSH-signed
+tag `v0.10.4` over commit `cff9b9acb1eb4abc3dedab55e8b2898dabd82123`. Workflow
+run [50373367466](https://github.com/EQProxy/EQProxy/actions/runs/50373367466)
+attempt 1 completed `success`. The GitHub Release
+[v0.10.4](https://github.com/EQProxy/EQProxy/releases/tag/v0.10.4) carries ten
+assets: the two Linux binaries, source tarball, four CycloneDX SBOMs, two Scout
+reports and `SHA256SUMS.txt`; the downloaded checksums verify 9/9. The image
+index `sha256:4d312a571c78fe271ed5b26562a09a391cff7c7bc0197c8ea5207ff575e1c99c`
+is on GHCR and Docker Hub behind `:0.10.4` and `:latest`, with Scout
+0C/0H/0M/0L on both architectures. The full record and verification are in
+[docs/release-0.10.4.md](docs/release-0.10.4.md). The section below is the
+previous published release, kept as history.
+
+### Previous published release — v0.10.3
 
 `v0.10.3` was published `2026-12-15T21:36:45Z` from the annotated, SSH-signed
 tag `v0.10.3` over commit `23de6430873681076d413b3099e399b783d3feb4`. Workflow
 run [49635261620](https://github.com/EQProxy/EQProxy/actions/runs/49635261620)
 attempt 2 completed `success`. The GitHub Release
 [v0.10.3](https://github.com/EQProxy/EQProxy/releases/tag/v0.10.3) carries ten
-assets: the two Linux binaries, source tarball, four CycloneDX SBOMs, two Scout
-reports and `SHA256SUMS.txt`; the downloaded checksums verify 9/9. The image
-index `sha256:bbbffefa391e9bfdd84d5106bfbbcde9676df6279e0974f8f0c85c377dab5d52`
-is on GHCR and Docker Hub behind `:0.10.3` and `:latest`, with Scout
-0C/0H/0M/0L on both architectures. The full record and verification are in
-[docs/release-0.10.3.md](docs/release-0.10.3.md). The section below is the
-previous published release, kept as history.
+assets; the downloaded checksums verify 9/9. The image index
+`sha256:bbbffefa391e9bfdd84d5106bfbbcde9676df6279e0974f8f0c85c377dab5d52` is on
+GHCR and Docker Hub behind `:0.10.3` and `:latest`, with Scout 0C/0H/0M/0L on
+both architectures. The full record is in
+[docs/release-0.10.3.md](docs/release-0.10.3.md).
 
-### Previous published release — v0.10.2
+### Earlier published release — v0.10.2
 
 `v0.10.2` was published `2026-12-06T00:44:00Z` from the annotated, SSH-signed
 tag `v0.10.2` over commit `3fc17b5`. The tag run

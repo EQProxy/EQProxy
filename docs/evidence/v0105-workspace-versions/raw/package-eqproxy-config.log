@@ -1,0 +1,12 @@
+    Blocking waiting for file lock on package cache
+warning: manifest has no documentation, homepage or repository
+  |
+  = note: see https://doc.rust-lang.org/cargo/reference/manifest.html#package-metadata for more info
+   Packaging eqproxy-config v0.10.5 (/Volumes/Lexar/Cursor/EQProxy/eqproxy-config)
+    Updating crates.io index
+error: failed to prepare local package for uploading
+
+Caused by:
+  no matching package named `eqproxy-core` found
+  location searched: crates.io index
+  required by package `eqproxy-config v0.10.5 (/Volumes/Lexar/Cursor/EQProxy/eqproxy-config)`

@@ -1,0 +1,325 @@
+=== old candidate arm64 gate ===
+    i New version 1.30.0 available (installed version is 1.28.0) at https://github.com/docker/scout-cli
+    ✓ SBOM of image already cached, 70 packages indexed
+    ✗ Detected 11 vulnerable packages with a total of 3 vulnerabilities
+
+
+## Overview
+
+                   │               Analyzed Image               
+───────────────────┼────────────────────────────────────────────
+ Target            │  ghcr.io/eqproxy/eqproxy:0.10.5-candidate  
+   digest          │  0fdf0033b3a1                              
+   platform        │ linux/arm64                                
+   provenance      │ https://github.com/EQProxy/EQProxy.git     
+                   │  https://github.com/EQProxy/EQProxy/blob/dd088c3e6df55fdc1852154648ace122e8b421b5  
+   vulnerabilities │    0C    33H     0M     0L                 
+   size            │ 21 MB                                      
+   packages        │ 70                                         
+                   │                                            
+ Base image        │  cgr.dev/chainguard/wolfi-base:latest      
+                   │  2e22ccbdda93                              
+
+
+## Packages and Vulnerabilities
+
+   0C     3H     0M     0L  ld-linux-2.44 2.44-r31
+pkg:apk/wolfi/ld-linux-2.44@2.44-r31?arch=aarch64&origin=glibc-2.44
+
+https://github.com/EQProxy/EQProxy/blob/dd088c3e6df55fdc1852154648ace122e8b421b5/Dockerfile#L98-L98
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:2e22ccbdda930c47e6b315a6a41a7480c595fc0a0ddfadda0fad58b1edb86e54 AS runtime
+
+    ✗ HIGH CVE-2026-136270
+      https://scout.docker.com/v/CVE-2026-136270?s=chainguard&n=ld-linux-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r34
+      Affected range : <2.44-r34 
+      Fixed version  : 2.44-r34  
+    
+    ✗ HIGH CVE-2026-146838
+      https://scout.docker.com/v/CVE-2026-146838?s=chainguard&n=ld-linux-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r34
+      Affected range : <2.44-r34 
+      Fixed version  : 2.44-r34  
+    
+    ✗ HIGH CVE-2026-146837
+      https://scout.docker.com/v/CVE-2026-146837?s=chainguard&n=ld-linux-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r38
+      Affected range : <2.44-r38 
+      Fixed version  : 2.44-r38  
+    
+
+   0C     3H     0M     0L  ld-linux-2.44 2.44-r31
+pkg:apk/wolfi/ld-linux-2.44@2.44-r31?arch=aarch64&distro=wolfi
+
+https://github.com/EQProxy/EQProxy/blob/dd088c3e6df55fdc1852154648ace122e8b421b5/Dockerfile#L98-L98
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:2e22ccbdda930c47e6b315a6a41a7480c595fc0a0ddfadda0fad58b1edb86e54 AS runtime
+
+    ✗ HIGH CVE-2026-136270
+      https://scout.docker.com/v/CVE-2026-136270?s=chainguard&n=ld-linux-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r34
+      Affected range : <2.44-r34 
+      Fixed version  : 2.44-r34  
+    
+    ✗ HIGH CVE-2026-146838
+      https://scout.docker.com/v/CVE-2026-146838?s=chainguard&n=ld-linux-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r34
+      Affected range : <2.44-r34 
+      Fixed version  : 2.44-r34  
+    
+    ✗ HIGH CVE-2026-146837
+      https://scout.docker.com/v/CVE-2026-146837?s=chainguard&n=ld-linux-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r38
+      Affected range : <2.44-r38 
+      Fixed version  : 2.44-r38  
+    
+
+   0C     3H     0M     0L  libcrypt1-2.44 2.44-r31
+pkg:apk/wolfi/libcrypt1-2.44@2.44-r31?arch=aarch64&origin=glibc-2.44
+
+https://github.com/EQProxy/EQProxy/blob/dd088c3e6df55fdc1852154648ace122e8b421b5/Dockerfile#L98-L98
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:2e22ccbdda930c47e6b315a6a41a7480c595fc0a0ddfadda0fad58b1edb86e54 AS runtime
+
+    ✗ HIGH CVE-2026-136270
+      https://scout.docker.com/v/CVE-2026-136270?s=chainguard&n=libcrypt1-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r34
+      Affected range : <2.44-r34 
+      Fixed version  : 2.44-r34  
+    
+    ✗ HIGH CVE-2026-146838
+      https://scout.docker.com/v/CVE-2026-146838?s=chainguard&n=libcrypt1-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r34
+      Affected range : <2.44-r34 
+      Fixed version  : 2.44-r34  
+    
+    ✗ HIGH CVE-2026-146837
+      https://scout.docker.com/v/CVE-2026-146837?s=chainguard&n=libcrypt1-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r38
+      Affected range : <2.44-r38 
+      Fixed version  : 2.44-r38  
+    
+
+   0C     3H     0M     0L  glibc-2.44-locale-posix 2.44-r31
+pkg:apk/wolfi/glibc-2.44-locale-posix@2.44-r31?arch=aarch64&distro=wolfi-20230201&upstream=glibc-2.44
+
+https://github.com/EQProxy/EQProxy/blob/dd088c3e6df55fdc1852154648ace122e8b421b5/Dockerfile#L98-L98
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:2e22ccbdda930c47e6b315a6a41a7480c595fc0a0ddfadda0fad58b1edb86e54 AS runtime
+
+    ✗ HIGH CVE-2026-136270
+      https://scout.docker.com/v/CVE-2026-136270?s=chainguard&n=glibc-2.44-locale-posix&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r34
+      Affected range : <2.44-r34 
+      Fixed version  : 2.44-r34  
+    
+    ✗ HIGH CVE-2026-146838
+      https://scout.docker.com/v/CVE-2026-146838?s=chainguard&n=glibc-2.44-locale-posix&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r34
+      Affected range : <2.44-r34 
+      Fixed version  : 2.44-r34  
+    
+    ✗ HIGH CVE-2026-146837
+      https://scout.docker.com/v/CVE-2026-146837?s=chainguard&n=glibc-2.44-locale-posix&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r38
+      Affected range : <2.44-r38 
+      Fixed version  : 2.44-r38  
+    
+
+   0C     3H     0M     0L  glibc-2.44 2.44-r31
+pkg:apk/wolfi/glibc-2.44@2.44-r31?arch=aarch64&origin=glibc-2.44
+
+https://github.com/EQProxy/EQProxy/blob/dd088c3e6df55fdc1852154648ace122e8b421b5/Dockerfile#L98-L98
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:2e22ccbdda930c47e6b315a6a41a7480c595fc0a0ddfadda0fad58b1edb86e54 AS runtime
+
+    ✗ HIGH CVE-2026-136270
+      https://scout.docker.com/v/CVE-2026-136270?s=chainguard&n=glibc-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r34
+      Affected range : <2.44-r34 
+      Fixed version  : 2.44-r34  
+    
+    ✗ HIGH CVE-2026-146838
+      https://scout.docker.com/v/CVE-2026-146838?s=chainguard&n=glibc-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r34
+      Affected range : <2.44-r34 
+      Fixed version  : 2.44-r34  
+    
+    ✗ HIGH CVE-2026-146837
+      https://scout.docker.com/v/CVE-2026-146837?s=chainguard&n=glibc-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r38
+      Affected range : <2.44-r38 
+      Fixed version  : 2.44-r38  
+    
+
+   0C     3H     0M     0L  glibc-2.44 2.44-r31
+pkg:apk/wolfi/glibc-2.44@2.44-r31?arch=aarch64&distro=wolfi
+
+https://github.com/EQProxy/EQProxy/blob/dd088c3e6df55fdc1852154648ace122e8b421b5/Dockerfile#L98-L98
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:2e22ccbdda930c47e6b315a6a41a7480c595fc0a0ddfadda0fad58b1edb86e54 AS runtime
+
+    ✗ HIGH CVE-2026-136270
+      https://scout.docker.com/v/CVE-2026-136270?s=chainguard&n=glibc-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r34
+      Affected range : <2.44-r34 
+      Fixed version  : 2.44-r34  
+    
+    ✗ HIGH CVE-2026-146838
+      https://scout.docker.com/v/CVE-2026-146838?s=chainguard&n=glibc-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r34
+      Affected range : <2.44-r34 
+      Fixed version  : 2.44-r34  
+    
+    ✗ HIGH CVE-2026-146837
+      https://scout.docker.com/v/CVE-2026-146837?s=chainguard&n=glibc-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r38
+      Affected range : <2.44-r38 
+      Fixed version  : 2.44-r38  
+    
+
+   0C     3H     0M     0L  ld-linux-2.44 2.44-r31
+pkg:apk/wolfi/ld-linux-2.44@2.44-r31?arch=aarch64&distro=wolfi-20230201&upstream=glibc-2.44
+
+https://github.com/EQProxy/EQProxy/blob/dd088c3e6df55fdc1852154648ace122e8b421b5/Dockerfile#L98-L98
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:2e22ccbdda930c47e6b315a6a41a7480c595fc0a0ddfadda0fad58b1edb86e54 AS runtime
+
+    ✗ HIGH CVE-2026-136270
+      https://scout.docker.com/v/CVE-2026-136270?s=chainguard&n=ld-linux-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r34
+      Affected range : <2.44-r34 
+      Fixed version  : 2.44-r34  
+    
+    ✗ HIGH CVE-2026-146838
+      https://scout.docker.com/v/CVE-2026-146838?s=chainguard&n=ld-linux-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r34
+      Affected range : <2.44-r34 
+      Fixed version  : 2.44-r34  
+    
+    ✗ HIGH CVE-2026-146837
+      https://scout.docker.com/v/CVE-2026-146837?s=chainguard&n=ld-linux-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r38
+      Affected range : <2.44-r38 
+      Fixed version  : 2.44-r38  
+    
+
+   0C     3H     0M     0L  glibc-2.44-locale-posix 2.44-r31
+pkg:apk/wolfi/glibc-2.44-locale-posix@2.44-r31?arch=aarch64&origin=glibc-2.44
+
+https://github.com/EQProxy/EQProxy/blob/dd088c3e6df55fdc1852154648ace122e8b421b5/Dockerfile#L98-L98
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:2e22ccbdda930c47e6b315a6a41a7480c595fc0a0ddfadda0fad58b1edb86e54 AS runtime
+
+    ✗ HIGH CVE-2026-136270
+      https://scout.docker.com/v/CVE-2026-136270?s=chainguard&n=glibc-2.44-locale-posix&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r34
+      Affected range : <2.44-r34 
+      Fixed version  : 2.44-r34  
+    
+    ✗ HIGH CVE-2026-146838
+      https://scout.docker.com/v/CVE-2026-146838?s=chainguard&n=glibc-2.44-locale-posix&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r34
+      Affected range : <2.44-r34 
+      Fixed version  : 2.44-r34  
+    
+    ✗ HIGH CVE-2026-146837
+      https://scout.docker.com/v/CVE-2026-146837?s=chainguard&n=glibc-2.44-locale-posix&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r38
+      Affected range : <2.44-r38 
+      Fixed version  : 2.44-r38  
+    
+
+   0C     3H     0M     0L  glibc-2.44-locale-posix 2.44-r31
+pkg:apk/wolfi/glibc-2.44-locale-posix@2.44-r31?arch=aarch64&distro=wolfi
+
+https://github.com/EQProxy/EQProxy/blob/dd088c3e6df55fdc1852154648ace122e8b421b5/Dockerfile#L98-L98
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:2e22ccbdda930c47e6b315a6a41a7480c595fc0a0ddfadda0fad58b1edb86e54 AS runtime
+
+    ✗ HIGH CVE-2026-136270
+      https://scout.docker.com/v/CVE-2026-136270?s=chainguard&n=glibc-2.44-locale-posix&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r34
+      Affected range : <2.44-r34 
+      Fixed version  : 2.44-r34  
+    
+    ✗ HIGH CVE-2026-146838
+      https://scout.docker.com/v/CVE-2026-146838?s=chainguard&n=glibc-2.44-locale-posix&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r34
+      Affected range : <2.44-r34 
+      Fixed version  : 2.44-r34  
+    
+    ✗ HIGH CVE-2026-146837
+      https://scout.docker.com/v/CVE-2026-146837?s=chainguard&n=glibc-2.44-locale-posix&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r38
+      Affected range : <2.44-r38 
+      Fixed version  : 2.44-r38  
+    
+
+   0C     3H     0M     0L  libcrypt1-2.44 2.44-r31
+pkg:apk/wolfi/libcrypt1-2.44@2.44-r31?arch=aarch64&distro=wolfi
+
+https://github.com/EQProxy/EQProxy/blob/dd088c3e6df55fdc1852154648ace122e8b421b5/Dockerfile#L98-L98
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:2e22ccbdda930c47e6b315a6a41a7480c595fc0a0ddfadda0fad58b1edb86e54 AS runtime
+
+    ✗ HIGH CVE-2026-136270
+      https://scout.docker.com/v/CVE-2026-136270?s=chainguard&n=libcrypt1-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r34
+      Affected range : <2.44-r34 
+      Fixed version  : 2.44-r34  
+    
+    ✗ HIGH CVE-2026-146838
+      https://scout.docker.com/v/CVE-2026-146838?s=chainguard&n=libcrypt1-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r34
+      Affected range : <2.44-r34 
+      Fixed version  : 2.44-r34  
+    
+    ✗ HIGH CVE-2026-146837
+      https://scout.docker.com/v/CVE-2026-146837?s=chainguard&n=libcrypt1-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r38
+      Affected range : <2.44-r38 
+      Fixed version  : 2.44-r38  
+    
+
+   0C     3H     0M     0L  libcrypt1-2.44 2.44-r31
+pkg:apk/wolfi/libcrypt1-2.44@2.44-r31?arch=aarch64&distro=wolfi-20230201&upstream=glibc-2.44
+
+https://github.com/EQProxy/EQProxy/blob/dd088c3e6df55fdc1852154648ace122e8b421b5/Dockerfile#L98-L98
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:2e22ccbdda930c47e6b315a6a41a7480c595fc0a0ddfadda0fad58b1edb86e54 AS runtime
+
+    ✗ HIGH CVE-2026-136270
+      https://scout.docker.com/v/CVE-2026-136270?s=chainguard&n=libcrypt1-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r34
+      Affected range : <2.44-r34 
+      Fixed version  : 2.44-r34  
+    
+    ✗ HIGH CVE-2026-146838
+      https://scout.docker.com/v/CVE-2026-146838?s=chainguard&n=libcrypt1-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r34
+      Affected range : <2.44-r34 
+      Fixed version  : 2.44-r34  
+    
+    ✗ HIGH CVE-2026-146837
+      https://scout.docker.com/v/CVE-2026-146837?s=chainguard&n=libcrypt1-2.44&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r38
+      Affected range : <2.44-r38 
+      Fixed version  : 2.44-r38  
+    
+
+
+33 vulnerabilities found in 11 packages
+  CRITICAL  0  
+  HIGH      33 
+  MEDIUM    0  
+  LOW       0  
+
+
+What's next:
+    View base image update recommendations → docker scout recommendations ghcr.io/eqproxy/eqproxy:0.10.5-candidate
+
+EXIT:2
+=== updated base linux/amd64 ===
+    i New version 1.30.0 available (installed version is 1.28.0) at https://github.com/docker/scout-cli
+    ✓ SBOM of image already cached, 82 packages indexed
+    ✓ No vulnerable package detected
+
+
+## Overview
+
+                   │             Analyzed Image             
+───────────────────┼────────────────────────────────────────
+ Target            │  cgr.dev/chainguard/wolfi-base:latest  
+   digest          │  f3f22dd33a83                          
+   platform        │ linux/amd64                            
+   vulnerabilities │    0C     0H     0M     0L             
+   size            │ 8.2 MB                                 
+   packages        │ 82                                     
+
+
+## Packages and Vulnerabilities
+
+  No vulnerable packages detected
+
+EXIT:0
+=== updated base linux/arm64 ===
+    i New version 1.30.0 available (installed version is 1.28.0) at https://github.com/docker/scout-cli
+    ✓ SBOM of image already cached, 82 packages indexed
+    ✓ No vulnerable package detected
+
+
+## Overview
+
+                   │             Analyzed Image             
+───────────────────┼────────────────────────────────────────
+ Target            │  cgr.dev/chainguard/wolfi-base:latest  
+   digest          │  25de3aff4a3a                          
+   platform        │ linux/arm64                            
+   vulnerabilities │    0C     0H     0M     0L             
+   size            │ 7.0 MB                                 
+   packages        │ 82                                     
+
+
+## Packages and Vulnerabilities
+
+  No vulnerable packages detected
+
+EXIT:0

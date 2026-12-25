@@ -1,0 +1,6 @@
+warning: manifest has no documentation, homepage or repository
+  |
+  = note: see https://doc.rust-lang.org/cargo/reference/manifest.html#package-metadata for more info
+   Packaging eqproxy-core v0.10.5 (/Volumes/Lexar/Cursor/EQProxy/eqproxy-core)
+    Updating crates.io index
+    Packaged 14 files, 249.1KiB (60.1KiB compressed)

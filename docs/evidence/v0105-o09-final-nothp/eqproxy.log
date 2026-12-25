@@ -1,0 +1,641 @@
+INFO listener soak listening on 127.0.0.1:39515
+INFO admin listening on 127.0.0.1:46435 (routes: /api/v1/status, /metrics, PUT /api/v1/backends/{name}, PUT /api/v1/listeners/{name}, PUT /api/v1/backends/{backend}/servers/{target}/state, POST /api/v1/certificates/reload)
+METRICS client[accepted=0 active=0 completed=0 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=0] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=0 proxied=0] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=0 reload_failures=0 last_swap_us=0 apply_ok=0 apply_invalid=0 apply_rejected=0 apply_precondition=0 state_contradictions=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0]
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 26.381µs
+AUDIT {"event":"admin_write","ts_unix":1797990629,"remote":"127.0.0.1:34710","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.904µs
+AUDIT {"event":"admin_write","ts_unix":1797990929,"remote":"127.0.0.1:58890","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 53.705µs
+AUDIT {"event":"admin_write","ts_unix":1797991229,"remote":"127.0.0.1:44324","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 39.691µs
+AUDIT {"event":"admin_write","ts_unix":1797991529,"remote":"127.0.0.1:44182","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 28.644µs
+AUDIT {"event":"admin_write","ts_unix":1797991829,"remote":"127.0.0.1:47164","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.234µs
+AUDIT {"event":"admin_write","ts_unix":1797992129,"remote":"127.0.0.1:56056","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.142µs
+AUDIT {"event":"admin_write","ts_unix":1797992429,"remote":"127.0.0.1:50802","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.348µs
+AUDIT {"event":"admin_write","ts_unix":1797992729,"remote":"127.0.0.1:52800","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.39µs
+AUDIT {"event":"admin_write","ts_unix":1797993029,"remote":"127.0.0.1:50466","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.305µs
+AUDIT {"event":"admin_write","ts_unix":1797993329,"remote":"127.0.0.1:54360","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.288µs
+AUDIT {"event":"admin_write","ts_unix":1797993629,"remote":"127.0.0.1:34200","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.607µs
+AUDIT {"event":"admin_write","ts_unix":1797993929,"remote":"127.0.0.1:47746","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+METRICS client[accepted=18000 active=0 completed=18000 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=36000] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=18000 proxied=18000] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=12 reload_failures=0 last_swap_us=23 apply_ok=12 apply_invalid=0 apply_rejected=0 apply_precondition=0 state_contradictions=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0]
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.176µs
+AUDIT {"event":"admin_write","ts_unix":1797994229,"remote":"127.0.0.1:33590","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 20.102µs
+AUDIT {"event":"admin_write","ts_unix":1797994529,"remote":"127.0.0.1:40386","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 19.59µs
+AUDIT {"event":"admin_write","ts_unix":1797994829,"remote":"127.0.0.1:60730","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.514µs
+AUDIT {"event":"admin_write","ts_unix":1797995129,"remote":"127.0.0.1:60126","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 27.272µs
+AUDIT {"event":"admin_write","ts_unix":1797995429,"remote":"127.0.0.1:46624","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.58µs
+AUDIT {"event":"admin_write","ts_unix":1797995729,"remote":"127.0.0.1:44530","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.484µs
+AUDIT {"event":"admin_write","ts_unix":1797996029,"remote":"127.0.0.1:39890","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.166µs
+AUDIT {"event":"admin_write","ts_unix":1797996329,"remote":"127.0.0.1:40068","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.729µs
+AUDIT {"event":"admin_write","ts_unix":1797996629,"remote":"127.0.0.1:34804","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.318µs
+AUDIT {"event":"admin_write","ts_unix":1797996929,"remote":"127.0.0.1:33138","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.583µs
+AUDIT {"event":"admin_write","ts_unix":1797997229,"remote":"127.0.0.1:58992","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.065µs
+AUDIT {"event":"admin_write","ts_unix":1797997529,"remote":"127.0.0.1:52864","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+METRICS client[accepted=36000 active=0 completed=36000 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=72000] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=36000 proxied=36000] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=24 reload_failures=0 last_swap_us=23 apply_ok=24 apply_invalid=0 apply_rejected=0 apply_precondition=0 state_contradictions=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0]
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.666µs
+AUDIT {"event":"admin_write","ts_unix":1797997829,"remote":"127.0.0.1:52328","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.866µs
+AUDIT {"event":"admin_write","ts_unix":1797998129,"remote":"127.0.0.1:36202","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.19µs
+AUDIT {"event":"admin_write","ts_unix":1797998429,"remote":"127.0.0.1:45818","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.399µs
+AUDIT {"event":"admin_write","ts_unix":1797998729,"remote":"127.0.0.1:32836","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 18.208µs
+AUDIT {"event":"admin_write","ts_unix":1797999029,"remote":"127.0.0.1:53570","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.227µs
+AUDIT {"event":"admin_write","ts_unix":1797999329,"remote":"127.0.0.1:38864","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.774µs
+AUDIT {"event":"admin_write","ts_unix":1797999629,"remote":"127.0.0.1:51962","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.888µs
+AUDIT {"event":"admin_write","ts_unix":1797999929,"remote":"127.0.0.1:34980","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.099µs
+AUDIT {"event":"admin_write","ts_unix":1798000229,"remote":"127.0.0.1:45680","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.46µs
+AUDIT {"event":"admin_write","ts_unix":1798000529,"remote":"127.0.0.1:32952","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 39.811µs
+AUDIT {"event":"admin_write","ts_unix":1798000829,"remote":"127.0.0.1:56816","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 35.105µs
+AUDIT {"event":"admin_write","ts_unix":1798001129,"remote":"127.0.0.1:43608","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+METRICS client[accepted=54000 active=0 completed=54000 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=108000] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=54000 proxied=54000] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=36 reload_failures=0 last_swap_us=35 apply_ok=36 apply_invalid=0 apply_rejected=0 apply_precondition=0 state_contradictions=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0]
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 63.45µs
+AUDIT {"event":"admin_write","ts_unix":1798001429,"remote":"127.0.0.1:55682","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.964µs
+AUDIT {"event":"admin_write","ts_unix":1798001729,"remote":"127.0.0.1:56408","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.45µs
+AUDIT {"event":"admin_write","ts_unix":1798002029,"remote":"127.0.0.1:40304","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.451µs
+AUDIT {"event":"admin_write","ts_unix":1798002329,"remote":"127.0.0.1:35488","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.947µs
+AUDIT {"event":"admin_write","ts_unix":1798002629,"remote":"127.0.0.1:41054","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.448µs
+AUDIT {"event":"admin_write","ts_unix":1798002929,"remote":"127.0.0.1:52398","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 36.045µs
+AUDIT {"event":"admin_write","ts_unix":1798003229,"remote":"127.0.0.1:45136","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.057µs
+AUDIT {"event":"admin_write","ts_unix":1798003529,"remote":"127.0.0.1:60360","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 36.788µs
+AUDIT {"event":"admin_write","ts_unix":1798003829,"remote":"127.0.0.1:39050","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.396µs
+AUDIT {"event":"admin_write","ts_unix":1798004129,"remote":"127.0.0.1:47766","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 20.803µs
+AUDIT {"event":"admin_write","ts_unix":1798004429,"remote":"127.0.0.1:50850","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 17.918µs
+AUDIT {"event":"admin_write","ts_unix":1798004729,"remote":"127.0.0.1:36990","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+METRICS client[accepted=72000 active=0 completed=72000 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=144000] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=72000 proxied=72000] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=48 reload_failures=0 last_swap_us=17 apply_ok=48 apply_invalid=0 apply_rejected=0 apply_precondition=0 state_contradictions=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0]
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.246µs
+AUDIT {"event":"admin_write","ts_unix":1798005029,"remote":"127.0.0.1:53182","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.557µs
+AUDIT {"event":"admin_write","ts_unix":1798005329,"remote":"127.0.0.1:52950","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.154µs
+AUDIT {"event":"admin_write","ts_unix":1798005629,"remote":"127.0.0.1:40322","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.227µs
+AUDIT {"event":"admin_write","ts_unix":1798005929,"remote":"127.0.0.1:54252","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.667µs
+AUDIT {"event":"admin_write","ts_unix":1798006229,"remote":"127.0.0.1:37674","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.393µs
+AUDIT {"event":"admin_write","ts_unix":1798006529,"remote":"127.0.0.1:39400","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.426µs
+AUDIT {"event":"admin_write","ts_unix":1798006829,"remote":"127.0.0.1:35230","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.39µs
+AUDIT {"event":"admin_write","ts_unix":1798007129,"remote":"127.0.0.1:57586","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 20.223µs
+AUDIT {"event":"admin_write","ts_unix":1798007429,"remote":"127.0.0.1:41092","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.574µs
+AUDIT {"event":"admin_write","ts_unix":1798007729,"remote":"127.0.0.1:46574","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.514µs
+AUDIT {"event":"admin_write","ts_unix":1798008029,"remote":"127.0.0.1:32834","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.197µs
+AUDIT {"event":"admin_write","ts_unix":1798008329,"remote":"127.0.0.1:51742","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+METRICS client[accepted=90000 active=0 completed=90000 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=180000] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=90000 proxied=90000] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=60 reload_failures=0 last_swap_us=24 apply_ok=60 apply_invalid=0 apply_rejected=0 apply_precondition=0 state_contradictions=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0]
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.256µs
+AUDIT {"event":"admin_write","ts_unix":1798008629,"remote":"127.0.0.1:59322","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 44.029µs
+AUDIT {"event":"admin_write","ts_unix":1798008929,"remote":"127.0.0.1:58364","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.533µs
+AUDIT {"event":"admin_write","ts_unix":1798009229,"remote":"127.0.0.1:43972","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.198µs
+AUDIT {"event":"admin_write","ts_unix":1798009529,"remote":"127.0.0.1:58938","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.507µs
+AUDIT {"event":"admin_write","ts_unix":1798009829,"remote":"127.0.0.1:52726","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 20.251µs
+AUDIT {"event":"admin_write","ts_unix":1798010129,"remote":"127.0.0.1:38194","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 20.924µs
+AUDIT {"event":"admin_write","ts_unix":1798010429,"remote":"127.0.0.1:44396","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.659µs
+AUDIT {"event":"admin_write","ts_unix":1798010729,"remote":"127.0.0.1:43854","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.115µs
+AUDIT {"event":"admin_write","ts_unix":1798011029,"remote":"127.0.0.1:42594","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.935µs
+AUDIT {"event":"admin_write","ts_unix":1798011329,"remote":"127.0.0.1:47872","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 56.808µs
+AUDIT {"event":"admin_write","ts_unix":1798011629,"remote":"127.0.0.1:36292","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.106µs
+AUDIT {"event":"admin_write","ts_unix":1798011929,"remote":"127.0.0.1:53842","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+METRICS client[accepted=108000 active=0 completed=108000 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=216000] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=108000 proxied=108000] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=72 reload_failures=0 last_swap_us=23 apply_ok=72 apply_invalid=0 apply_rejected=0 apply_precondition=0 state_contradictions=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0]
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 26.112µs
+AUDIT {"event":"admin_write","ts_unix":1798012229,"remote":"127.0.0.1:56262","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.856µs
+AUDIT {"event":"admin_write","ts_unix":1798012529,"remote":"127.0.0.1:33026","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.476µs
+AUDIT {"event":"admin_write","ts_unix":1798012829,"remote":"127.0.0.1:42800","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.817µs
+AUDIT {"event":"admin_write","ts_unix":1798013129,"remote":"127.0.0.1:35888","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.356µs
+AUDIT {"event":"admin_write","ts_unix":1798013429,"remote":"127.0.0.1:42988","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 50.458µs
+AUDIT {"event":"admin_write","ts_unix":1798013729,"remote":"127.0.0.1:44210","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 20.793µs
+AUDIT {"event":"admin_write","ts_unix":1798014029,"remote":"127.0.0.1:41978","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.968µs
+AUDIT {"event":"admin_write","ts_unix":1798014329,"remote":"127.0.0.1:58772","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.778µs
+AUDIT {"event":"admin_write","ts_unix":1798014629,"remote":"127.0.0.1:42810","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 37.137µs
+AUDIT {"event":"admin_write","ts_unix":1798014929,"remote":"127.0.0.1:38288","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.173µs
+AUDIT {"event":"admin_write","ts_unix":1798015229,"remote":"127.0.0.1:37804","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.457µs
+AUDIT {"event":"admin_write","ts_unix":1798015529,"remote":"127.0.0.1:38024","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+METRICS client[accepted=126000 active=0 completed=126000 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=252000] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=126000 proxied=126000] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=84 reload_failures=0 last_swap_us=23 apply_ok=84 apply_invalid=0 apply_rejected=0 apply_precondition=0 state_contradictions=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0]
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 18.59µs
+AUDIT {"event":"admin_write","ts_unix":1798015829,"remote":"127.0.0.1:43292","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.727µs
+AUDIT {"event":"admin_write","ts_unix":1798016129,"remote":"127.0.0.1:34946","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 46.563µs
+AUDIT {"event":"admin_write","ts_unix":1798016429,"remote":"127.0.0.1:52190","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 26.972µs
+AUDIT {"event":"admin_write","ts_unix":1798016729,"remote":"127.0.0.1:51022","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 26.501µs
+AUDIT {"event":"admin_write","ts_unix":1798017029,"remote":"127.0.0.1:59260","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.595µs
+AUDIT {"event":"admin_write","ts_unix":1798017329,"remote":"127.0.0.1:42300","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 67.796µs
+AUDIT {"event":"admin_write","ts_unix":1798017629,"remote":"127.0.0.1:57260","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.96µs
+AUDIT {"event":"admin_write","ts_unix":1798017929,"remote":"127.0.0.1:52244","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 35.095µs
+AUDIT {"event":"admin_write","ts_unix":1798018229,"remote":"127.0.0.1:47008","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.83µs
+AUDIT {"event":"admin_write","ts_unix":1798018529,"remote":"127.0.0.1:57362","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.568µs
+AUDIT {"event":"admin_write","ts_unix":1798018829,"remote":"127.0.0.1:36608","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 27.092µs
+AUDIT {"event":"admin_write","ts_unix":1798019129,"remote":"127.0.0.1:38312","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+METRICS client[accepted=144000 active=0 completed=144000 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=288000] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=144000 proxied=144000] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=96 reload_failures=0 last_swap_us=27 apply_ok=96 apply_invalid=0 apply_rejected=0 apply_precondition=0 state_contradictions=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0]
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 19.62µs
+AUDIT {"event":"admin_write","ts_unix":1798019429,"remote":"127.0.0.1:48608","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 40.403µs
+AUDIT {"event":"admin_write","ts_unix":1798019729,"remote":"127.0.0.1:38160","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.995µs
+AUDIT {"event":"admin_write","ts_unix":1798020029,"remote":"127.0.0.1:40592","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 37.668µs
+AUDIT {"event":"admin_write","ts_unix":1798020329,"remote":"127.0.0.1:45178","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.01µs
+AUDIT {"event":"admin_write","ts_unix":1798020629,"remote":"127.0.0.1:49856","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.415µs
+AUDIT {"event":"admin_write","ts_unix":1798020929,"remote":"127.0.0.1:46146","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.957µs
+AUDIT {"event":"admin_write","ts_unix":1798021229,"remote":"127.0.0.1:42934","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 19.11µs
+AUDIT {"event":"admin_write","ts_unix":1798021529,"remote":"127.0.0.1:60962","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.217µs
+AUDIT {"event":"admin_write","ts_unix":1798021829,"remote":"127.0.0.1:56438","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.004µs
+AUDIT {"event":"admin_write","ts_unix":1798022129,"remote":"127.0.0.1:55794","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.859µs
+AUDIT {"event":"admin_write","ts_unix":1798022429,"remote":"127.0.0.1:37678","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.278µs
+AUDIT {"event":"admin_write","ts_unix":1798022729,"remote":"127.0.0.1:47144","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+METRICS client[accepted=162000 active=0 completed=162000 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=324000] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=162000 proxied=162000] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=108 reload_failures=0 last_swap_us=24 apply_ok=108 apply_invalid=0 apply_rejected=0 apply_precondition=0 state_contradictions=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0]
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.811µs
+AUDIT {"event":"admin_write","ts_unix":1798023029,"remote":"127.0.0.1:49126","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 20.213µs
+AUDIT {"event":"admin_write","ts_unix":1798023329,"remote":"127.0.0.1:59156","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 40.434µs
+AUDIT {"event":"admin_write","ts_unix":1798023629,"remote":"127.0.0.1:52116","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 26µs
+AUDIT {"event":"admin_write","ts_unix":1798023929,"remote":"127.0.0.1:48290","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.167µs
+AUDIT {"event":"admin_write","ts_unix":1798024229,"remote":"127.0.0.1:53838","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.927µs
+AUDIT {"event":"admin_write","ts_unix":1798024529,"remote":"127.0.0.1:47296","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 19.401µs
+AUDIT {"event":"admin_write","ts_unix":1798024829,"remote":"127.0.0.1:40958","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.946µs
+AUDIT {"event":"admin_write","ts_unix":1798025129,"remote":"127.0.0.1:55158","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 26.302µs
+AUDIT {"event":"admin_write","ts_unix":1798025429,"remote":"127.0.0.1:45466","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 26.691µs
+AUDIT {"event":"admin_write","ts_unix":1798025729,"remote":"127.0.0.1:40630","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.634µs
+AUDIT {"event":"admin_write","ts_unix":1798026029,"remote":"127.0.0.1:43400","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.674µs
+AUDIT {"event":"admin_write","ts_unix":1798026329,"remote":"127.0.0.1:43940","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+METRICS client[accepted=180000 active=0 completed=180000 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=360000] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=180000 proxied=180000] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=120 reload_failures=0 last_swap_us=21 apply_ok=120 apply_invalid=0 apply_rejected=0 apply_precondition=0 state_contradictions=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0]
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.258µs
+AUDIT {"event":"admin_write","ts_unix":1798026629,"remote":"127.0.0.1:53004","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 38.62µs
+AUDIT {"event":"admin_write","ts_unix":1798026929,"remote":"127.0.0.1:47466","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.454µs
+AUDIT {"event":"admin_write","ts_unix":1798027229,"remote":"127.0.0.1:43002","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.244µs
+AUDIT {"event":"admin_write","ts_unix":1798027529,"remote":"127.0.0.1:35594","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 42.796µs
+AUDIT {"event":"admin_write","ts_unix":1798027829,"remote":"127.0.0.1:44646","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.766µs
+AUDIT {"event":"admin_write","ts_unix":1798028129,"remote":"127.0.0.1:48536","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 26.142µs
+AUDIT {"event":"admin_write","ts_unix":1798028429,"remote":"127.0.0.1:49602","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.646µs
+AUDIT {"event":"admin_write","ts_unix":1798028729,"remote":"127.0.0.1:51720","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.944µs
+AUDIT {"event":"admin_write","ts_unix":1798029029,"remote":"127.0.0.1:55348","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 17.477µs
+AUDIT {"event":"admin_write","ts_unix":1798029329,"remote":"127.0.0.1:37648","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.326µs
+AUDIT {"event":"admin_write","ts_unix":1798029629,"remote":"127.0.0.1:47162","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.496µs
+AUDIT {"event":"admin_write","ts_unix":1798029929,"remote":"127.0.0.1:59378","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+METRICS client[accepted=198000 active=0 completed=198000 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=396000] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=198000 proxied=198000] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=132 reload_failures=0 last_swap_us=23 apply_ok=132 apply_invalid=0 apply_rejected=0 apply_precondition=0 state_contradictions=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0]
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 34.223µs
+AUDIT {"event":"admin_write","ts_unix":1798030229,"remote":"127.0.0.1:56352","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 41.083µs
+AUDIT {"event":"admin_write","ts_unix":1798030529,"remote":"127.0.0.1:41162","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.388µs
+AUDIT {"event":"admin_write","ts_unix":1798030829,"remote":"127.0.0.1:54230","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.264µs
+AUDIT {"event":"admin_write","ts_unix":1798031129,"remote":"127.0.0.1:51538","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.817µs
+AUDIT {"event":"admin_write","ts_unix":1798031429,"remote":"127.0.0.1:33142","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.129µs
+AUDIT {"event":"admin_write","ts_unix":1798031729,"remote":"127.0.0.1:55710","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.313µs
+AUDIT {"event":"admin_write","ts_unix":1798032029,"remote":"127.0.0.1:42324","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.499µs
+AUDIT {"event":"admin_write","ts_unix":1798032329,"remote":"127.0.0.1:43428","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 19.4µs
+AUDIT {"event":"admin_write","ts_unix":1798032629,"remote":"127.0.0.1:54878","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.478µs
+AUDIT {"event":"admin_write","ts_unix":1798032929,"remote":"127.0.0.1:48748","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.925µs
+AUDIT {"event":"admin_write","ts_unix":1798033229,"remote":"127.0.0.1:36362","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.476µs
+AUDIT {"event":"admin_write","ts_unix":1798033529,"remote":"127.0.0.1:49658","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+METRICS client[accepted=216000 active=0 completed=216000 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=432000] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=216000 proxied=216000] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=144 reload_failures=0 last_swap_us=23 apply_ok=144 apply_invalid=0 apply_rejected=0 apply_precondition=0 state_contradictions=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0]
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.088µs
+AUDIT {"event":"admin_write","ts_unix":1798033829,"remote":"127.0.0.1:37976","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.568µs
+AUDIT {"event":"admin_write","ts_unix":1798034129,"remote":"127.0.0.1:40828","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.948µs
+AUDIT {"event":"admin_write","ts_unix":1798034429,"remote":"127.0.0.1:53028","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 27.553µs
+AUDIT {"event":"admin_write","ts_unix":1798034729,"remote":"127.0.0.1:41584","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.376µs
+AUDIT {"event":"admin_write","ts_unix":1798035029,"remote":"127.0.0.1:42930","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.555µs
+AUDIT {"event":"admin_write","ts_unix":1798035329,"remote":"127.0.0.1:47956","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.056µs
+AUDIT {"event":"admin_write","ts_unix":1798035629,"remote":"127.0.0.1:42668","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.986µs
+AUDIT {"event":"admin_write","ts_unix":1798035929,"remote":"127.0.0.1:46726","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 31.71µs
+AUDIT {"event":"admin_write","ts_unix":1798036229,"remote":"127.0.0.1:40906","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 41.935µs
+AUDIT {"event":"admin_write","ts_unix":1798036529,"remote":"127.0.0.1:35084","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 20.561µs
+AUDIT {"event":"admin_write","ts_unix":1798036829,"remote":"127.0.0.1:51806","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 20.002µs
+AUDIT {"event":"admin_write","ts_unix":1798037129,"remote":"127.0.0.1:47678","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+METRICS client[accepted=234000 active=0 completed=234000 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=468000] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=234000 proxied=234000] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=156 reload_failures=0 last_swap_us=20 apply_ok=156 apply_invalid=0 apply_rejected=0 apply_precondition=0 state_contradictions=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0]
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 18.478µs
+AUDIT {"event":"admin_write","ts_unix":1798037429,"remote":"127.0.0.1:58740","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 26.451µs
+AUDIT {"event":"admin_write","ts_unix":1798037729,"remote":"127.0.0.1:46536","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 39.793µs
+AUDIT {"event":"admin_write","ts_unix":1798038029,"remote":"127.0.0.1:37180","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 41.163µs
+AUDIT {"event":"admin_write","ts_unix":1798038329,"remote":"127.0.0.1:54196","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 28.414µs
+AUDIT {"event":"admin_write","ts_unix":1798038629,"remote":"127.0.0.1:58840","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 26.911µs
+AUDIT {"event":"admin_write","ts_unix":1798038929,"remote":"127.0.0.1:40658","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.925µs
+AUDIT {"event":"admin_write","ts_unix":1798039229,"remote":"127.0.0.1:47862","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.148µs
+AUDIT {"event":"admin_write","ts_unix":1798039529,"remote":"127.0.0.1:36040","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.338µs
+AUDIT {"event":"admin_write","ts_unix":1798039829,"remote":"127.0.0.1:43706","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 42.137µs
+AUDIT {"event":"admin_write","ts_unix":1798040129,"remote":"127.0.0.1:41262","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 36.416µs
+AUDIT {"event":"admin_write","ts_unix":1798040429,"remote":"127.0.0.1:48382","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 35.945µs
+AUDIT {"event":"admin_write","ts_unix":1798040729,"remote":"127.0.0.1:35500","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+METRICS client[accepted=252000 active=0 completed=252000 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=504000] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=252000 proxied=252000] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=168 reload_failures=0 last_swap_us=35 apply_ok=168 apply_invalid=0 apply_rejected=0 apply_precondition=0 state_contradictions=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0]
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 26.661µs
+AUDIT {"event":"admin_write","ts_unix":1798041029,"remote":"127.0.0.1:33570","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 18.329µs
+AUDIT {"event":"admin_write","ts_unix":1798041329,"remote":"127.0.0.1:43528","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 19.72µs
+AUDIT {"event":"admin_write","ts_unix":1798041629,"remote":"127.0.0.1:52068","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 17.167µs
+AUDIT {"event":"admin_write","ts_unix":1798041929,"remote":"127.0.0.1:37028","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.856µs
+AUDIT {"event":"admin_write","ts_unix":1798042229,"remote":"127.0.0.1:40132","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 36.196µs
+AUDIT {"event":"admin_write","ts_unix":1798042529,"remote":"127.0.0.1:46596","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 54.445µs
+AUDIT {"event":"admin_write","ts_unix":1798042829,"remote":"127.0.0.1:41730","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 37.218µs
+AUDIT {"event":"admin_write","ts_unix":1798043129,"remote":"127.0.0.1:35024","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 19.991µs
+AUDIT {"event":"admin_write","ts_unix":1798043429,"remote":"127.0.0.1:56258","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.769µs
+AUDIT {"event":"admin_write","ts_unix":1798043729,"remote":"127.0.0.1:57730","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 44.809µs
+AUDIT {"event":"admin_write","ts_unix":1798044029,"remote":"127.0.0.1:35814","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.014µs
+AUDIT {"event":"admin_write","ts_unix":1798044329,"remote":"127.0.0.1:39012","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+METRICS client[accepted=270000 active=0 completed=270000 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=540000] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=270000 proxied=270000] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=180 reload_failures=0 last_swap_us=22 apply_ok=180 apply_invalid=0 apply_rejected=0 apply_precondition=0 state_contradictions=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0]
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 41.785µs
+AUDIT {"event":"admin_write","ts_unix":1798044629,"remote":"127.0.0.1:49006","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.796µs
+AUDIT {"event":"admin_write","ts_unix":1798044929,"remote":"127.0.0.1:46808","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 27.354µs
+AUDIT {"event":"admin_write","ts_unix":1798045229,"remote":"127.0.0.1:35532","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.897µs
+AUDIT {"event":"admin_write","ts_unix":1798045529,"remote":"127.0.0.1:35920","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.986µs
+AUDIT {"event":"admin_write","ts_unix":1798045829,"remote":"127.0.0.1:50392","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.504µs
+AUDIT {"event":"admin_write","ts_unix":1798046129,"remote":"127.0.0.1:42120","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 40.863µs
+AUDIT {"event":"admin_write","ts_unix":1798046429,"remote":"127.0.0.1:52708","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 37.408µs
+AUDIT {"event":"admin_write","ts_unix":1798046729,"remote":"127.0.0.1:57210","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.856µs
+AUDIT {"event":"admin_write","ts_unix":1798047029,"remote":"127.0.0.1:47190","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.238µs
+AUDIT {"event":"admin_write","ts_unix":1798047329,"remote":"127.0.0.1:38400","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.404µs
+AUDIT {"event":"admin_write","ts_unix":1798047629,"remote":"127.0.0.1:41304","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 42.907µs
+AUDIT {"event":"admin_write","ts_unix":1798047929,"remote":"127.0.0.1:36382","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+METRICS client[accepted=288000 active=0 completed=288000 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=576000] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=288000 proxied=288000] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=192 reload_failures=0 last_swap_us=42 apply_ok=192 apply_invalid=0 apply_rejected=0 apply_precondition=0 state_contradictions=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0]
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 26.953µs
+AUDIT {"event":"admin_write","ts_unix":1798048229,"remote":"127.0.0.1:40900","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.647µs
+AUDIT {"event":"admin_write","ts_unix":1798048529,"remote":"127.0.0.1:54980","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.286µs
+AUDIT {"event":"admin_write","ts_unix":1798048829,"remote":"127.0.0.1:52200","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.216µs
+AUDIT {"event":"admin_write","ts_unix":1798049129,"remote":"127.0.0.1:46236","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 41.565µs
+AUDIT {"event":"admin_write","ts_unix":1798049429,"remote":"127.0.0.1:48972","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.024µs
+AUDIT {"event":"admin_write","ts_unix":1798049729,"remote":"127.0.0.1:58578","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.044µs
+AUDIT {"event":"admin_write","ts_unix":1798050029,"remote":"127.0.0.1:54020","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 19µs
+AUDIT {"event":"admin_write","ts_unix":1798050329,"remote":"127.0.0.1:39844","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 26.161µs
+AUDIT {"event":"admin_write","ts_unix":1798050629,"remote":"127.0.0.1:44594","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.974µs
+AUDIT {"event":"admin_write","ts_unix":1798050929,"remote":"127.0.0.1:59788","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.308µs
+AUDIT {"event":"admin_write","ts_unix":1798051229,"remote":"127.0.0.1:52420","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 39.681µs
+AUDIT {"event":"admin_write","ts_unix":1798051529,"remote":"127.0.0.1:60922","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+METRICS client[accepted=306000 active=0 completed=306000 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=612000] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=306000 proxied=306000] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=204 reload_failures=0 last_swap_us=39 apply_ok=204 apply_invalid=0 apply_rejected=0 apply_precondition=0 state_contradictions=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0]
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.388µs
+AUDIT {"event":"admin_write","ts_unix":1798051829,"remote":"127.0.0.1:50052","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.005µs
+AUDIT {"event":"admin_write","ts_unix":1798052129,"remote":"127.0.0.1:51520","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.157µs
+AUDIT {"event":"admin_write","ts_unix":1798052429,"remote":"127.0.0.1:49060","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.977µs
+AUDIT {"event":"admin_write","ts_unix":1798052729,"remote":"127.0.0.1:51464","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.956µs
+AUDIT {"event":"admin_write","ts_unix":1798053029,"remote":"127.0.0.1:45828","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 40.403µs
+AUDIT {"event":"admin_write","ts_unix":1798053329,"remote":"127.0.0.1:39890","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.948µs
+AUDIT {"event":"admin_write","ts_unix":1798053629,"remote":"127.0.0.1:54750","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 47.154µs
+AUDIT {"event":"admin_write","ts_unix":1798053929,"remote":"127.0.0.1:37446","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 39.653µs
+AUDIT {"event":"admin_write","ts_unix":1798054229,"remote":"127.0.0.1:44982","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.419µs
+AUDIT {"event":"admin_write","ts_unix":1798054529,"remote":"127.0.0.1:54416","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 41.886µs
+AUDIT {"event":"admin_write","ts_unix":1798054829,"remote":"127.0.0.1:41000","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.955µs
+AUDIT {"event":"admin_write","ts_unix":1798055129,"remote":"127.0.0.1:58040","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+METRICS client[accepted=324000 active=0 completed=324000 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=648000] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=324000 proxied=324000] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=216 reload_failures=0 last_swap_us=22 apply_ok=216 apply_invalid=0 apply_rejected=0 apply_precondition=0 state_contradictions=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0]
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.755µs
+AUDIT {"event":"admin_write","ts_unix":1798055429,"remote":"127.0.0.1:56628","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.206µs
+AUDIT {"event":"admin_write","ts_unix":1798055729,"remote":"127.0.0.1:34564","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 27.932µs
+AUDIT {"event":"admin_write","ts_unix":1798056029,"remote":"127.0.0.1:52110","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.048µs
+AUDIT {"event":"admin_write","ts_unix":1798056329,"remote":"127.0.0.1:55956","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.874µs
+AUDIT {"event":"admin_write","ts_unix":1798056629,"remote":"127.0.0.1:38970","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.896µs
+AUDIT {"event":"admin_write","ts_unix":1798056929,"remote":"127.0.0.1:47738","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.965µs
+AUDIT {"event":"admin_write","ts_unix":1798057229,"remote":"127.0.0.1:39386","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 18.869µs
+AUDIT {"event":"admin_write","ts_unix":1798057529,"remote":"127.0.0.1:43350","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 19.631µs
+AUDIT {"event":"admin_write","ts_unix":1798057829,"remote":"127.0.0.1:54954","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 39.241µs
+AUDIT {"event":"admin_write","ts_unix":1798058129,"remote":"127.0.0.1:36746","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.415µs
+AUDIT {"event":"admin_write","ts_unix":1798058429,"remote":"127.0.0.1:48604","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.384µs
+AUDIT {"event":"admin_write","ts_unix":1798058729,"remote":"127.0.0.1:37124","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+METRICS client[accepted=342000 active=0 completed=342000 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=684000] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=342000 proxied=342000] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=228 reload_failures=0 last_swap_us=22 apply_ok=228 apply_invalid=0 apply_rejected=0 apply_precondition=0 state_contradictions=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0]
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.639µs
+AUDIT {"event":"admin_write","ts_unix":1798059029,"remote":"127.0.0.1:37032","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.246µs
+AUDIT {"event":"admin_write","ts_unix":1798059329,"remote":"127.0.0.1:48300","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 48.175µs
+AUDIT {"event":"admin_write","ts_unix":1798059629,"remote":"127.0.0.1:51922","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 37.428µs
+AUDIT {"event":"admin_write","ts_unix":1798059929,"remote":"127.0.0.1:60598","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 27.434µs
+AUDIT {"event":"admin_write","ts_unix":1798060229,"remote":"127.0.0.1:44900","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.427µs
+AUDIT {"event":"admin_write","ts_unix":1798060529,"remote":"127.0.0.1:60758","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.34µs
+AUDIT {"event":"admin_write","ts_unix":1798060829,"remote":"127.0.0.1:58214","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.585µs
+AUDIT {"event":"admin_write","ts_unix":1798061129,"remote":"127.0.0.1:33486","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.727µs
+AUDIT {"event":"admin_write","ts_unix":1798061429,"remote":"127.0.0.1:58362","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.586µs
+AUDIT {"event":"admin_write","ts_unix":1798061729,"remote":"127.0.0.1:47782","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.869µs
+AUDIT {"event":"admin_write","ts_unix":1798062029,"remote":"127.0.0.1:49468","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.128µs
+AUDIT {"event":"admin_write","ts_unix":1798062329,"remote":"127.0.0.1:48906","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+METRICS client[accepted=360000 active=0 completed=360000 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=720000] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=360000 proxied=360000] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=240 reload_failures=0 last_swap_us=24 apply_ok=240 apply_invalid=0 apply_rejected=0 apply_precondition=0 state_contradictions=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0]
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 42.606µs
+AUDIT {"event":"admin_write","ts_unix":1798062629,"remote":"127.0.0.1:51958","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.756µs
+AUDIT {"event":"admin_write","ts_unix":1798062929,"remote":"127.0.0.1:35560","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.286µs
+AUDIT {"event":"admin_write","ts_unix":1798063229,"remote":"127.0.0.1:49614","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 27.623µs
+AUDIT {"event":"admin_write","ts_unix":1798063529,"remote":"127.0.0.1:36862","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 39.372µs
+AUDIT {"event":"admin_write","ts_unix":1798063829,"remote":"127.0.0.1:60728","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.087µs
+AUDIT {"event":"admin_write","ts_unix":1798064129,"remote":"127.0.0.1:38976","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.675µs
+AUDIT {"event":"admin_write","ts_unix":1798064429,"remote":"127.0.0.1:33394","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 18.619µs
+AUDIT {"event":"admin_write","ts_unix":1798064729,"remote":"127.0.0.1:38000","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 36.588µs
+AUDIT {"event":"admin_write","ts_unix":1798065029,"remote":"127.0.0.1:43536","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 26.591µs
+AUDIT {"event":"admin_write","ts_unix":1798065329,"remote":"127.0.0.1:48970","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.658µs
+AUDIT {"event":"admin_write","ts_unix":1798065629,"remote":"127.0.0.1:48150","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 43.318µs
+AUDIT {"event":"admin_write","ts_unix":1798065929,"remote":"127.0.0.1:43634","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+METRICS client[accepted=378000 active=0 completed=378000 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=756000] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=378000 proxied=378000] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=252 reload_failures=0 last_swap_us=43 apply_ok=252 apply_invalid=0 apply_rejected=0 apply_precondition=0 state_contradictions=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0]
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 28.756µs
+AUDIT {"event":"admin_write","ts_unix":1798066229,"remote":"127.0.0.1:47802","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.776µs
+AUDIT {"event":"admin_write","ts_unix":1798066529,"remote":"127.0.0.1:37908","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.5µs
+AUDIT {"event":"admin_write","ts_unix":1798066829,"remote":"127.0.0.1:38586","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.849µs
+AUDIT {"event":"admin_write","ts_unix":1798067129,"remote":"127.0.0.1:54516","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.674µs
+AUDIT {"event":"admin_write","ts_unix":1798067429,"remote":"127.0.0.1:35514","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.795µs
+AUDIT {"event":"admin_write","ts_unix":1798067729,"remote":"127.0.0.1:47218","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 38.92µs
+AUDIT {"event":"admin_write","ts_unix":1798068029,"remote":"127.0.0.1:40832","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.886µs
+AUDIT {"event":"admin_write","ts_unix":1798068329,"remote":"127.0.0.1:43104","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.976µs
+AUDIT {"event":"admin_write","ts_unix":1798068629,"remote":"127.0.0.1:43010","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.459µs
+AUDIT {"event":"admin_write","ts_unix":1798068929,"remote":"127.0.0.1:45098","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.09µs
+AUDIT {"event":"admin_write","ts_unix":1798069229,"remote":"127.0.0.1:45680","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 26.812µs
+AUDIT {"event":"admin_write","ts_unix":1798069529,"remote":"127.0.0.1:42384","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+METRICS client[accepted=396000 active=0 completed=396000 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=792000] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=396000 proxied=396000] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=264 reload_failures=0 last_swap_us=26 apply_ok=264 apply_invalid=0 apply_rejected=0 apply_precondition=0 state_contradictions=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0]
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.896µs
+AUDIT {"event":"admin_write","ts_unix":1798069829,"remote":"127.0.0.1:53998","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.375µs
+AUDIT {"event":"admin_write","ts_unix":1798070129,"remote":"127.0.0.1:45318","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.316µs
+AUDIT {"event":"admin_write","ts_unix":1798070429,"remote":"127.0.0.1:37328","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.576µs
+AUDIT {"event":"admin_write","ts_unix":1798070729,"remote":"127.0.0.1:41976","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 38.671µs
+AUDIT {"event":"admin_write","ts_unix":1798071029,"remote":"127.0.0.1:54360","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.789µs
+AUDIT {"event":"admin_write","ts_unix":1798071329,"remote":"127.0.0.1:36982","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.333µs
+AUDIT {"event":"admin_write","ts_unix":1798071629,"remote":"127.0.0.1:50282","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.937µs
+AUDIT {"event":"admin_write","ts_unix":1798071929,"remote":"127.0.0.1:34936","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.776µs
+AUDIT {"event":"admin_write","ts_unix":1798072229,"remote":"127.0.0.1:45514","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 30.327µs
+AUDIT {"event":"admin_write","ts_unix":1798072529,"remote":"127.0.0.1:44892","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.619µs
+AUDIT {"event":"admin_write","ts_unix":1798072829,"remote":"127.0.0.1:36200","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 26.312µs
+AUDIT {"event":"admin_write","ts_unix":1798073129,"remote":"127.0.0.1:41938","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+METRICS client[accepted=414000 active=0 completed=414000 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=828000] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=414000 proxied=414000] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=276 reload_failures=0 last_swap_us=26 apply_ok=276 apply_invalid=0 apply_rejected=0 apply_precondition=0 state_contradictions=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0]
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.968µs
+AUDIT {"event":"admin_write","ts_unix":1798073429,"remote":"127.0.0.1:58978","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.616µs
+AUDIT {"event":"admin_write","ts_unix":1798073729,"remote":"127.0.0.1:51548","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.394µs
+AUDIT {"event":"admin_write","ts_unix":1798074029,"remote":"127.0.0.1:45442","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.775µs
+AUDIT {"event":"admin_write","ts_unix":1798074329,"remote":"127.0.0.1:52354","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.78µs
+AUDIT {"event":"admin_write","ts_unix":1798074629,"remote":"127.0.0.1:50594","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.897µs
+AUDIT {"event":"admin_write","ts_unix":1798074929,"remote":"127.0.0.1:47198","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.194µs
+AUDIT {"event":"admin_write","ts_unix":1798075229,"remote":"127.0.0.1:59552","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.169µs
+AUDIT {"event":"admin_write","ts_unix":1798075529,"remote":"127.0.0.1:54872","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 31.82µs
+AUDIT {"event":"admin_write","ts_unix":1798075829,"remote":"127.0.0.1:52490","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.453µs
+AUDIT {"event":"admin_write","ts_unix":1798076129,"remote":"127.0.0.1:42532","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 45.491µs
+AUDIT {"event":"admin_write","ts_unix":1798076429,"remote":"127.0.0.1:59624","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.486µs
+AUDIT {"event":"admin_write","ts_unix":1798076729,"remote":"127.0.0.1:51688","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+METRICS client[accepted=432000 active=0 completed=432000 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=864000] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=432000 proxied=432000] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=288 reload_failures=0 last_swap_us=22 apply_ok=288 apply_invalid=0 apply_rejected=0 apply_precondition=0 state_contradictions=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0]
+INFO shutdown signal received; draining connections
+METRICS client[accepted=432001 active=0 completed=432001 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=864002] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=432001 proxied=432001] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=288 reload_failures=0 last_swap_us=22 apply_ok=288 apply_invalid=0 apply_rejected=0 apply_precondition=0 state_contradictions=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0] (final)
+shutdown complete
+subproc 0
+ pages           peak       total     current       block      total#   
+  touched   :     0           0           0                                ok
+  pages     :    75           3.3 K      10      
+  abandoned :     3           3           1      
+  reclaima  :     1      
+  reclaimf  :     0      
+  reabandon :     0      
+  waits     :     0      
+  extended  :     0      
+  retire    :     0      
+  searches  :     0.1 avg
+
+ arenas          peak       total     current       block      total#   
+  reserved  :     1.0 GiB     1.0 GiB     1.0 GiB                          
+  committed :    12.2 MiB    12.2 MiB    12.2 MiB                          
+  reset     :     0      
+  purged    :   182.9 MiB
+  arenas    :     1      
+  rollback  :     0      
+  mmaps     :     3      
+  commits   :     0      
+  resets    :     0      
+  purges    :     1.3 K  
+  guarded   :     0      
+  theaps    :     8           8           0      
+  heaps     :     1           1           1      
+  heap waits:     0      
+
+ process         peak       total     current       block      total#   
+  threads   :     9           9           1      
+  numa nodes:     1
+  elapsed   : 86400.758 s
+  process   : user: 90.247 s, system: 123.874 s, faults: 0, peak rss: 21.5 MiB, peak commit: 12.2 MiB
+

@@ -1,0 +1,55 @@
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	﻿2026-12-25T13:24:16.1280238Z ##[group]Run set -euo pipefail
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:16.1280633Z ^[[36;1mset -euo pipefail^[[0m
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:16.1280937Z ^[[36;1mVERSION="${GITHUB_REF_NAME#v}"^[[0m
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:16.1281335Z ^[[36;1mREF="ghcr.io/eqproxy/eqproxy:${VERSION}-candidate"^[[0m
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:16.1281862Z ^[[36;1mDIGEST="7db7035a72957b881aa4c97984476b47b2b1f8cf7acab475e3714abdb67522fc"^[[0m
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:16.1282348Z ^[[36;1mmkdir -p scout^[[0m
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:16.1282664Z ^[[36;1mfor arch in amd64 arm64; do^[[0m
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:16.1283312Z ^[[36;1m  report="scout/SCOUT-${VERSION}-linux-${arch}.md"^[[0m
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:16.1283697Z ^[[36;1m  {^[[0m
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:16.1284007Z ^[[36;1m    echo "# Docker Scout — \`$REF\` \`linux/$arch\`"^[[0m
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:16.1284396Z ^[[36;1m    echo^[[0m
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:16.1284751Z ^[[36;1m    echo "Scanned candidate index: \`sha256:${DIGEST}\`"^[[0m
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:16.1285135Z ^[[36;1m    echo^[[0m
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:16.1285596Z ^[[36;1m    echo "Command: \`docker scout cves --format markdown --platform linux/$arch $REF\`"^[[0m
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:16.1286170Z ^[[36;1m    echo^[[0m
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:16.1286457Z ^[[36;1m  } > "$report"^[[0m
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:16.1286894Z ^[[36;1m  docker scout cves --format markdown --platform "linux/$arch" "$REF" \^[[0m
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:16.1287359Z ^[[36;1m    >> "$report"^[[0m
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:16.1288044Z ^[[36;1m  # Same report data, exit code 2 on any critical/high: pipefail keeps^[[0m
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:16.1288600Z ^[[36;1m  # Scout's status through `tail` instead of masking it.^[[0m
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:16.1289011Z ^[[36;1m  set -o pipefail^[[0m
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:16.1289411Z ^[[36;1m  docker scout cves --only-severity critical,high --exit-code \^[[0m
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:16.1289782Z ^[[36;1m    --platform "linux/$arch" "$REF" | tail -12^[[0m
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:16.1290129Z ^[[36;1m  echo "scout: no critical or high vulnerability on linux/$arch"^[[0m
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:16.1290439Z ^[[36;1mdone^[[0m
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:16.1319135Z shell: /usr/bin/bash -e {0}
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:16.1319390Z env:
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:16.1319591Z   CARGO_TERM_COLOR: always
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:16.1319815Z ##[endgroup]
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:18.4661248Z     ✓ SBOM obtained from attestation, 70 packages found
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:18.4674270Z     ✓ Provenance obtained from attestation
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:19.0689976Z     ✗ Detected 11 vulnerable packages with a total of 4 vulnerabilities
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:19.0693777Z 
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:19.0694076Z What's next:
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:19.0694714Z     View base image update recommendations → docker scout recommendations ghcr.io/eqproxy/eqproxy:0.10.5-candidate
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:19.0695092Z 
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:20.0839680Z     ✓ SBOM of image already cached, 70 packages indexed
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:20.6793104Z     ✗ Detected 11 vulnerable packages with a total of 3 vulnerabilities
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:20.6858720Z 
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:20.6859087Z What's next:
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:20.6859739Z     View base image update recommendations → docker scout recommendations ghcr.io/eqproxy/eqproxy:0.10.5-candidate
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:20.6860079Z 
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:20.6893016Z       https://scout.docker.com/v/CVE-2026-146837?s=chainguard&n=glibc-2.44-locale-posix&ns=wolfi&t=apk&osn=wolfi&osv=rolling&vr=%3C2.44-r38
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:20.6893704Z       Affected range : <2.44-r38 
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:20.6893988Z       Fixed version  : 2.44-r38  
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:20.6894250Z     
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:20.6894364Z 
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:20.6894370Z 
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:20.6894484Z 33 vulnerabilities found in 11 packages
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:20.6894797Z   CRITICAL  0  
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:20.6895028Z   HIGH      33 
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:20.6895243Z   MEDIUM    0  
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:20.6895462Z   LOW       0  
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:20.6895594Z 
+Multi-arch image (build + Scout both archs + E2E + promote)	Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)	2026-12-25T13:24:20.6909752Z ##[error]Process completed with exit code 2.

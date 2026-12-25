@@ -4,9 +4,10 @@ Language: **English**.
 
 **What this page answers:** what the 0.10.5 cut carries, which version and
 documentation it contains, the candidate gates executed before the tag, how
-the candidate relates to the O-09/O-01 evidence, and the published artifacts
-once the release workflow runs. Anything not executed is marked **NOT
-EXECUTED**, never counted as a pass.
+the candidate relates to the O-09/O-01 evidence, and the outcome of the
+release workflow (attempted 2026-12-25; **blocked at the Docker Scout gate**,
+see §6). Anything not executed is marked **NOT EXECUTED**, never counted as a
+pass.
 
 - Version: **0.10.5**, from `[workspace.package] version` in `Cargo.toml`.
 - Release type: patch (0.10.4 → 0.10.5), Roadmap 0.10.5 “operate without
@@ -16,9 +17,14 @@ EXECUTED**, never counted as a pass.
   `b6db4682804a094d2c14848efc98b876232c3a11` plus the v0.10.5 working tree;
   the release commit and annotated, SSH-signed `v0.10.5` tag are cut only
   after the gates in §5 pass and §6 records the publication run.
-- Release record at the tag: preparation copy (this page); the follow-up
-  documentation commit on `main` records the published run, digests and
-  `latest` verification without moving the tag or rewriting its assets.
+- Release record at the tag: preparation copy (this page). **Outcome after the tag push: PUBLICATION BLOCKED — the workflow run
+  [51784455787](https://github.com/EQProxy/EQProxy/actions/runs/51784455787)
+  failed at the Docker Scout gate on the pinned Wolfi base (33 HIGH, 0
+  critical); no GitHub Release or stable image tag was created. The signed
+  tag `v0.10.5` (object `223a08202a7abc5d2c185ae7554dee3198ee9afa`) over
+  commit `dd088c3e6df55fdc1852154648ace122e8b421b5` is preserved. The base
+  pin was corrected in a follow-up commit on `main`; see §6 and
+  [docs/evidence/v0105-release/README.md](evidence/v0105-release/README.md).**
 
 ## 1. What this cut carries
 
@@ -180,7 +186,7 @@ policy predicates are checked on the outgoing range before push.
 | Veyra Proof | `/Users/toni/.veyra/.venv/bin/veyra audit . --profile standard` | **EXECUTED result recorded in §5.1; evidence `.veyra/evidence/`** |
 | Rust Audit gate | `.github/scripts/rust-audit-gate.sh` with Python ≥3.11 and checked-out engine 0.2.9 | **EXECUTED result recorded in §5.1; report `report/`** |
 | Hindsight | recall for areas release/fuzz/http2/http3/tls/admin/config | bank answered with no notes for the requested areas (exit 2); note written at close-out if reachable (see final delivery) |
-| Docker image / Scout | release workflow jobs `image` + `release` | **NOT EXECUTED before tag**; executed by the tag pipeline; result recorded in §6/publication record |
+| Docker image / Scout | release workflow job `image` | **FAILED after the tag was pushed**: Docker Scout found 0 critical / **33 high** on the old pinned Wolfi base digest, exit 2; promotion, GitHub Release and Docker Hub mirror skipped (see §6). Corrected base digest scanned locally: 0C/0H/0M/0L on both architectures |
 
 ### 5.1 Audit results (filled after execution)
 
@@ -217,15 +223,60 @@ policy predicates are checked on the outgoing range before push.
   delivery; outcome reported in the final delivery, not claimed as a pass
   if the bank is unavailable.**
 
-## 6. Publication record
+## 6. Publication record — attempted 2026-12-25, BLOCKED at Scout
 
-**Prepared candidate; publication is executed by the release workflow after
-the signed tag is pushed.** The tag URL is
-`https://github.com/EQProxy/EQProxy/releases/tag/v0.10.5`; this section is
-updated with the actual commit/tag object, workflow run, assets, checksums,
-image digests, Scout results and `latest` verification after the run
-completes. Any failure blocks promotion; no asset is claimed before it
-exists.
+- **Commit and tag (preserved):** release commit
+  `dd088c3e6df55fdc1852154648ace122e8b421b5` pushed to `main`; annotated
+  SSH-signed tag `v0.10.5`, tag object
+  `223a08202a7abc5d2c185ae7554dee3198ee9afa`, tagger Doken
+  <Doken-Tokuyama@users.noreply.github.com>; signature verified with the
+  ED25519 key SHA256:CcbIhBxYmPf71LtEYCrMzAVOX/PtTdwwnvCTiTmR+WA. The tag was
+  **not moved, deleted or re-signed** after the failure.
+- **Workflow:** [run 51784455787](https://github.com/EQProxy/EQProxy/actions/runs/51784455787)
+  — **failure** (tag push event, head `dd088c3…`). Native-preflight, guard
+  (1 253 tests as unprivileged and as root on the Linux tag tree, uid-skip
+  gate, deny, vet, semver, version pin, release notes) and Linux binaries +
+  SBOM all succeeded. The `image` job failed at
+  **Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)**:
+  **0 critical / 33 high / 0 medium / 0 low** (11 vulnerable packages,
+  glibc 2.44-r31 in the pinned base; exit 2). `release`, `sync-main` and
+  `dockerhub_page` were skipped.
+- **Visible artifacts after the failure (none were deleted):**
+  - No GitHub Release for v0.10.5 (`gh release list` still shows v0.10.4
+    as Latest; `releases/tags/v0.10.5` is 404).
+  - GHCR candidate tags were pushed before the gate:
+    `ghcr.io/eqproxy/eqproxy:0.10.5-candidate` (index
+    `sha256:7db7035a72957b881aa4c97984476b47b2b1f8cf7acab475e3714abdb67522fc`;
+    amd64 manifest `sha256:80ef0c3f8c33a3a5ba6d46f677bf4cd922ce71bf41d5c1a2c653da41dda1d0ce`;
+    arm64 manifest `sha256:0fdf0033b3a185f4da62e4401e60d41142481ce590fc14ca534b4c65e3d719e7`;
+    attestations `sha256:3a3441d4…` / `sha256:22995984…`) and the
+    per-arch candidate tags, all preserved, not promoted.
+  - No stable `:0.10.5` tag on GHCR or Docker Hub; `:latest` on both still
+    resolves to the 0.10.4 index
+    `sha256:4d312a571c78fe271ed5b26562a09a391cff7c7bc0197c8ea5207ff575e1c99c`.
+    Docker Hub was not modified.
+  - Workflow binary/SBOM artifacts were not attached to any public release.
+- **Root cause / correction prepared on `main` (tag untouched):** the
+  pinned Wolfi base `sha256:2e22ccbd…` ships glibc 2.44-r31; Scout flags 33
+  HIGH fixes (glibc fixed in 2.44-r38 etc.). The current upstream base index
+  `cgr.dev/chainguard/wolfi-base:latest` is
+  `sha256:0832f44406b8c9adac5783a829e2cae1daa7a7f32f56e61135f13151995385fc`
+  (glibc 2.44-r39). Docker Scout v1.28.0 on that base returns **0 critical /
+  0 high / 0 medium / 0 low** on `linux/amd64` and `linux/arm64`. The
+  follow-up commit on `main` updates the runtime `FROM` pin and
+  `org.opencontainers.image.base.digest` label to that digest. It cannot
+  be applied to the already-published signed tag without changing the tag's
+  identity, which was not done. **Publication of v0.10.5 remains blocked**
+  until the owner either authorizes a new patch release from `main` (with
+  the corrected base) or explicitly authorizes retiring/re-creating the
+  v0.10.5 tag. Raw evidence:
+  [docs/evidence/v0105-release/README.md](evidence/v0105-release/README.md).
+- **Raw log files in the follow-up commit:** the maintainer's global
+  `*.log` ignore rule had kept the raw log files linked from
+  `docs/evidence/v0105-*` out of the release commit; the follow-up commit
+  force-adds them (31 files, ~5.3 MB) on `main`. The immutable tag tree
+  `dd088c3…` does not contain those ignored `.log` files; the non-log raw
+  files are already in the tag.
 
 ## 7. Limits
 
@@ -259,3 +310,7 @@ exists.
 - No Darwin binary is published; macOS builds from source. HTTP/3 remains
   experimental per the existing ADRs; no production-ready declaration is
   made by this patch cut.
+- **v0.10.5 is not published:** the signed tag and GHCR candidate manifests
+  exist from the failed attempt, but no GitHub Release, stable image tag or
+  Docker Hub update was created. See §6 for the blocked state and the
+  corrected base pin prepared on `main`.

@@ -1,0 +1,641 @@
+INFO listener soak listening on 127.0.0.1:46815
+INFO admin listening on 127.0.0.1:44895 (routes: /api/v1/status, /metrics, PUT /api/v1/backends/{name}, PUT /api/v1/listeners/{name}, PUT /api/v1/backends/{backend}/servers/{target}/state, POST /api/v1/certificates/reload)
+METRICS client[accepted=0 active=0 completed=0 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=0] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=0 proxied=0] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=0 reload_failures=0 last_swap_us=0 apply_ok=0 apply_invalid=0 apply_rejected=0 apply_precondition=0 state_contradictions=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0]
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 18.85µs
+AUDIT {"event":"admin_write","ts_unix":1797987286,"remote":"127.0.0.1:33472","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.365µs
+AUDIT {"event":"admin_write","ts_unix":1797987287,"remote":"127.0.0.1:33480","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.275µs
+AUDIT {"event":"admin_write","ts_unix":1797987288,"remote":"127.0.0.1:39132","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.928µs
+AUDIT {"event":"admin_write","ts_unix":1797987289,"remote":"127.0.0.1:39144","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.959µs
+AUDIT {"event":"admin_write","ts_unix":1797987290,"remote":"127.0.0.1:39150","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.995µs
+AUDIT {"event":"admin_write","ts_unix":1797987291,"remote":"127.0.0.1:39164","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 68.146µs
+AUDIT {"event":"admin_write","ts_unix":1797987292,"remote":"127.0.0.1:39172","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.804µs
+AUDIT {"event":"admin_write","ts_unix":1797987293,"remote":"127.0.0.1:39176","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.059µs
+AUDIT {"event":"admin_write","ts_unix":1797987294,"remote":"127.0.0.1:39190","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.777µs
+AUDIT {"event":"admin_write","ts_unix":1797987295,"remote":"127.0.0.1:39206","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 40.152µs
+AUDIT {"event":"admin_write","ts_unix":1797987296,"remote":"127.0.0.1:39208","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.214µs
+AUDIT {"event":"admin_write","ts_unix":1797987297,"remote":"127.0.0.1:39212","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.486µs
+AUDIT {"event":"admin_write","ts_unix":1797987298,"remote":"127.0.0.1:46142","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 20.823µs
+AUDIT {"event":"admin_write","ts_unix":1797987299,"remote":"127.0.0.1:46152","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.368µs
+AUDIT {"event":"admin_write","ts_unix":1797987300,"remote":"127.0.0.1:46160","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.915µs
+AUDIT {"event":"admin_write","ts_unix":1797987301,"remote":"127.0.0.1:46170","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.134µs
+AUDIT {"event":"admin_write","ts_unix":1797987302,"remote":"127.0.0.1:46184","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.124µs
+AUDIT {"event":"admin_write","ts_unix":1797987303,"remote":"127.0.0.1:46186","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 37.899µs
+AUDIT {"event":"admin_write","ts_unix":1797987304,"remote":"127.0.0.1:46198","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.858µs
+AUDIT {"event":"admin_write","ts_unix":1797987305,"remote":"127.0.0.1:46208","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.058µs
+AUDIT {"event":"admin_write","ts_unix":1797987306,"remote":"127.0.0.1:46212","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 20.823µs
+AUDIT {"event":"admin_write","ts_unix":1797987307,"remote":"127.0.0.1:46216","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.606µs
+AUDIT {"event":"admin_write","ts_unix":1797987308,"remote":"127.0.0.1:40222","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.643µs
+AUDIT {"event":"admin_write","ts_unix":1797987309,"remote":"127.0.0.1:40228","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.938µs
+AUDIT {"event":"admin_write","ts_unix":1797987310,"remote":"127.0.0.1:40230","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 44.338µs
+AUDIT {"event":"admin_write","ts_unix":1797987311,"remote":"127.0.0.1:40236","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.638µs
+AUDIT {"event":"admin_write","ts_unix":1797987312,"remote":"127.0.0.1:40246","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.104µs
+AUDIT {"event":"admin_write","ts_unix":1797987313,"remote":"127.0.0.1:40256","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 37.008µs
+AUDIT {"event":"admin_write","ts_unix":1797987314,"remote":"127.0.0.1:40266","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.713µs
+AUDIT {"event":"admin_write","ts_unix":1797987315,"remote":"127.0.0.1:40276","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 39.662µs
+AUDIT {"event":"admin_write","ts_unix":1797987316,"remote":"127.0.0.1:40284","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 20.793µs
+AUDIT {"event":"admin_write","ts_unix":1797987317,"remote":"127.0.0.1:40288","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.996µs
+AUDIT {"event":"admin_write","ts_unix":1797987318,"remote":"127.0.0.1:38640","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.347µs
+AUDIT {"event":"admin_write","ts_unix":1797987319,"remote":"127.0.0.1:38652","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.562µs
+AUDIT {"event":"admin_write","ts_unix":1797987320,"remote":"127.0.0.1:38666","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 27.242µs
+AUDIT {"event":"admin_write","ts_unix":1797987321,"remote":"127.0.0.1:38676","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.443µs
+AUDIT {"event":"admin_write","ts_unix":1797987322,"remote":"127.0.0.1:38690","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.743µs
+AUDIT {"event":"admin_write","ts_unix":1797987323,"remote":"127.0.0.1:38696","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.487µs
+AUDIT {"event":"admin_write","ts_unix":1797987324,"remote":"127.0.0.1:38712","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.063µs
+AUDIT {"event":"admin_write","ts_unix":1797987325,"remote":"127.0.0.1:38728","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.198µs
+AUDIT {"event":"admin_write","ts_unix":1797987326,"remote":"127.0.0.1:38738","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.274µs
+AUDIT {"event":"admin_write","ts_unix":1797987327,"remote":"127.0.0.1:38750","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.188µs
+AUDIT {"event":"admin_write","ts_unix":1797987328,"remote":"127.0.0.1:51082","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.777µs
+AUDIT {"event":"admin_write","ts_unix":1797987329,"remote":"127.0.0.1:51092","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.857µs
+AUDIT {"event":"admin_write","ts_unix":1797987330,"remote":"127.0.0.1:51104","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.485µs
+AUDIT {"event":"admin_write","ts_unix":1797987331,"remote":"127.0.0.1:51116","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 35.896µs
+AUDIT {"event":"admin_write","ts_unix":1797987332,"remote":"127.0.0.1:51128","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.047µs
+AUDIT {"event":"admin_write","ts_unix":1797987333,"remote":"127.0.0.1:51130","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.657µs
+AUDIT {"event":"admin_write","ts_unix":1797987334,"remote":"127.0.0.1:51136","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.055µs
+AUDIT {"event":"admin_write","ts_unix":1797987335,"remote":"127.0.0.1:51140","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.964µs
+AUDIT {"event":"admin_write","ts_unix":1797987336,"remote":"127.0.0.1:51148","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 38.83µs
+AUDIT {"event":"admin_write","ts_unix":1797987337,"remote":"127.0.0.1:51164","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.165µs
+AUDIT {"event":"admin_write","ts_unix":1797987338,"remote":"127.0.0.1:51000","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.615µs
+AUDIT {"event":"admin_write","ts_unix":1797987339,"remote":"127.0.0.1:51010","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 35.465µs
+AUDIT {"event":"admin_write","ts_unix":1797987340,"remote":"127.0.0.1:51018","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.596µs
+AUDIT {"event":"admin_write","ts_unix":1797987341,"remote":"127.0.0.1:51026","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.755µs
+AUDIT {"event":"admin_write","ts_unix":1797987342,"remote":"127.0.0.1:51036","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.146µs
+AUDIT {"event":"admin_write","ts_unix":1797987343,"remote":"127.0.0.1:51040","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 61.827µs
+AUDIT {"event":"admin_write","ts_unix":1797987344,"remote":"127.0.0.1:51044","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 35.986µs
+AUDIT {"event":"admin_write","ts_unix":1797987345,"remote":"127.0.0.1:51048","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.82µs
+AUDIT {"event":"admin_write","ts_unix":1797987346,"remote":"127.0.0.1:51062","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 20.792µs
+AUDIT {"event":"admin_write","ts_unix":1797987347,"remote":"127.0.0.1:51074","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.075µs
+AUDIT {"event":"admin_write","ts_unix":1797987348,"remote":"127.0.0.1:57808","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.626µs
+AUDIT {"event":"admin_write","ts_unix":1797987349,"remote":"127.0.0.1:57810","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 27.983µs
+AUDIT {"event":"admin_write","ts_unix":1797987350,"remote":"127.0.0.1:57822","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.14µs
+AUDIT {"event":"admin_write","ts_unix":1797987351,"remote":"127.0.0.1:57834","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.886µs
+AUDIT {"event":"admin_write","ts_unix":1797987352,"remote":"127.0.0.1:57850","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.858µs
+AUDIT {"event":"admin_write","ts_unix":1797987353,"remote":"127.0.0.1:57858","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.828µs
+AUDIT {"event":"admin_write","ts_unix":1797987354,"remote":"127.0.0.1:57872","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 37.948µs
+AUDIT {"event":"admin_write","ts_unix":1797987355,"remote":"127.0.0.1:57876","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.805µs
+AUDIT {"event":"admin_write","ts_unix":1797987356,"remote":"127.0.0.1:57886","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.587µs
+AUDIT {"event":"admin_write","ts_unix":1797987357,"remote":"127.0.0.1:57902","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.407µs
+AUDIT {"event":"admin_write","ts_unix":1797987358,"remote":"127.0.0.1:46224","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 44.51µs
+AUDIT {"event":"admin_write","ts_unix":1797987359,"remote":"127.0.0.1:46236","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.168µs
+AUDIT {"event":"admin_write","ts_unix":1797987360,"remote":"127.0.0.1:46246","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.105µs
+AUDIT {"event":"admin_write","ts_unix":1797987361,"remote":"127.0.0.1:46252","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 40.514µs
+AUDIT {"event":"admin_write","ts_unix":1797987362,"remote":"127.0.0.1:46258","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.754µs
+AUDIT {"event":"admin_write","ts_unix":1797987363,"remote":"127.0.0.1:46268","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.468µs
+AUDIT {"event":"admin_write","ts_unix":1797987364,"remote":"127.0.0.1:46276","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.956µs
+AUDIT {"event":"admin_write","ts_unix":1797987365,"remote":"127.0.0.1:46280","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.748µs
+AUDIT {"event":"admin_write","ts_unix":1797987366,"remote":"127.0.0.1:46292","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.786µs
+AUDIT {"event":"admin_write","ts_unix":1797987367,"remote":"127.0.0.1:46302","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.886µs
+AUDIT {"event":"admin_write","ts_unix":1797987368,"remote":"127.0.0.1:36996","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 17.837µs
+AUDIT {"event":"admin_write","ts_unix":1797987369,"remote":"127.0.0.1:37006","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.665µs
+AUDIT {"event":"admin_write","ts_unix":1797987370,"remote":"127.0.0.1:37018","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.018µs
+AUDIT {"event":"admin_write","ts_unix":1797987371,"remote":"127.0.0.1:37030","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.355µs
+AUDIT {"event":"admin_write","ts_unix":1797987372,"remote":"127.0.0.1:37038","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.926µs
+AUDIT {"event":"admin_write","ts_unix":1797987373,"remote":"127.0.0.1:37042","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 20.903µs
+AUDIT {"event":"admin_write","ts_unix":1797987374,"remote":"127.0.0.1:37058","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.905µs
+AUDIT {"event":"admin_write","ts_unix":1797987375,"remote":"127.0.0.1:37070","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 27.201µs
+AUDIT {"event":"admin_write","ts_unix":1797987376,"remote":"127.0.0.1:37078","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.985µs
+AUDIT {"event":"admin_write","ts_unix":1797987377,"remote":"127.0.0.1:37088","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.2µs
+AUDIT {"event":"admin_write","ts_unix":1797987378,"remote":"127.0.0.1:36796","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.864µs
+AUDIT {"event":"admin_write","ts_unix":1797987379,"remote":"127.0.0.1:36804","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.162µs
+AUDIT {"event":"admin_write","ts_unix":1797987380,"remote":"127.0.0.1:36808","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.383µs
+AUDIT {"event":"admin_write","ts_unix":1797987381,"remote":"127.0.0.1:36812","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 20.713µs
+AUDIT {"event":"admin_write","ts_unix":1797987382,"remote":"127.0.0.1:36828","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.388µs
+AUDIT {"event":"admin_write","ts_unix":1797987383,"remote":"127.0.0.1:36838","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 20.613µs
+AUDIT {"event":"admin_write","ts_unix":1797987384,"remote":"127.0.0.1:36846","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.994µs
+AUDIT {"event":"admin_write","ts_unix":1797987385,"remote":"127.0.0.1:36858","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.426µs
+AUDIT {"event":"admin_write","ts_unix":1797987386,"remote":"127.0.0.1:36868","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.298µs
+AUDIT {"event":"admin_write","ts_unix":1797987387,"remote":"127.0.0.1:36882","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.566µs
+AUDIT {"event":"admin_write","ts_unix":1797987388,"remote":"127.0.0.1:49172","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.626µs
+AUDIT {"event":"admin_write","ts_unix":1797987389,"remote":"127.0.0.1:49176","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 27.213µs
+AUDIT {"event":"admin_write","ts_unix":1797987390,"remote":"127.0.0.1:49188","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.671µs
+AUDIT {"event":"admin_write","ts_unix":1797987391,"remote":"127.0.0.1:49198","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.309µs
+AUDIT {"event":"admin_write","ts_unix":1797987392,"remote":"127.0.0.1:49212","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.51µs
+AUDIT {"event":"admin_write","ts_unix":1797987393,"remote":"127.0.0.1:49224","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.586µs
+AUDIT {"event":"admin_write","ts_unix":1797987394,"remote":"127.0.0.1:49234","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.86µs
+AUDIT {"event":"admin_write","ts_unix":1797987395,"remote":"127.0.0.1:49244","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.349µs
+AUDIT {"event":"admin_write","ts_unix":1797987396,"remote":"127.0.0.1:49258","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.936µs
+AUDIT {"event":"admin_write","ts_unix":1797987397,"remote":"127.0.0.1:49266","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 28.315µs
+AUDIT {"event":"admin_write","ts_unix":1797987398,"remote":"127.0.0.1:38996","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.967µs
+AUDIT {"event":"admin_write","ts_unix":1797987399,"remote":"127.0.0.1:39004","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.094µs
+AUDIT {"event":"admin_write","ts_unix":1797987400,"remote":"127.0.0.1:39014","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.847µs
+AUDIT {"event":"admin_write","ts_unix":1797987401,"remote":"127.0.0.1:39026","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.769µs
+AUDIT {"event":"admin_write","ts_unix":1797987402,"remote":"127.0.0.1:39030","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 26.011µs
+AUDIT {"event":"admin_write","ts_unix":1797987403,"remote":"127.0.0.1:39032","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.565µs
+AUDIT {"event":"admin_write","ts_unix":1797987404,"remote":"127.0.0.1:39038","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.146µs
+AUDIT {"event":"admin_write","ts_unix":1797987405,"remote":"127.0.0.1:39044","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 20.842µs
+AUDIT {"event":"admin_write","ts_unix":1797987406,"remote":"127.0.0.1:39058","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.072µs
+AUDIT {"event":"admin_write","ts_unix":1797987407,"remote":"127.0.0.1:39072","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.655µs
+AUDIT {"event":"admin_write","ts_unix":1797987408,"remote":"127.0.0.1:42666","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.964µs
+AUDIT {"event":"admin_write","ts_unix":1797987409,"remote":"127.0.0.1:42680","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.607µs
+AUDIT {"event":"admin_write","ts_unix":1797987410,"remote":"127.0.0.1:42684","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 38.03µs
+AUDIT {"event":"admin_write","ts_unix":1797987411,"remote":"127.0.0.1:42688","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 56.529µs
+AUDIT {"event":"admin_write","ts_unix":1797987412,"remote":"127.0.0.1:42690","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.297µs
+AUDIT {"event":"admin_write","ts_unix":1797987413,"remote":"127.0.0.1:42692","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 40.753µs
+AUDIT {"event":"admin_write","ts_unix":1797987414,"remote":"127.0.0.1:42704","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.176µs
+AUDIT {"event":"admin_write","ts_unix":1797987415,"remote":"127.0.0.1:42714","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.125µs
+AUDIT {"event":"admin_write","ts_unix":1797987416,"remote":"127.0.0.1:42718","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 29.186µs
+AUDIT {"event":"admin_write","ts_unix":1797987417,"remote":"127.0.0.1:42726","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.538µs
+AUDIT {"event":"admin_write","ts_unix":1797987418,"remote":"127.0.0.1:60984","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 36.187µs
+AUDIT {"event":"admin_write","ts_unix":1797987419,"remote":"127.0.0.1:60990","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.607µs
+AUDIT {"event":"admin_write","ts_unix":1797987420,"remote":"127.0.0.1:32768","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.919µs
+AUDIT {"event":"admin_write","ts_unix":1797987421,"remote":"127.0.0.1:32782","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 46.782µs
+AUDIT {"event":"admin_write","ts_unix":1797987422,"remote":"127.0.0.1:32796","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.414µs
+AUDIT {"event":"admin_write","ts_unix":1797987423,"remote":"127.0.0.1:32800","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 37.519µs
+AUDIT {"event":"admin_write","ts_unix":1797987424,"remote":"127.0.0.1:32810","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.117µs
+AUDIT {"event":"admin_write","ts_unix":1797987425,"remote":"127.0.0.1:32814","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 40.003µs
+AUDIT {"event":"admin_write","ts_unix":1797987426,"remote":"127.0.0.1:32826","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.455µs
+AUDIT {"event":"admin_write","ts_unix":1797987427,"remote":"127.0.0.1:32836","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.045µs
+AUDIT {"event":"admin_write","ts_unix":1797987428,"remote":"127.0.0.1:45274","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 36.476µs
+AUDIT {"event":"admin_write","ts_unix":1797987429,"remote":"127.0.0.1:45288","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.816µs
+AUDIT {"event":"admin_write","ts_unix":1797987430,"remote":"127.0.0.1:45298","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.664µs
+AUDIT {"event":"admin_write","ts_unix":1797987431,"remote":"127.0.0.1:45308","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.114µs
+AUDIT {"event":"admin_write","ts_unix":1797987432,"remote":"127.0.0.1:45310","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.158µs
+AUDIT {"event":"admin_write","ts_unix":1797987433,"remote":"127.0.0.1:45326","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.646µs
+AUDIT {"event":"admin_write","ts_unix":1797987434,"remote":"127.0.0.1:45342","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.269µs
+AUDIT {"event":"admin_write","ts_unix":1797987435,"remote":"127.0.0.1:45358","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.126µs
+AUDIT {"event":"admin_write","ts_unix":1797987436,"remote":"127.0.0.1:45374","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 19.56µs
+AUDIT {"event":"admin_write","ts_unix":1797987437,"remote":"127.0.0.1:45390","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.165µs
+AUDIT {"event":"admin_write","ts_unix":1797987438,"remote":"127.0.0.1:58032","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.708µs
+AUDIT {"event":"admin_write","ts_unix":1797987439,"remote":"127.0.0.1:58040","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 46.794µs
+AUDIT {"event":"admin_write","ts_unix":1797987440,"remote":"127.0.0.1:58048","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 39.141µs
+AUDIT {"event":"admin_write","ts_unix":1797987441,"remote":"127.0.0.1:58064","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.916µs
+AUDIT {"event":"admin_write","ts_unix":1797987442,"remote":"127.0.0.1:58068","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.166µs
+AUDIT {"event":"admin_write","ts_unix":1797987443,"remote":"127.0.0.1:58074","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.945µs
+AUDIT {"event":"admin_write","ts_unix":1797987444,"remote":"127.0.0.1:58078","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.749µs
+AUDIT {"event":"admin_write","ts_unix":1797987445,"remote":"127.0.0.1:58084","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.666µs
+AUDIT {"event":"admin_write","ts_unix":1797987446,"remote":"127.0.0.1:58094","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.266µs
+AUDIT {"event":"admin_write","ts_unix":1797987447,"remote":"127.0.0.1:58110","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 26.45µs
+AUDIT {"event":"admin_write","ts_unix":1797987448,"remote":"127.0.0.1:46580","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.606µs
+AUDIT {"event":"admin_write","ts_unix":1797987449,"remote":"127.0.0.1:46594","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.178µs
+AUDIT {"event":"admin_write","ts_unix":1797987450,"remote":"127.0.0.1:46610","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.827µs
+AUDIT {"event":"admin_write","ts_unix":1797987451,"remote":"127.0.0.1:46618","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.287µs
+AUDIT {"event":"admin_write","ts_unix":1797987452,"remote":"127.0.0.1:46624","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 20.231µs
+AUDIT {"event":"admin_write","ts_unix":1797987453,"remote":"127.0.0.1:46638","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 30.066µs
+AUDIT {"event":"admin_write","ts_unix":1797987454,"remote":"127.0.0.1:46642","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 20.322µs
+AUDIT {"event":"admin_write","ts_unix":1797987455,"remote":"127.0.0.1:46654","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 26.1µs
+AUDIT {"event":"admin_write","ts_unix":1797987456,"remote":"127.0.0.1:46662","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 18.369µs
+AUDIT {"event":"admin_write","ts_unix":1797987457,"remote":"127.0.0.1:46678","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.639µs
+AUDIT {"event":"admin_write","ts_unix":1797987458,"remote":"127.0.0.1:60022","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.885µs
+AUDIT {"event":"admin_write","ts_unix":1797987459,"remote":"127.0.0.1:60036","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.425µs
+AUDIT {"event":"admin_write","ts_unix":1797987460,"remote":"127.0.0.1:60042","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 19.07µs
+AUDIT {"event":"admin_write","ts_unix":1797987461,"remote":"127.0.0.1:60044","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.584µs
+AUDIT {"event":"admin_write","ts_unix":1797987462,"remote":"127.0.0.1:60052","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 18.499µs
+AUDIT {"event":"admin_write","ts_unix":1797987463,"remote":"127.0.0.1:60068","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.685µs
+AUDIT {"event":"admin_write","ts_unix":1797987464,"remote":"127.0.0.1:60078","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.154µs
+AUDIT {"event":"admin_write","ts_unix":1797987465,"remote":"127.0.0.1:60088","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.236µs
+AUDIT {"event":"admin_write","ts_unix":1797987466,"remote":"127.0.0.1:60092","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.065µs
+AUDIT {"event":"admin_write","ts_unix":1797987467,"remote":"127.0.0.1:60102","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.005µs
+AUDIT {"event":"admin_write","ts_unix":1797987468,"remote":"127.0.0.1:35516","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.334µs
+AUDIT {"event":"admin_write","ts_unix":1797987469,"remote":"127.0.0.1:35526","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.583µs
+AUDIT {"event":"admin_write","ts_unix":1797987470,"remote":"127.0.0.1:35534","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.786µs
+AUDIT {"event":"admin_write","ts_unix":1797987471,"remote":"127.0.0.1:35546","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 37.298µs
+AUDIT {"event":"admin_write","ts_unix":1797987472,"remote":"127.0.0.1:35554","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.906µs
+AUDIT {"event":"admin_write","ts_unix":1797987473,"remote":"127.0.0.1:35570","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.038µs
+AUDIT {"event":"admin_write","ts_unix":1797987474,"remote":"127.0.0.1:35576","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.905µs
+AUDIT {"event":"admin_write","ts_unix":1797987475,"remote":"127.0.0.1:35584","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.116µs
+AUDIT {"event":"admin_write","ts_unix":1797987476,"remote":"127.0.0.1:35598","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.975µs
+AUDIT {"event":"admin_write","ts_unix":1797987477,"remote":"127.0.0.1:35614","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.815µs
+AUDIT {"event":"admin_write","ts_unix":1797987478,"remote":"127.0.0.1:46270","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.565µs
+AUDIT {"event":"admin_write","ts_unix":1797987479,"remote":"127.0.0.1:46272","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 29.235µs
+AUDIT {"event":"admin_write","ts_unix":1797987480,"remote":"127.0.0.1:46284","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.646µs
+AUDIT {"event":"admin_write","ts_unix":1797987481,"remote":"127.0.0.1:46286","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.067µs
+AUDIT {"event":"admin_write","ts_unix":1797987482,"remote":"127.0.0.1:46294","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.059µs
+AUDIT {"event":"admin_write","ts_unix":1797987483,"remote":"127.0.0.1:46298","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.614µs
+AUDIT {"event":"admin_write","ts_unix":1797987484,"remote":"127.0.0.1:46300","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.539µs
+AUDIT {"event":"admin_write","ts_unix":1797987485,"remote":"127.0.0.1:46312","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.888µs
+AUDIT {"event":"admin_write","ts_unix":1797987486,"remote":"127.0.0.1:46316","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 28.454µs
+AUDIT {"event":"admin_write","ts_unix":1797987487,"remote":"127.0.0.1:46322","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 42.086µs
+AUDIT {"event":"admin_write","ts_unix":1797987488,"remote":"127.0.0.1:38816","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.204µs
+AUDIT {"event":"admin_write","ts_unix":1797987489,"remote":"127.0.0.1:38830","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.376µs
+AUDIT {"event":"admin_write","ts_unix":1797987490,"remote":"127.0.0.1:38842","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.557µs
+AUDIT {"event":"admin_write","ts_unix":1797987491,"remote":"127.0.0.1:38858","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.02µs
+AUDIT {"event":"admin_write","ts_unix":1797987492,"remote":"127.0.0.1:38862","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.456µs
+AUDIT {"event":"admin_write","ts_unix":1797987493,"remote":"127.0.0.1:38878","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.856µs
+AUDIT {"event":"admin_write","ts_unix":1797987494,"remote":"127.0.0.1:38888","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.326µs
+AUDIT {"event":"admin_write","ts_unix":1797987495,"remote":"127.0.0.1:38892","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.587µs
+AUDIT {"event":"admin_write","ts_unix":1797987496,"remote":"127.0.0.1:38900","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.595µs
+AUDIT {"event":"admin_write","ts_unix":1797987497,"remote":"127.0.0.1:38904","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.328µs
+AUDIT {"event":"admin_write","ts_unix":1797987498,"remote":"127.0.0.1:55328","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.456µs
+AUDIT {"event":"admin_write","ts_unix":1797987499,"remote":"127.0.0.1:55330","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.757µs
+AUDIT {"event":"admin_write","ts_unix":1797987500,"remote":"127.0.0.1:55342","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.369µs
+AUDIT {"event":"admin_write","ts_unix":1797987501,"remote":"127.0.0.1:55354","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.135µs
+AUDIT {"event":"admin_write","ts_unix":1797987502,"remote":"127.0.0.1:55366","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.744µs
+AUDIT {"event":"admin_write","ts_unix":1797987503,"remote":"127.0.0.1:55380","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.074µs
+AUDIT {"event":"admin_write","ts_unix":1797987504,"remote":"127.0.0.1:55382","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 43.018µs
+AUDIT {"event":"admin_write","ts_unix":1797987505,"remote":"127.0.0.1:55398","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.517µs
+AUDIT {"event":"admin_write","ts_unix":1797987506,"remote":"127.0.0.1:55404","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 20.393µs
+AUDIT {"event":"admin_write","ts_unix":1797987507,"remote":"127.0.0.1:55412","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.526µs
+AUDIT {"event":"admin_write","ts_unix":1797987508,"remote":"127.0.0.1:50564","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 17.938µs
+AUDIT {"event":"admin_write","ts_unix":1797987509,"remote":"127.0.0.1:50576","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 20.913µs
+AUDIT {"event":"admin_write","ts_unix":1797987510,"remote":"127.0.0.1:50582","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 28.565µs
+AUDIT {"event":"admin_write","ts_unix":1797987511,"remote":"127.0.0.1:50596","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.407µs
+AUDIT {"event":"admin_write","ts_unix":1797987512,"remote":"127.0.0.1:50612","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 29.275µs
+AUDIT {"event":"admin_write","ts_unix":1797987513,"remote":"127.0.0.1:50618","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.546µs
+AUDIT {"event":"admin_write","ts_unix":1797987514,"remote":"127.0.0.1:50626","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.588µs
+AUDIT {"event":"admin_write","ts_unix":1797987515,"remote":"127.0.0.1:50634","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 38.079µs
+AUDIT {"event":"admin_write","ts_unix":1797987516,"remote":"127.0.0.1:50646","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 20.672µs
+AUDIT {"event":"admin_write","ts_unix":1797987517,"remote":"127.0.0.1:50662","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 34.184µs
+AUDIT {"event":"admin_write","ts_unix":1797987518,"remote":"127.0.0.1:50876","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.746µs
+AUDIT {"event":"admin_write","ts_unix":1797987519,"remote":"127.0.0.1:50878","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.355µs
+AUDIT {"event":"admin_write","ts_unix":1797987520,"remote":"127.0.0.1:50890","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.617µs
+AUDIT {"event":"admin_write","ts_unix":1797987521,"remote":"127.0.0.1:50894","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.396µs
+AUDIT {"event":"admin_write","ts_unix":1797987522,"remote":"127.0.0.1:50902","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 20.792µs
+AUDIT {"event":"admin_write","ts_unix":1797987523,"remote":"127.0.0.1:50906","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.985µs
+AUDIT {"event":"admin_write","ts_unix":1797987524,"remote":"127.0.0.1:50918","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.165µs
+AUDIT {"event":"admin_write","ts_unix":1797987525,"remote":"127.0.0.1:50934","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.757µs
+AUDIT {"event":"admin_write","ts_unix":1797987526,"remote":"127.0.0.1:50944","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.535µs
+AUDIT {"event":"admin_write","ts_unix":1797987527,"remote":"127.0.0.1:50960","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 26.251µs
+AUDIT {"event":"admin_write","ts_unix":1797987528,"remote":"127.0.0.1:50842","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 26.382µs
+AUDIT {"event":"admin_write","ts_unix":1797987529,"remote":"127.0.0.1:50844","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 40.964µs
+AUDIT {"event":"admin_write","ts_unix":1797987530,"remote":"127.0.0.1:50856","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.305µs
+AUDIT {"event":"admin_write","ts_unix":1797987531,"remote":"127.0.0.1:50864","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 34.113µs
+AUDIT {"event":"admin_write","ts_unix":1797987532,"remote":"127.0.0.1:50880","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.784µs
+AUDIT {"event":"admin_write","ts_unix":1797987533,"remote":"127.0.0.1:50886","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.728µs
+AUDIT {"event":"admin_write","ts_unix":1797987534,"remote":"127.0.0.1:50888","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 51.109µs
+AUDIT {"event":"admin_write","ts_unix":1797987535,"remote":"127.0.0.1:50900","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.168µs
+AUDIT {"event":"admin_write","ts_unix":1797987536,"remote":"127.0.0.1:50914","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.457µs
+AUDIT {"event":"admin_write","ts_unix":1797987537,"remote":"127.0.0.1:50928","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.737µs
+AUDIT {"event":"admin_write","ts_unix":1797987538,"remote":"127.0.0.1:39266","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.082µs
+AUDIT {"event":"admin_write","ts_unix":1797987539,"remote":"127.0.0.1:39272","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 30.948µs
+AUDIT {"event":"admin_write","ts_unix":1797987540,"remote":"127.0.0.1:39288","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.94µs
+AUDIT {"event":"admin_write","ts_unix":1797987541,"remote":"127.0.0.1:39298","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.815µs
+AUDIT {"event":"admin_write","ts_unix":1797987542,"remote":"127.0.0.1:39308","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.696µs
+AUDIT {"event":"admin_write","ts_unix":1797987543,"remote":"127.0.0.1:39310","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.506µs
+AUDIT {"event":"admin_write","ts_unix":1797987544,"remote":"127.0.0.1:39324","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.094µs
+AUDIT {"event":"admin_write","ts_unix":1797987545,"remote":"127.0.0.1:39330","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 34.333µs
+AUDIT {"event":"admin_write","ts_unix":1797987546,"remote":"127.0.0.1:39340","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 34.815µs
+AUDIT {"event":"admin_write","ts_unix":1797987547,"remote":"127.0.0.1:39342","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.646µs
+AUDIT {"event":"admin_write","ts_unix":1797987548,"remote":"127.0.0.1:42574","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.328µs
+AUDIT {"event":"admin_write","ts_unix":1797987549,"remote":"127.0.0.1:42588","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.977µs
+AUDIT {"event":"admin_write","ts_unix":1797987550,"remote":"127.0.0.1:42600","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.59µs
+AUDIT {"event":"admin_write","ts_unix":1797987551,"remote":"127.0.0.1:42616","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.828µs
+AUDIT {"event":"admin_write","ts_unix":1797987552,"remote":"127.0.0.1:42620","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.306µs
+AUDIT {"event":"admin_write","ts_unix":1797987553,"remote":"127.0.0.1:42626","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 41.865µs
+AUDIT {"event":"admin_write","ts_unix":1797987554,"remote":"127.0.0.1:42632","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.876µs
+AUDIT {"event":"admin_write","ts_unix":1797987555,"remote":"127.0.0.1:42646","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 20.431µs
+AUDIT {"event":"admin_write","ts_unix":1797987556,"remote":"127.0.0.1:42648","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.237µs
+AUDIT {"event":"admin_write","ts_unix":1797987557,"remote":"127.0.0.1:42656","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 37.128µs
+AUDIT {"event":"admin_write","ts_unix":1797987558,"remote":"127.0.0.1:56040","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.126µs
+AUDIT {"event":"admin_write","ts_unix":1797987559,"remote":"127.0.0.1:56046","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.726µs
+AUDIT {"event":"admin_write","ts_unix":1797987560,"remote":"127.0.0.1:56052","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 39.422µs
+AUDIT {"event":"admin_write","ts_unix":1797987561,"remote":"127.0.0.1:56062","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 20.051µs
+AUDIT {"event":"admin_write","ts_unix":1797987562,"remote":"127.0.0.1:56068","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.739µs
+AUDIT {"event":"admin_write","ts_unix":1797987563,"remote":"127.0.0.1:56076","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 21.945µs
+AUDIT {"event":"admin_write","ts_unix":1797987564,"remote":"127.0.0.1:56088","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 36.146µs
+AUDIT {"event":"admin_write","ts_unix":1797987565,"remote":"127.0.0.1:56104","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 47.243µs
+AUDIT {"event":"admin_write","ts_unix":1797987566,"remote":"127.0.0.1:56116","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.926µs
+AUDIT {"event":"admin_write","ts_unix":1797987567,"remote":"127.0.0.1:56128","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 35.014µs
+AUDIT {"event":"admin_write","ts_unix":1797987568,"remote":"127.0.0.1:57944","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.077µs
+AUDIT {"event":"admin_write","ts_unix":1797987569,"remote":"127.0.0.1:57960","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.968µs
+AUDIT {"event":"admin_write","ts_unix":1797987570,"remote":"127.0.0.1:57974","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.187µs
+AUDIT {"event":"admin_write","ts_unix":1797987571,"remote":"127.0.0.1:57976","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.248µs
+AUDIT {"event":"admin_write","ts_unix":1797987572,"remote":"127.0.0.1:57978","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.738µs
+AUDIT {"event":"admin_write","ts_unix":1797987573,"remote":"127.0.0.1:57992","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 31.369µs
+AUDIT {"event":"admin_write","ts_unix":1797987574,"remote":"127.0.0.1:58002","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.145µs
+AUDIT {"event":"admin_write","ts_unix":1797987575,"remote":"127.0.0.1:58012","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.758µs
+AUDIT {"event":"admin_write","ts_unix":1797987576,"remote":"127.0.0.1:58028","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.166µs
+AUDIT {"event":"admin_write","ts_unix":1797987577,"remote":"127.0.0.1:58042","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.525µs
+AUDIT {"event":"admin_write","ts_unix":1797987578,"remote":"127.0.0.1:43716","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.106µs
+AUDIT {"event":"admin_write","ts_unix":1797987579,"remote":"127.0.0.1:43720","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.947µs
+AUDIT {"event":"admin_write","ts_unix":1797987580,"remote":"127.0.0.1:43728","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.839µs
+AUDIT {"event":"admin_write","ts_unix":1797987581,"remote":"127.0.0.1:43738","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.018µs
+AUDIT {"event":"admin_write","ts_unix":1797987582,"remote":"127.0.0.1:43746","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 36.749µs
+AUDIT {"event":"admin_write","ts_unix":1797987583,"remote":"127.0.0.1:43748","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.326µs
+AUDIT {"event":"admin_write","ts_unix":1797987584,"remote":"127.0.0.1:43762","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.189µs
+AUDIT {"event":"admin_write","ts_unix":1797987585,"remote":"127.0.0.1:43766","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO shutdown signal received; draining connections
+METRICS client[accepted=1501 active=0 completed=1501 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=3002] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=1501 proxied=1501] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=300 reload_failures=0 last_swap_us=24 apply_ok=300 apply_invalid=0 apply_rejected=0 apply_precondition=0 state_contradictions=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0] (final)
+shutdown complete
+subproc 0
+ pages           peak       total     current       block      total#   
+  touched   :     0           0           0                                ok
+  pages     :    75         152          10      
+  abandoned :     2           2           1      
+  reclaima  :     1      
+  reclaimf  :     0      
+  reabandon :     0      
+  waits     :     0      
+  extended  :     0      
+  retire    :     0      
+  searches  :     0.9 avg
+
+ arenas          peak       total     current       block      total#   
+  reserved  :     1.0 GiB     1.0 GiB     1.0 GiB                          
+  committed :    12.8 MiB    12.8 MiB    12.8 MiB                          
+  reset     :     0      
+  purged    :    10.3 MiB
+  arenas    :     1      
+  rollback  :     0      
+  mmaps     :     3      
+  commits   :     0      
+  resets    :     0      
+  purges    :    17      
+  guarded   :     0      
+  theaps    :     8           8           0      
+  heaps     :     1           1           1      
+  heap waits:     0      
+
+ process         peak       total     current       block      total#   
+  threads   :     9           9           1      
+  numa nodes:     1
+  elapsed   :   300.708 s
+  process   : user: 0.590 s, system: 0.572 s, faults: 0, peak rss: 24.8 MiB, peak commit: 12.8 MiB
+

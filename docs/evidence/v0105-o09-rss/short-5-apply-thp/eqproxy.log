@@ -1,0 +1,51 @@
+INFO listener soak listening on 127.0.0.1:54433
+INFO admin listening on 127.0.0.1:45873 (routes: /api/v1/status, /metrics, PUT /api/v1/backends/{name}, PUT /api/v1/listeners/{name}, PUT /api/v1/backends/{backend}/servers/{target}/state, POST /api/v1/certificates/reload)
+METRICS client[accepted=0 active=0 completed=0 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=0] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=0 proxied=0] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=0 reload_failures=0 last_swap_us=0 apply_ok=0 apply_invalid=0 apply_rejected=0 apply_precondition=0 state_contradictions=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0]
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 19.411µs
+AUDIT {"event":"admin_write","ts_unix":1797987249,"remote":"127.0.0.1:54582","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 31.449µs
+AUDIT {"event":"admin_write","ts_unix":1797987254,"remote":"127.0.0.1:54588","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.735µs
+AUDIT {"event":"admin_write","ts_unix":1797987259,"remote":"127.0.0.1:46372","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 32.091µs
+AUDIT {"event":"admin_write","ts_unix":1797987264,"remote":"127.0.0.1:46378","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.907µs
+AUDIT {"event":"admin_write","ts_unix":1797987269,"remote":"127.0.0.1:54588","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO shutdown signal received; draining connections
+METRICS client[accepted=109 active=0 completed=109 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=218] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=109 proxied=109] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=5 reload_failures=0 last_swap_us=23 apply_ok=5 apply_invalid=0 apply_rejected=0 apply_precondition=0 state_contradictions=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0] (final)
+shutdown complete
+subproc 0
+ pages           peak       total     current       block      total#   
+  touched   :     0           0           0                                ok
+  pages     :    36         107          10      
+  abandoned :     2           2           1      
+  reclaima  :     0      
+  reclaimf  :     0      
+  reabandon :     0      
+  waits     :     0      
+  extended  :     0      
+  retire    :     0      
+  searches  :     0.2 avg
+
+ arenas          peak       total     current       block      total#   
+  reserved  :     1.0 GiB     1.0 GiB     1.0 GiB                          
+  committed :    10.7 MiB    10.7 MiB    10.7 MiB                          
+  reset     :     0      
+  purged    :     8.2 MiB
+  arenas    :     1      
+  rollback  :     0      
+  mmaps     :     3      
+  commits   :     0      
+  resets    :     0      
+  purges    :    19      
+  guarded   :     0      
+  theaps    :     8           8           0      
+  heaps     :     1           1           1      
+  heap waits:     0      
+
+ process         peak       total     current       block      total#   
+  threads   :     9           9           1      
+  numa nodes:     1
+  elapsed   :    22.359 s
+  process   : user: 0.020 s, system: 0.072 s, faults: 0, peak rss: 22.9 MiB, peak commit: 10.7 MiB
+

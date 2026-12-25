@@ -1,0 +1,56 @@
+=== gh release list ===
+v0.10.4	Latest	v0.10.4	2026-12-18T20:39:12Z
+v0.10.3		v0.10.3	2026-12-15T21:36:45Z
+v0.10.2		v0.10.2	2026-12-06T00:44:00Z
+=== tags 0.10.5 ===
+223a08202a7abc5d2c185ae7554dee3198ee9afa	refs/tags/v0.10.5
+dd088c3e6df55fdc1852154648ace122e8b421b5	refs/tags/v0.10.5^{}
+=== GHCR latest ===
+Name:      ghcr.io/eqproxy/eqproxy:latest
+MediaType: application/vnd.oci.image.index.v1+json
+Digest:    sha256:4d312a571c78fe271ed5b26562a09a391cff7c7bc0197c8ea5207ff575e1c99c
+           
+Manifests: 
+  Name:        ghcr.io/eqproxy/eqproxy:latest@sha256:68731e38564410d3b57214108bb4c55a37d6ca92170ed75aab1721fc60ea5893
+  MediaType:   application/vnd.oci.image.manifest.v1+json
+  Platform:    linux/amd64
+=== GHCR 0.10.5 stable ===
+ERROR: ghcr.io/eqproxy/eqproxy:0.10.5: not found
+=== GHCR candidate index ===
+Name:      ghcr.io/eqproxy/eqproxy:0.10.5-candidate
+MediaType: application/vnd.oci.image.index.v1+json
+Digest:    sha256:7db7035a72957b881aa4c97984476b47b2b1f8cf7acab475e3714abdb67522fc
+           
+Manifests: 
+  Name:        ghcr.io/eqproxy/eqproxy:0.10.5-candidate@sha256:80ef0c3f8c33a3a5ba6d46f677bf4cd922ce71bf41d5c1a2c653da41dda1d0ce
+  MediaType:   application/vnd.oci.image.manifest.v1+json
+  Platform:    linux/amd64
+               
+  Name:        ghcr.io/eqproxy/eqproxy:0.10.5-candidate@sha256:3a3441d40a4c76ec599fc4377035fbd5297d2e3db8dc36b6026d2088ec7ee12b
+  MediaType:   application/vnd.oci.image.manifest.v1+json
+  Platform:    unknown/unknown
+  Annotations: 
+    vnd.docker.reference.digest: sha256:80ef0c3f8c33a3a5ba6d46f677bf4cd922ce71bf41d5c1a2c653da41dda1d0ce
+    vnd.docker.reference.type:   attestation-manifest
+               
+  Name:        ghcr.io/eqproxy/eqproxy:0.10.5-candidate@sha256:0fdf0033b3a185f4da62e4401e60d41142481ce590fc14ca534b4c65e3d719e7
+  MediaType:   application/vnd.oci.image.manifest.v1+json
+  Platform:    linux/arm64
+               
+  Name:        ghcr.io/eqproxy/eqproxy:0.10.5-candidate@sha256:2299598491eb8c91aa3d5823e5111b2f88d7a37b817e15395fdcff6c6cb64a9c
+  MediaType:   application/vnd.oci.image.manifest.v1+json
+  Platform:    unknown/unknown
+  Annotations: 
+    vnd.docker.reference.digest: sha256:0fdf0033b3a185f4da62e4401e60d41142481ce590fc14ca534b4c65e3d719e7
+    vnd.docker.reference.type:   attestation-manifest
+=== Docker Hub latest ===
+Name:      docker.io/exyonq/eqproxy:latest
+MediaType: application/vnd.oci.image.index.v1+json
+Digest:    sha256:4d312a571c78fe271ed5b26562a09a391cff7c7bc0197c8ea5207ff575e1c99c
+           
+Manifests: 
+  Name:        docker.io/exyonq/eqproxy:latest@sha256:68731e38564410d3b57214108bb4c55a37d6ca92170ed75aab1721fc60ea5893
+  MediaType:   application/vnd.oci.image.manifest.v1+json
+  Platform:    linux/amd64
+=== Docker Hub 0.10.5 ===
+ERROR: docker.io/exyonq/eqproxy:0.10.5: not found

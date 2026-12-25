@@ -1,0 +1,103 @@
+INFO listener soak listening on 127.0.0.1:42513
+INFO admin listening on 127.0.0.1:33859 (routes: /api/v1/status, /metrics, PUT /api/v1/backends/{name}, PUT /api/v1/listeners/{name}, PUT /api/v1/backends/{backend}/servers/{target}/state, POST /api/v1/certificates/reload)
+METRICS client[accepted=0 active=0 completed=0 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=0] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=0 proxied=0] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=0 reload_failures=0 last_swap_us=0 apply_ok=0 apply_invalid=0 apply_rejected=0 apply_precondition=0 state_contradictions=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0]
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 38.53µs
+AUDIT {"event":"admin_write","ts_unix":1797987778,"remote":"127.0.0.1:60858","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.747µs
+AUDIT {"event":"admin_write","ts_unix":1797987779,"remote":"127.0.0.1:60874","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.839µs
+AUDIT {"event":"admin_write","ts_unix":1797987780,"remote":"127.0.0.1:60880","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 42.246µs
+AUDIT {"event":"admin_write","ts_unix":1797987781,"remote":"127.0.0.1:60884","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.608µs
+AUDIT {"event":"admin_write","ts_unix":1797987782,"remote":"127.0.0.1:60892","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.157µs
+AUDIT {"event":"admin_write","ts_unix":1797987783,"remote":"127.0.0.1:60898","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 36.977µs
+AUDIT {"event":"admin_write","ts_unix":1797987784,"remote":"127.0.0.1:60900","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.324µs
+AUDIT {"event":"admin_write","ts_unix":1797987785,"remote":"127.0.0.1:60912","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.898µs
+AUDIT {"event":"admin_write","ts_unix":1797987786,"remote":"127.0.0.1:60920","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.099µs
+AUDIT {"event":"admin_write","ts_unix":1797987787,"remote":"127.0.0.1:60936","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 33.222µs
+AUDIT {"event":"admin_write","ts_unix":1797987788,"remote":"127.0.0.1:35024","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 38.029µs
+AUDIT {"event":"admin_write","ts_unix":1797987789,"remote":"127.0.0.1:35032","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 42.505µs
+AUDIT {"event":"admin_write","ts_unix":1797987790,"remote":"127.0.0.1:35046","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 41.946µs
+AUDIT {"event":"admin_write","ts_unix":1797987791,"remote":"127.0.0.1:35058","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.438µs
+AUDIT {"event":"admin_write","ts_unix":1797987792,"remote":"127.0.0.1:35060","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.979µs
+AUDIT {"event":"admin_write","ts_unix":1797987793,"remote":"127.0.0.1:35062","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 37.748µs
+AUDIT {"event":"admin_write","ts_unix":1797987794,"remote":"127.0.0.1:35076","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.157µs
+AUDIT {"event":"admin_write","ts_unix":1797987795,"remote":"127.0.0.1:35082","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.55µs
+AUDIT {"event":"admin_write","ts_unix":1797987796,"remote":"127.0.0.1:35088","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 49.257µs
+AUDIT {"event":"admin_write","ts_unix":1797987797,"remote":"127.0.0.1:35096","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.947µs
+AUDIT {"event":"admin_write","ts_unix":1797987798,"remote":"127.0.0.1:54814","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.718µs
+AUDIT {"event":"admin_write","ts_unix":1797987799,"remote":"127.0.0.1:54824","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.256µs
+AUDIT {"event":"admin_write","ts_unix":1797987800,"remote":"127.0.0.1:54830","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 26.041µs
+AUDIT {"event":"admin_write","ts_unix":1797987801,"remote":"127.0.0.1:54834","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.479µs
+AUDIT {"event":"admin_write","ts_unix":1797987802,"remote":"127.0.0.1:54848","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 39.983µs
+AUDIT {"event":"admin_write","ts_unix":1797987803,"remote":"127.0.0.1:54852","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.52µs
+AUDIT {"event":"admin_write","ts_unix":1797987804,"remote":"127.0.0.1:54856","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 22.976µs
+AUDIT {"event":"admin_write","ts_unix":1797987805,"remote":"127.0.0.1:54860","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 24.338µs
+AUDIT {"event":"admin_write","ts_unix":1797987806,"remote":"127.0.0.1:54862","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 23.677µs
+AUDIT {"event":"admin_write","ts_unix":1797987807,"remote":"127.0.0.1:54876","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO config reload applied: listeners kept=1 added=0 removed=0 in 25.38µs
+AUDIT {"event":"admin_write","ts_unix":1797987808,"remote":"127.0.0.1:40998","role":"operate","method":"POST","path":"/api/v1/certificates/reload","status":200,"backend":null,"server":null,"from":null,"to":null}
+INFO shutdown signal received; draining connections
+METRICS client[accepted=153 active=0 completed=153 rejected_maxconn=0 protocol_errors=0 log_dropped=0] proxy[no_server=0 queue_full=0 queue_timeout=0 retries=0 local_responses=0 error_pages=0 redirects=0 direct=0] network[idle_timeouts=0 bytes_c2b=0 bytes_b2c=306] backend[connect_failures=0 tls_failures=0 discarded=0 reused=0 opened=153 proxied=153] phases[header_timeouts=0] proxy_proto[denied=0 invalid=0] cfg[reloads=31 reload_failures=0 last_swap_us=25 apply_ok=31 apply_invalid=0 apply_rejected=0 apply_precondition=0 state_contradictions=0] auth[denied=0 service_errors=0] dns[ok=0 failures=0 updates=0] maps[reloads=0 failures=0] mirror[sent=0 failures=0 skipped=0] h2[sessions_idle_closed=0 goaway=0 refused_retried=0] grpc[streams=0 errors=0] h3[clean_closes=0 connection_errors=0] ws[tunnels=0 failures=0] compression[gzip=0 brotli=0 bytes_in=0 bytes_out=0] cache[hits=0 misses=0 bypasses=0 revalidations=0 stores=0 evictions=0 disk_loads=0 disk_skipped=0] (final)
+shutdown complete
+subproc 0
+ pages           peak       total     current       block      total#   
+  touched   :     0           0           0                                ok
+  pages     :    36         135          10      
+  abandoned :     1           2           1      
+  reclaima  :     0      
+  reclaimf  :     0      
+  reabandon :     0      
+  waits     :     0      
+  extended  :     0      
+  retire    :     0      
+  searches  :     0.5 avg
+
+ arenas          peak       total     current       block      total#   
+  reserved  :     1.0 GiB     1.0 GiB     1.0 GiB                          
+  committed :    12.7 MiB    12.7 MiB    12.7 MiB                          
+  reset     :     0      
+  purged    :    10.1 MiB
+  arenas    :     1      
+  rollback  :     0      
+  mmaps     :     3      
+  commits   :     0      
+  resets    :     0      
+  purges    :    15      
+  guarded   :     0      
+  theaps    :     8           8           0      
+  heaps     :     1           1           1      
+  heap waits:     0      
+
+ process         peak       total     current       block      total#   
+  threads   :     9           9           1      
+  numa nodes:     1
+  elapsed   :    31.109 s
+  process   : user: 0.082 s, system: 0.054 s, faults: 0, peak rss: 21.5 MiB, peak commit: 12.7 MiB
+

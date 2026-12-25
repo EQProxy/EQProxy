@@ -1,0 +1,11 @@
+warning: manifest has no documentation, homepage or repository
+  |
+  = note: see https://doc.rust-lang.org/cargo/reference/manifest.html#package-metadata for more info
+   Packaging eqproxy-cli v0.10.5 (/Volumes/Lexar/Cursor/EQProxy/eqproxy-cli)
+    Updating crates.io index
+error: failed to prepare local package for uploading
+
+Caused by:
+  no matching package named `eqproxy-config` found
+  location searched: crates.io index
+  required by package `eqproxy-cli v0.10.5 (/Volumes/Lexar/Cursor/EQProxy/eqproxy-cli)`

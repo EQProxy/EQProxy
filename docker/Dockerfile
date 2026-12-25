@@ -95,7 +95,7 @@ COPY --from=builder /opt/eqproxy /eqproxy
 # documented offline state commands used to fail with "Permission denied"
 # inside the container. It is created here and mounted as a volume by
 # operators that want it to survive a container replacement.
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:2e22ccbdda930c47e6b315a6a41a7480c595fc0a0ddfadda0fad58b1edb86e54 AS runtime
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:0832f44406b8c9adac5783a829e2cae1daa7a7f32f56e61135f13151995385fc AS runtime
 ARG VERSION=dev
 ARG VCS_REF=unknown
 ARG BUILD_DATE=1970-01-01T00:00:00Z
@@ -112,7 +112,7 @@ LABEL org.opencontainers.image.title="EQProxy" \
       org.opencontainers.image.licenses="MIT OR Apache-2.0" \
       org.opencontainers.image.vendor="ExyonQ" \
       org.opencontainers.image.base.name="cgr.dev/chainguard/wolfi-base:latest" \
-      org.opencontainers.image.base.digest="sha256:2e22ccbdda930c47e6b315a6a41a7480c595fc0a0ddfadda0fad58b1edb86e54"
+      org.opencontainers.image.base.digest="sha256:0832f44406b8c9adac5783a829e2cae1daa7a7f32f56e61135f13151995385fc"
 RUN mkdir -p /var/lib/eqproxy \
     && chown 65532:65532 /var/lib/eqproxy
 COPY --from=builder /opt/eqproxy /opt/eqproxy

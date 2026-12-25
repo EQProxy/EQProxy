@@ -6,10 +6,11 @@ EQProxy — the reverse proxy and load balancer that imports your HAProxy and ng
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](LICENSE-MIT)
 ![Status](https://img.shields.io/badge/status-pre--1.0-orange)
 
-**Six config importers** — HAProxy, nginx, ingress-nginx, Envoy, Caddy and
-Traefik — with the 70/70 migration matrix for the four original sources and
-separate Caddy/Traefik differentials · **1024 tests passed, 0 failed** on
-native Linux amd64 and arm64 · a single static Linux binary (musl).
+**Six config importers** — HAProxy, nginx, ingress-nginx, Envoy (partial), Caddy
+and Traefik — a 70/70 migration matrix for four **hand-written** translations
+(HAProxy, nginx, ingress-nginx, Envoy) and separate Caddy/Traefik differentials
+· **1024 tests passed, 0 failed** on native Linux amd64 and arm64 · a single
+static Linux binary (musl).
 
 ```bash
 # 1. Translate the config you already have. The summary and the report name
@@ -27,10 +28,14 @@ docker run --rm -p 8080:8080 -v "$PWD/eqproxy.toml:/etc/eqproxy.toml:ro" \
   exyonq/eqproxy:latest run --config /etc/eqproxy.toml
 ```
 
-`config import` exits **0** on a clean conversion, **2** when the file is valid
-but a directive was refused or converted with less security than the source
+`config import` exits **0** when no directive was rejected or degraded — review
+notes in the report may still describe real differences and must be read —
+**2** when the file is valid but a directive was refused, a listener could not
+be emitted, or a directive was converted with less security than the source
 declared (the one-line summary names the degraded directives and the report
-explains each one), and **1** when nothing was written.
+explains each one; the report is written even when no TOML is usable), and
+**1** on an input/execution error (unreadable or invalid source, or a source
+that yields no listener and no rejected directive to report).
 
 **Kubernetes boundary.** For ingress-nginx, EQProxy imports Kubernetes objects
 from a **file** and translates each rule into a listener rule. It is **not a
@@ -45,14 +50,20 @@ inside Kubernetes is supported; watching and reconciling Ingress is not.
 **You keep your config.** `config import` reads nginx, HAProxy,
 ingress-nginx, Envoy, Caddy and Traefik, classifies every directive as
 converted / to-review / degraded / rejected, and writes a report. Envoy is
-detected but not fully converted; Caddy and Traefik carry the limits named in
-their migration guides. A silent half-translation is worse than a refusal, so the
-converter refuses what it cannot map and says so.
+detected but not fully converted (static clusters, routes, redirects and direct
+responses convert; regex-only routes and xDS are rejected with exit 2); Caddy
+and Traefik carry the limits named in their migration guides. A silent
+half-translation is worse than a refusal, so the converter refuses what it
+cannot map and says so.
 
-**The translation is proven, not claimed.** A Rust harness starts the four
+**The migration matrix is proven, not claimed.** A Rust harness starts the four
 originals in containers and the `eqproxy` binary natively, all in front of the
 same five echo backends, sends 14 routing cases to each and asserts identical
-status, body and headers: **70/70** checks. The differential corpus adds
+status, body and headers: **70/70** checks. That matrix compares the four
+**hand-written** translations in [`docs/migration/`](docs/migration/README.md),
+not output of `config import`; the Envoy importer is partial and rejects the
+regex-only route of that fixture (exit 2), while its report names every
+construct it could not map. The differential corpus adds
 **31/31** cases — routing, header actions, compression, the response cache, an
 error page, TLS and one framing limit — with the single documented HAProxy
 exclusion named in the corpus.
@@ -227,10 +238,12 @@ The long version — every capability, the release that introduced it and the ra
 evidence behind each number — is in
 [docs/parity-and-evidence.md](docs/parity-and-evidence.md). The headline gates:
 
-- **Migration:** 70/70 checks (14 cases × 5 implementations) against HAProxy
-  3.4.6, operator nginx, ingress-nginx and static Envoy 1.34.2; the six
-  importers also include Caddy and Traefik, each with its own corpus and
-  differential.
+- **Migration matrix:** 70/70 checks (14 cases × 5 implementations) comparing
+  four **hand-written** translations — HAProxy 3.4.6, operator nginx,
+  ingress-nginx and static Envoy 1.34.2 — with their sources; this is not
+  importer output. The `config import` command covers six formats; the Envoy
+  importer is partial and names every rejected construct, while Caddy and
+  Traefik have their own corpus and differential.
 - **Differential:** 31/31 cases for the four original sources, with one
   documented HAProxy exclusion on the duplicate `Content-Length` case; Caddy
   (8/9, rewrite-by-prefix declared) and Traefik (v3.8.0, both architectures)

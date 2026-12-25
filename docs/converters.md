@@ -219,7 +219,12 @@ import: nginx.conf (nginx) → eqproxy.toml: 4 converted, 1 degraded (proxy_ssl_
 
 ## Códigos de salida
 
-- `0`: conversión limpia: ninguna directiva rechazada y **ninguna degradada**.
+- `0`: ninguna directiva rechazada y **ninguna degradada**. Puede haber notas
+  `Review`/`Info` (el resumen las cuenta como «with notes»): `0` no significa
+  equivalencia demostrada, significa que el informe no contiene rechazos ni
+  degradaciones que leer antes de seguir; las notas `Review` describen
+  diferencias reales que el operador debe decidir (por ejemplo, un sitio Caddy
+  con nombre de host queda en :443 sin TLS hasta que añadas cert/key).
 - `2`: el fichero de origen es válido y el informe se escribe, pero hay
   directivas rechazadas o degradadas; el resumen y el informe las nombran y la
   configuración **no es equivalente** (en el caso degradado, no lo es en
@@ -228,8 +233,17 @@ import: nginx.conf (nginx) → eqproxy.toml: 4 converted, 1 degraded (proxy_ssl_
   rechazan, el informe se escribe y **no** se escribe TOML. Es el mismo código
   para los dos casos porque la acción del operador es la misma: leer el informe
   antes de cambiar.
-- `1`: error de entrada o de ejecución (entrada ilegible, sintaxis inválida o la
-  salida no valida con el propio parser de EQProxy).
+- `1`: error de entrada o de ejecución (entrada ilegible, sintaxis o referencia
+  inválida, o una salida que no valida con el propio parser de EQProxy). Una
+  fuente válida cuyas directivas se clasifican como rechazadas sale `2` aunque
+  no quede ningún listener: escribe el informe y no escribe TOML.
+
+En Traefik, una referencia a un middleware o servicio inexistente es un error
+de la fuente: si no queda ningún listener, sale `1` nombrando la referencia,
+sin TOML ni informe. Sin `--static` no hay entryPoints y sale `2` con el
+informe (la fila `entryPoints` rechazada). En Caddy, una directiva que bloquea
+el sitio (`file_server`, `root`, `try_files`, `header { … }`) o un sitio
+cuyos placeholders no se pueden traducir sale `2` con el informe y sin TOML.
 
 Los diagnósticos de snippets incluyen línea y fragmento redactado: el informe
 es datos de configuración y debe protegerse como tal. `--controller-log <fichero>`
@@ -257,6 +271,24 @@ dialecto traduce, además de lo documentado arriba:
   `use_backend` con ACLs positivas y con negaciones `!{ path_beg … }` (que se
   emiten como `not_path_prefix`); y `http-request return`, `redirect` y
   `set-path` con `regsub` de prefijo.
+
+## Alcance por fuente (lo que anuncia el importador)
+
+Resumen del contrato comprobado con el binario; el detalle y los límites de
+comportamiento están en cada guía.
+
+| Fuente | Detección | Qué convierte | Límite explícito (se rechaza con fila) |
+|---|---|---|---|
+| **Envoy** | `static_resources`, `filter_chains` o `typed_config` en el texto | bootstrap estático: clusters con endpoints y TLS de salida, virtual hosts y rutas `path`/`prefix` (método y cabeceras de match), `direct_response`, `redirect`, fallback `*` | xDS (`dynamic_resources`) y rutas que solo casan por `safe_regex`; no hay equivalencia automática total (la matriz 70/70 usa la traducción escrita a mano de `docs/migration/envoy.yaml`; el importador de ese mismo fichero sale `2` por la ruta regex) |
+| **Caddy** | Caddyfile (sitio, matchers, bloques) o JSON nativo (`apps.http.servers`) | `reverse_proxy`, `lb_policy` con algoritmo equivalente, `handle`/`handle_path`, orden efectivo, `redir`, `rewrite` exacto, `header` de una línea, `map`, `encode gzip`, `tls cert key` (solo review), JSON `static_response` | `respond` de Caddyfile, `header` en bloque, `file_server`/`root`/`try_files`, `tls internal`/`on_demand`, upstreams dinámicos, placeholders revisados (el sitio no se emite) |
+| **Traefik** | YAML/TOML dinámico (`http.routers`), etiquetas `traefik.http.*` o `docker inspect` | routers/servicios/middlewares con prioridad, reglas `Host`/`Path`/`PathPrefix`/`Method`/`Headers`/`ClientIP`, `stripPrefix`/`addPrefix`, `redirectScheme`, `headers`, `rateLimit`, `ipAllowList`, `sticky`, pesos y `healthCheck` | proveedores vivos, CRDs, ACME, entryPoints TLS (rechazado, sin listener), referencias inexistentes (error, sin TOML), `HostRegexp`/`Query`/middlewares sin equivalente (review/rechazo) |
+| **ingress-nginx** | manifiesto con `kind: Ingress` o anotaciones `ingress.kubernetes.io/` | objetos Kubernetes desde fichero: Ingress, Service, Endpoints, ConfigMap del controller; reglas por host/path, `spec.defaultBackend`, rewrites, canary, CORS, rate limit, allowlist, timeouts | **no es un controller**: no observa el API ni reconcilia; snippets NGINX no se ejecutan y dejan el host fail-closed (503); `ssl-passthrough` no soportado; UDP general no soportado (`tcp-services` sí como túnel TCP); sin `defaultBackend` ni regla sin host el fallback es la regla `/` y se marca `revisar` |
+
+Todas las fuentes reparsean y validan el TOML con el parser de EQProxy antes de
+escribirlo. La equivalencia de tráfico no se deduce del informe: está en la
+matriz y los diferenciales citados en cada guía (históricos de v0.10.2 para
+Caddy/Traefik; el importador actual conserva el subconjunto convertido, no se
+reclama paridad total).
 
 ## Ficheros y páginas de error
 

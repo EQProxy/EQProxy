@@ -3,6 +3,116 @@
 Language: **English**. Format follows "Keep a Changelog" (Added / Changed /
 Fixed); versions are `vMAJOR.MINOR.PATCH` git tags.
 
+## [v0.10.5] — 2026-12-25
+
+### Added
+
+- **Operate without restarting (O-01…O-10).** An explicit bounded `--scale`
+  mode raises the combined listener+backend section ceiling from 1 024 to
+  4 096 for a process started with the flag (the 1 MiB file budget, rule and
+  resource limits stay in force; default processes still reject 2 800
+  sections). The O-01 literal benchmark (800 frontends, 2 000 backends,
+  10 000 rules) was measured with `--scale` on native amd64 and arm64 hosts.
+  Configuration apply now keeps operational state when the new configuration
+  does not contradict it (health/drain/maintenance, slow-start, completed
+  drains), reports and counts contradictions, reconciles retired detail
+  metric series without reusing them, appends a bounded in-memory apply audit
+  trail exposed at `GET /api/v1/audit/apply` (origin, operation, input
+  SHA-256, result, revision, duration), keeps a failed apply from leaving
+  partial state, and gives `SIGHUP` and the admin reload the same observable
+  result. Certificate rotation for server, client and CA is covered under
+  live mTLS traffic, hot map/list swaps do not count as a config apply, and
+  `docs/haproxy-migration.md` documents migrating without a restart window.
+- **Correction fuzzing and real input integration.** `fuzz/Cargo.toml` now
+  carries seven new correction targets — `auth`, `tls_policy`,
+  `expectation`, `http_semantics`, `compression_policy`,
+  `config_values` and `cache_policy` — with committed seed corpora and the
+  scheduled workflow matrix updated. New real-socket integration tests cover
+  the Admin API boundary (`e2e_admin_input`), HTTP/2 (`e2e_http2_input`),
+  HTTP/3/QUIC (`e2e_http3_input`), TLS validation
+  (`e2e_tls_validation`), ACME bootstrap and local-CA HTTP-01
+  (`acme_bootstrap_e2e`, `acme_http01_local_ca_e2e`).
+- **Importer contract tests and live journeys.** `import_contract` and
+  `import_contract_e2e` pin exit codes, reports, generated-TOML validation
+  and real-origin routing for the Caddy, Traefik, Envoy and ingress-nginx
+  scopes described below.
+
+### Changed
+
+- **Workspace and internal dependency versions 0.10.5.** All four workspace
+  crates are 0.10.5; internal path dependencies are declared once under
+  `[workspace.dependencies]` with `version = "0.10.5"` and inherited with
+  `workspace = true`. `Cargo.lock` and `fuzz/Cargo.lock` change only those
+  workspace versions (no external dependency update). `eqproxy.toml.example`
+  names v0.10.5.
+- **Importer scope and documentation aligned with the candidate.** The CLI
+  help, README, SPEC, converter reference and Caddy/Traefik/ingress-nginx
+  migration guides distinguish usable conversions from partial ones: Envoy is
+  partial (static bootstrap routes, redirects, direct responses and
+  prefix rewrites convert; regex-only routes and xDS are rejected with exit
+  2), Caddy/Traefik keep their declared boundaries, and ingress-nginx is a
+  file-object importer, not a Kubernetes controller.
+- **ACME directory validation.** `acme.directory` must be an `https://` URL;
+  an `http://` directory is rejected with the fix, matching the HTTPS-only
+  ACME client.
+
+### Fixed
+
+- **Caddy import.** `reverse_proxy *` no longer turns the wildcard matcher
+  into an upstream (`*:80`); single-line `header`, `handle`/`route`
+  order, `redir`, `map` and weighted balancing continue to route real
+  traffic. Caddyfile `respond`, block `header` and static-file directives
+  are reported as rejected; a site blocked by a rejected directive or
+  placeholder returns exit 2 with its report and no TOML.
+- **Traefik import.** A TLS entrypoint is rejected (exit 2, report row) while
+  plain entrypoints still convert and validate; a missing middleware/service
+  is an input error (exit 1, named reference, no TOML/report); missing
+  `--static` exits 2 with report and no TOML.
+- **ingress-nginx import.** `spec.defaultBackend` is translated to a
+  host-less fallback route; host rules sort before host-less fallback, with
+  fail-closed denies first and the longest path within a host. A fallback
+  without a declared default is marked `fallback` review. Existing snippet
+  fail-closed and ConfigMap precedence tests stay green.
+- **Rejected-only report paths.** The CLI error path now substitutes the real
+  input/output paths in a report instead of leaving `@input@`/`@output@`.
+- **Server target canonicalisation.** `parse_server_target` matches
+  `unix:`/`unix@` case-insensitively so `Unix:99` can no longer parse as
+  hostname `unix` and fail its own lowercase canonical round-trip (found by
+  `config_values` fuzzing).
+- **Security: auth-url validation.** `parse_auth_url` rejects raw CR/LF and
+  other ASCII control bytes, spaces in the path, and port 0 before an
+  internal auth subrequest can be built; regression tests cover CRLF
+  injection and port zero.
+- **O-09-RSS allocator drift.** The release binary enables mimalloc's
+  `no_thp` feature (no new crate). With THP off, the final 24 h soak on
+  netcup-bench amd64 with `--scale` passed the unchanged criteria: RSS
+  baseline-hour mean 12 935.2 → last-hour 13 195.7 KiB (+2.014 %, limit
+  5 %), FDs growth −1, apply p95 52.84 → 52.79 ms, 288/288 applies and
+  432 001 traffic requests with 0 errors. Historical PASS (2026-12-19,
+  `b2b4bc8c…`) and the earlier final-tree FAIL (2026-12-21, +9.006 %) stay
+  recorded separately; O-09 scope is amd64, O-01 scope is amd64/arm64.
+- **HTTP/2 refusal accounting.** Malformed HTTP/2 handshakes and rejected
+  exchanges increment `http_requests_rejected_total` consistently with the
+  listener's observable refusal.
+- **Test-only stabilisation.** The slow-start balancer E2E uses a 10 s ramp
+  window (2 s previously) so its unchanged ratio assertions do not flake
+  under host load; no production behaviour changes.
+
+### Verification
+
+- Local gates on the candidate: `cargo fmt --all -- --check`, `cargo clippy
+  --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace
+  --locked` (1 253 passed, 0 failed, 8 ignored), `cargo build --workspace
+  --release --locked`, repository secret/citation/health-probe/docker-target
+  gates and release-notes check.
+- Evidence pages: [input coverage](docs/evidence/v0105-input-coverage/README.md),
+  [importer audit](docs/evidence/v0105-importer-audit/README.md),
+  [workspace versions](docs/evidence/v0105-workspace-versions/README.md),
+  [operate without restart](docs/evidence/v0105-operate-without-restart.md).
+  External ACME staging validation remains **NOT EXECUTED** (no authorized
+  public name/CA access in this environment); the full record is in
+  [docs/release-0.10.5.md](docs/release-0.10.5.md).
+
 ## [v0.10.4] — 2026-12-18
 
 ### Added

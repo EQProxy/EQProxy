@@ -1,0 +1,9 @@
+Command: run_apply_bench.py --frontends 800 --backends 2000 --rules 10000
+Exit: 1
+--- stdout ---
+--- stderr ---
+eqproxy exited before admin was ready:
+configuration error in /tmp/eqproxy-o01-38cld9_b/eqproxy.toml [E_GLOBAL]: too many sections: 2800 across [listener.*] and [backend.*] (maximum 1024)
+  example: reduce to 1024 combined sections; split the configuration per service (ADR-0002)
+invalid config: 1 error(s) in /tmp/eqproxy-o01-38cld9_b/eqproxy.toml
+

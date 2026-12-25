@@ -1,0 +1,90 @@
+{
+  "duration_s": 21.7,
+  "last_sample_elapsed_s": 20.04,
+  "samples": 5,
+  "applies": 5,
+  "applies_ok": 5,
+  "applies_failed": 0,
+  "traffic_ok": 109,
+  "traffic_errors": 0,
+  "rss_kib": {
+    "baseline_mean": 22884.0,
+    "last_hour_mean": 22748.8,
+    "growth": -135.2,
+    "growth_pct": -0.591,
+    "peak": 23792
+  },
+  "fds": {
+    "baseline_max": 11,
+    "last_hour_max": 11,
+    "growth": 0,
+    "max": 11
+  },
+  "time_wait": {
+    "max": 101,
+    "last_hour_max": 101
+  },
+  "apply_ms": {
+    "n": 5,
+    "p50": 52.484,
+    "p95": 52.605,
+    "p99": 52.605,
+    "first_hour_p95": 52.605,
+    "last_hour_p95": 52.605,
+    "max": 52.605
+  },
+  "verdict": "NOT EXECUTED",
+  "reasons": [],
+  "liveness": {
+    "samples": 5,
+    "expected_samples": 4,
+    "max_sample_gap_s": 5.06,
+    "first_sample_elapsed_s": 0.0,
+    "last_sample_elapsed_s": 20.04,
+    "min_traffic_delta_between_samples": 24,
+    "final_traffic_delta_after_last_sample": 8,
+    "traffic_ok": 109,
+    "expected_traffic_min_80pct": 86,
+    "applies": 5,
+    "expected_applies": 4,
+    "last_apply_elapsed_s": 20.043714289553463
+  },
+  "exit_code": 0,
+  "machine": {
+    "hostname": "v2202606373957475879",
+    "arch": "x86_64",
+    "kernel": "6.8.0-147-generic",
+    "cpus": 8
+  },
+  "binary": "/tmp/eqproxy-o01-dist4/eqproxy",
+  "binary_sha256": "47ec4aebfcc5ccf13a8ad889c0125b13a0852827ec79d976c13f1778bc773998",
+  "source_archive_sha256": "e35eee2c41cd6f0c4b400bd53ca51b41a7fab7da7a61c7492fef4f1d3f47519c",
+  "tree": "diag",
+  "mode": "scale",
+  "argv": [
+    "/tmp/eqproxy-o01-dist4/eqproxy",
+    "--scale",
+    "run",
+    "--config",
+    "/tmp/eqproxy-diag-1/eqproxy.toml",
+    "--metrics-interval",
+    "1h"
+  ],
+  "harness_pid": 3291846,
+  "proxy_pid": 3291851,
+  "started_utc": "2026-12-23T00:54:09Z",
+  "active_started_utc": "2026-12-23T00:54:09Z",
+  "active_finished_utc": "2026-12-23T00:54:31Z",
+  "duration_clock": "monotonic",
+  "monotonic_active_duration_s": 21.702,
+  "wall_clock_active_duration_s": 21.702,
+  "config": {
+    "listener_port": 54433,
+    "origin_port": 39093,
+    "apply_every_s": 5.0,
+    "sample_every_s": 5.0,
+    "traffic_rate_per_s": 5.0,
+    "warmup_s": 2.0,
+    "hours": 0.006
+  }
+}

@@ -33,11 +33,13 @@ specific or split the site. Tests:
 ## 2. `lb_policy random` is Caddy's default, not EQProxy's
 
 Caddy balances with `random` unless told otherwise. EQProxy's default is
-weighted round-robin, so an omitted `lb_policy` is a **review**: the report says
-the split changes. `round_robin`, `least_conn`, `weighted_round_robin` with
-weights and `ip_hash` (as source affinity) map to real EQProxy features;
-`uri_hash`, `first`, `random_choose`, `header`, `cookie` and `query` are
-reviewed with what changes. No silent `round_robin` is emitted.
+weighted round-robin, so an omitted `lb_policy` with **more than one upstream**
+is a **review**: the report says the split changes. With a single upstream there
+is no split to change and no review is emitted. `round_robin`, `least_conn`,
+`weighted_round_robin` with weights and `ip_hash` (as source affinity) map to
+real EQProxy features; `uri_hash`, `first`, `random_choose`, `header`,
+`cookie` and `query` are reviewed with what changes. No silent `round_robin`
+is emitted for a pool whose split changes.
 
 What to do: declare `lb_policy round_robin`/`least_conn` if that is what you
 want, or keep the review and accept a different distribution. Tests:
@@ -60,9 +62,14 @@ operator decision, never inferred from a foreign config.
 
 | Caddy | Importer |
 |---|---|
-| automatic HTTPS / `tls internal` | rejected |
-| `tls { on_demand }` | rejected |
+| bare hostname (implicit automatic HTTPS) — listener emitted on :443 | **review**, listener has no TLS: add `[listener.<name>.tls]` cert/key yourself |
+| `tls` (no arguments), `tls internal`, `tls { on_demand }` | rejected (exit 2) |
 | `tls cert.pem key.pem` | review; paths are **never copied** |
+
+A bare hostname site is not turned into plain HTTP on :80: Caddy serves it on
+443 (also with `auto_https off`), so the importer keeps the port and marks the
+missing TLS as a **review**; the listener stays cleartext until you add the
+certificate. `tls internal` is not that case: it is refused.
 
 What to do: put the final certificate and key in
 `[listener.<name>.tls]` yourself; `config validate` reads them. Test:
@@ -133,11 +140,31 @@ Suggested order:
 ## What does not change
 
 `reverse_proxy` upstreams and weights, `redir` status/`Location`, `handle_path`
-strip semantics, response headers, `map` string equality (expanded per value in
-EQProxy rules), and the Caddyfile/JSON syntax you already have. Static files
-(`file_server`, `root`, `try_files`), PHP/FastCGI, ACME and dynamic upstreams
-are the deliberate boundary; the importer rejects them instead of emitting a
-configuration that looks equivalent and is not.
+strip semantics, single-line response headers, `map` string equality (expanded
+per value in EQProxy rules), and the Caddyfile/JSON syntax you already have.
+Static files (`file_server`, `root`, `try_files`), PHP/FastCGI, ACME and
+dynamic upstreams are the deliberate boundary; the importer rejects them instead
+of emitting a configuration that looks equivalent and is not.
+
+Also outside this slice, and reported as rejected rather than approximated:
+
+- **Caddyfile `respond`** is rejected (exit 2). The Caddy **JSON**
+  `static_response` handler — what `caddy adapt` emits — *is* converted to
+  `direct_response`; only the Caddyfile shorthand is missing.
+- **`header` block form** (`header { … }`), `header -Name` and `header +Name`
+  are rejected and the site is not emitted; only the single-line
+  `header [<matcher>] <field> <value>` is converted.
+- Any other Caddyfile directive not described above (for example
+  `basic_auth`, `templates`, `forward_auth`): rejected with its name and
+  reason, exit 2. If the site still has a catch-all `reverse_proxy`, the TOML
+  is written without the refused directive; if nothing usable remains, only the
+  report is written.
+
+A site refused as a whole (`file_server`, `root`, `try_files`, block
+`header`, or an out-of-scope directive that blocks it) writes its report and
+exits 2 without a TOML: the report starts at `Directivas leídas` and lists every
+row classified up to the refusal. A site blocked only by review placeholders
+(section 5) keeps the placeholder rows in that report.
 
 ## Related
 

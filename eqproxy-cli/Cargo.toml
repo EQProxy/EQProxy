@@ -22,7 +22,12 @@ profile = ["dep:pprof", "dep:inferno"]
 clap = { workspace = true }
 # Global allocator (ADR-0014): musl's single-lock malloc measured ~20 % of
 # S-H3-01 CPU plus futex wakeups; mimalloc keeps per-thread free lists.
-mimalloc = { version = "0.1", default-features = false }
+# no_thp (O-09-RSS, v0.10.5): mimalloc otherwise calls MADV_HUGEPAGE on its
+# arena; khugepaged then collapses its 4 KiB pages to 2 MiB THP in steps, so
+# RSS jumps by +2–4 MiB with no new live memory and the 5% drift criterion
+# fails (final-tree soak: +9.006%). Without THP, RSS tracks resident pages
+# (measured 12.7–13.2 MiB instead of 22.2–25.9 MiB for the same heap).
+mimalloc = { version = "0.1", default-features = false, features = ["no_thp"] }
 # Profiling-only dependencies (feature `profile`). `pprof`'s `flamegraph`
 # feature pins inferno 0.11 / quick-xml 0.26 (RUSTSEC-2026-0194/0195), so the
 # SVG is rendered here with inferno 0.12 directly (ADR-0049). No protobuf
@@ -33,9 +38,9 @@ inferno = { version = "0.12.8", default-features = false, features = [
 ], optional = true }
 rlimit = { workspace = true }
 tokio = { workspace = true }
-eqproxy-core = { path = "../eqproxy-core", version = "0.10.1" }
-eqproxy-config = { path = "../eqproxy-config", version = "0.10.1" }
-eqproxy-net = { path = "../eqproxy-net", version = "0.10.1" }
+eqproxy-core = { workspace = true }
+eqproxy-config = { workspace = true }
+eqproxy-net = { workspace = true }
 weirdnet-tls = { version = "0.3.0", default-features = false, features = ["aws-lc-rs"] }
 hyper = { version = "1.13.0", features = ["client", "http1"] }
 hyper-util = { version = "0.1.21", features = ["client-legacy", "http1", "tokio"] }

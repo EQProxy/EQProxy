@@ -1,0 +1,45 @@
+===== target=auth budget_seconds=30 seeds=6 start=2026-12-25T11:33:20Z =====
+target=auth rc=0 wall_seconds=34 start=2026-12-25T11:33:20Z end=2026-12-25T11:33:54Z corpus=/tmp/eqproxy-fuzz-corpus/auth seeds=6
+     Running `fuzz/target/aarch64-apple-darwin/release/auth -artifact_prefix=/Volumes/Lexar/Cursor/EQProxy/fuzz/artifacts/auth/ -max_total_time=30 -rss_limit_mb=2048 -print_final_stats=1 /tmp/eqproxy-fuzz-corpus/auth`
+Done 52763 runs in 31 second(s)
+stat::number_of_executed_units: 52763
+
+===== target=tls_policy budget_seconds=30 seeds=5 start=2026-12-25T11:33:54Z =====
+target=tls_policy rc=0 wall_seconds=154 start=2026-12-25T11:33:54Z end=2026-12-25T11:36:28Z corpus=/tmp/eqproxy-fuzz-corpus/tls_policy seeds=5
+     Running `fuzz/target/aarch64-apple-darwin/release/tls_policy -artifact_prefix=/Volumes/Lexar/Cursor/EQProxy/fuzz/artifacts/tls_policy/ -max_total_time=30 -rss_limit_mb=2048 -print_final_stats=1 /tmp/eqproxy-fuzz-corpus/tls_policy`
+Done 227430 runs in 31 second(s)
+stat::number_of_executed_units: 227430
+
+===== target=expectation budget_seconds=30 seeds=4 start=2026-12-25T11:36:28Z =====
+target=expectation rc=0 wall_seconds=33 start=2026-12-25T11:36:28Z end=2026-12-25T11:37:01Z corpus=/tmp/eqproxy-fuzz-corpus/expectation seeds=4
+     Running `fuzz/target/aarch64-apple-darwin/release/expectation -artifact_prefix=/Volumes/Lexar/Cursor/EQProxy/fuzz/artifacts/expectation/ -max_total_time=30 -rss_limit_mb=2048 -print_final_stats=1 /tmp/eqproxy-fuzz-corpus/expectation`
+Done 1034746 runs in 31 second(s)
+stat::number_of_executed_units: 1034746
+
+===== target=http_semantics budget_seconds=30 seeds=3 start=2026-12-25T11:37:01Z =====
+target=http_semantics rc=0 wall_seconds=35 start=2026-12-25T11:37:01Z end=2026-12-25T11:37:36Z corpus=/tmp/eqproxy-fuzz-corpus/http_semantics seeds=3
+     Running `fuzz/target/aarch64-apple-darwin/release/http_semantics -artifact_prefix=/Volumes/Lexar/Cursor/EQProxy/fuzz/artifacts/http_semantics/ -max_total_time=30 -rss_limit_mb=2048 -print_final_stats=1 /tmp/eqproxy-fuzz-corpus/http_semantics`
+Done 216141 runs in 31 second(s)
+stat::number_of_executed_units: 216141
+
+===== target=compression_policy budget_seconds=30 seeds=3 start=2026-12-25T11:37:36Z =====
+target=compression_policy rc=0 wall_seconds=32 start=2026-12-25T11:37:36Z end=2026-12-25T11:38:08Z corpus=/tmp/eqproxy-fuzz-corpus/compression_policy seeds=3
+     Running `fuzz/target/aarch64-apple-darwin/release/compression_policy -artifact_prefix=/Volumes/Lexar/Cursor/EQProxy/fuzz/artifacts/compression_policy/ -max_total_time=30 -rss_limit_mb=2048 -print_final_stats=1 /tmp/eqproxy-fuzz-corpus/compression_policy`
+Done 795865 runs in 31 second(s)
+stat::number_of_executed_units: 795865
+
+===== target=config_values budget_seconds=30 seeds=2 start=2026-12-25T11:38:09Z =====
+target=config_values rc=1 wall_seconds=10 start=2026-12-25T11:38:09Z end=2026-12-25T11:38:19Z corpus=/tmp/eqproxy-fuzz-corpus/config_values seeds=2
+     Running `fuzz/target/aarch64-apple-darwin/release/config_values -artifact_prefix=/Volumes/Lexar/Cursor/EQProxy/fuzz/artifacts/config_values/ -max_total_time=30 -rss_limit_mb=2048 -print_final_stats=1 /tmp/eqproxy-fuzz-corpus/config_values`
+==19695== ERROR: libFuzzer: deadly signal
+SUMMARY: libFuzzer: deadly signal
+artifact_prefix='/Volumes/Lexar/Cursor/EQProxy/fuzz/artifacts/config_values/'; Test unit written to /Volumes/Lexar/Cursor/EQProxy/fuzz/artifacts/config_values/crash-d0c68d0e6c42c4661b2d5a035ccf122ec784683b
+stat::number_of_executed_units: 119099
+
+===== target=cache_policy budget_seconds=30 seeds=4 start=2026-12-25T11:38:19Z =====
+target=cache_policy rc=0 wall_seconds=36 start=2026-12-25T11:38:19Z end=2026-12-25T11:38:55Z corpus=/tmp/eqproxy-fuzz-corpus/cache_policy seeds=4
+     Running `fuzz/target/aarch64-apple-darwin/release/cache_policy -artifact_prefix=/Volumes/Lexar/Cursor/EQProxy/fuzz/artifacts/cache_policy/ -max_total_time=30 -rss_limit_mb=2048 -print_final_stats=1 /tmp/eqproxy-fuzz-corpus/cache_policy`
+Done 210252 runs in 31 second(s)
+stat::number_of_executed_units: 210252
+
+FUZZ_CAMPAIGN_DONE

@@ -652,6 +652,150 @@ pub(super) fn convert(
                 });
             }
         }
+        // `spec.defaultBackend` is the Ingress-native default backend. It
+        // used to be ignored silently: only a host-less rule happened to
+        // produce a listener fallback. Translate it as a host-less "/" route
+        // with the Ingress behaviour defaults (the default backend is a
+        // controller-level destination, not a per-path annotation carrier).
+        if let Some(default_backend) = doc.get("spec").and_then(|spec| spec.get("defaultBackend")) {
+            if !snippets.is_empty() || unsafe_regex {
+                conv.reject(
+                    1,
+                    "defaultBackend".to_owned(),
+                    &context,
+                    "el Ingress tiene un snippet/regex que bloquea sus hosts: el defaultBackend tampoco se emite (fail-closed)",
+                );
+            } else if let Some(service) = default_backend.get("service") {
+                let service_name = service
+                    .get("name")
+                    .and_then(Value::text)
+                    .unwrap_or_default()
+                    .to_owned();
+                if service_name.is_empty() {
+                    conv.reject(
+                        1,
+                        "defaultBackend".to_owned(),
+                        &context,
+                        "defaultBackend.service sin name (se admite networking.k8s.io/v1): se omite",
+                    );
+                } else {
+                    let port = service
+                        .get("port")
+                        .and_then(|port| port.get("number"))
+                        .and_then(Value::text)
+                        .and_then(|text| text.parse::<u16>().ok())
+                        .or_else(|| {
+                            services
+                                .get(&(namespace.clone(), service_name.clone()))
+                                .copied()
+                        });
+                    let Some(port) = port else {
+                        conv.reject(
+                            1,
+                            "defaultBackend".to_owned(),
+                            &context,
+                            format!(
+                                "service {service_name}: sin puerto en defaultBackend ni en el Service: se omite"
+                            ),
+                        );
+                        continue;
+                    };
+                    // Resolve the destination servers before creating a backend:
+                    // a host-less "/" rule often already resolves to the same
+                    // servers, and adding a second backend just to compare its
+                    // generated name left two catch-all rules behind.
+                    let target_addrs: Vec<String> =
+                        match endpoints.get(&(namespace.clone(), service_name.clone())) {
+                            Some(addresses) if !addresses.is_empty() => addresses
+                                .iter()
+                                .map(|(ip, endpoint_port)| format!("{ip}:{endpoint_port}"))
+                                .collect(),
+                            _ => vec![format!(
+                                "{service_name}.{namespace}.svc.cluster.local:{port}"
+                            )],
+                        };
+                    let existing_hostless: Option<(String, Vec<String>)> = by_address
+                        .get(&address)
+                        .and_then(|routes| {
+                            routes
+                                .iter()
+                                .find(|route| route.host.is_none() && route.path == "/")
+                        })
+                        .and_then(|route| {
+                            conv.backends.get(&route.backend).map(|backend| {
+                                (
+                                    route.backend.clone(),
+                                    backend
+                                        .servers
+                                        .iter()
+                                        .map(|server| server.addr.clone())
+                                        .collect::<Vec<_>>(),
+                                )
+                            })
+                        });
+                    if let Some((existing_backend, addrs)) = &existing_hostless
+                        && *addrs == target_addrs
+                    {
+                        conv.done(
+                            1,
+                            format!("defaultBackend → {service_name}:{port}"),
+                            &context,
+                            format!(
+                                "mismo destino que la regla sin host ya emitida («{existing_backend}»)"
+                            ),
+                        );
+                    } else {
+                        let backend = backend_for(
+                            conv,
+                            &endpoints,
+                            &namespace,
+                            &service_name,
+                            port,
+                            &context,
+                        );
+                        if let Some((existing_backend, _)) = &existing_hostless {
+                            conv.review(
+                                1,
+                                format!("defaultBackend → {service_name}:{port}"),
+                                &context,
+                                format!(
+                                    "otra regla sin host ya usa «{existing_backend}»; EQProxy evaluará también el defaultBackend «{backend}» como regla sin host y el orden del TOML decide: revisa cuál debe ganar"
+                                ),
+                            );
+                        } else {
+                            conv.done(
+                                1,
+                                format!("defaultBackend → {service_name}:{port}"),
+                                &context,
+                                format!("backend por defecto «{backend}» para hosts no declarados"),
+                            );
+                        }
+                        by_address.entry(address.clone()).or_default().push(Route {
+                            host: None,
+                            path: "/".to_owned(),
+                            prefix: true,
+                            backend,
+                            behaviour: Behaviour::default(),
+                        });
+                        routes += 1;
+                    }
+                }
+            } else if default_backend.get("resource").is_some() {
+                conv.reject(
+                    1,
+                    "defaultBackend".to_owned(),
+                    &context,
+                    "defaultBackend por resource (otro tipo de objeto) no se resuelve: se omite; usa service/name",
+                );
+            } else {
+                conv.reject(
+                    1,
+                    "defaultBackend".to_owned(),
+                    &context,
+                    "defaultBackend sin service.name: no hay backend que emitir",
+                );
+            }
+        }
         if routes == 0 {
             conv.reject(
                 1,
@@ -810,22 +954,52 @@ pub(super) fn convert(
                 ..Rule::default()
             });
         }
-        // Longest prefix first within each host: nginx matches the most
-        // specific location, EQProxy takes the first rule that matches.
+        // nginx matches the longest location within a host and only falls
+        // back to the default backend when no host rule matches. EQProxy is
+        // first-match-wins, so:
+        //   1. fail-closed deny rules come first (never shadowed);
+        //   2. host rules come before the host-less fallback (the old
+        //      `host.unwrap_or_default()` put "" first and made every host
+        //      rule unreachable when a defaultBackend/host-less "/" existed);
+        //   3. within a host, the longest path first, exact before a prefix
+        //      of the same length.
         rules.sort_by_key(|rule| {
+            let path_len = rule
+                .path_prefix
+                .as_deref()
+                .or(rule.path.as_deref())
+                .or(rule.path_regex.as_deref())
+                .map_or(0, str::len);
             (
-                // A fail-closed deny rule is never shadowed by a catch-all
-                // (host-less) or a longer prefix declared by another object.
                 rule.direct_response.is_none(),
+                rule.host.is_none(),
                 rule.host.clone().unwrap_or_default(),
-                std::cmp::Reverse(rule.path_prefix.as_deref().unwrap_or_default().len()),
+                std::cmp::Reverse(path_len),
+                rule.path.is_none(),
             )
+        });
+        let explicit_default = rules.iter().any(|rule| {
+            rule.host.is_none()
+                && rule.path_prefix.as_deref() == Some("/")
+                && rule.use_backend.is_some()
         });
         let fallback = rules
             .iter()
             .find(|rule| rule.path_prefix.as_deref() == Some("/") && rule.use_backend.is_some())
             .or_else(|| rules.iter().find(|rule| rule.use_backend.is_some()))
             .and_then(|rule| rule.use_backend.clone());
+        if let Some(fallback) = fallback.as_deref()
+            && !explicit_default
+        {
+            conv.review(
+                1,
+                format!("listener {address}"),
+                "fallback",
+                format!(
+                    "sin defaultBackend ni regla sin host: una petición de un host no declarado se enruta a «{fallback}»; ingress-nginx responde con su backend por defecto (normalmente 404). Declara spec.defaultBackend o una regla sin host con el destino que quieras para el fallback"
+                ),
+            );
+        }
         let name =
             conv.free_listener_name(&format!("ingress_{}", address.replace([':', '.'], "_")));
         let mut listener = if let Some(fallback) = fallback {

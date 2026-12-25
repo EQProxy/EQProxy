@@ -276,6 +276,9 @@ async fn serve_h2_inner<IO>(
         let (request, respond) = match accepted {
             Ok(pair) => pair,
             Err(err) => {
+                metrics
+                    .http_requests_rejected
+                    .fetch_add(1, Ordering::Relaxed);
                 eprintln!(
                     "WARN [{}] HTTP/2 connection error (peer {peer}): {err}",
                     cfg.name

@@ -58,5 +58,37 @@ EOF
 openssl x509 -req -sha256 -in client.csr -CA mtls-ca.pem -CAkey mtls-ca.key \
     -CAcreateserial -out mtls-client.pem -days 3650 -extfile client.ext >/dev/null 2>&1
 
-rm -f server.csr server.ext client.csr client.ext mtls-ca.srl
+# O-04 (v0.10.5) hot-rotation fixtures: two CAs, each with a server and a
+# client leaf, so a server certificate, a client certificate and the trusted
+# client CA can be rotated with an overlap window and verified on the wire.
+rot_ca() {
+    openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 3650 \
+        -keyout "$1.key" -out "$1.pem" -subj "/CN=$2" \
+        -addext "basicConstraints=critical,CA:TRUE" >/dev/null 2>&1
+}
+rot_ca rot-ca-a "EQProxy Rotation CA A"
+rot_ca rot-ca-b "EQProxy Rotation CA B"
+cat > rot-server.ext <<'EOF'
+subjectAltName=DNS:localhost,IP:127.0.0.1
+basicConstraints=CA:FALSE
+keyUsage=digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
+EOF
+cat > rot-client.ext <<'EOF'
+basicConstraints=CA:FALSE
+keyUsage=digitalSignature
+extendedKeyUsage=clientAuth
+EOF
+rot_leaf() {
+    openssl req -new -newkey rsa:2048 -nodes -sha256 \
+        -keyout "$1.key" -out "$1.csr" -subj "/CN=$3" >/dev/null 2>&1
+    openssl x509 -req -sha256 -in "$1.csr" -CA "$2.pem" -CAkey "$2.key" \
+        -CAcreateserial -out "$1.pem" -days 3650 -extfile "$4" >/dev/null 2>&1
+    rm -f "$1.csr"
+}
+rot_leaf rot-server-a rot-ca-a localhost rot-server.ext
+rot_leaf rot-server-b rot-ca-b localhost rot-server.ext
+rot_leaf rot-client-a rot-ca-a eqproxy-client-a rot-client.ext
+rot_leaf rot-client-b rot-ca-b eqproxy-client-b rot-client.ext
+rm -f server.csr server.ext client.csr client.ext mtls-ca.srl rot-server.ext rot-client.ext rot-ca-a.srl rot-ca-b.srl
 chmod 600 ./*.key

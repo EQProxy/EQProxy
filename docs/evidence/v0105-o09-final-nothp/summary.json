@@ -1,0 +1,90 @@
+{
+  "duration_s": 86400.07,
+  "last_sample_elapsed_s": 86340.02,
+  "samples": 1440,
+  "applies": 288,
+  "applies_ok": 288,
+  "applies_failed": 0,
+  "traffic_ok": 432001,
+  "traffic_errors": 0,
+  "rss_kib": {
+    "baseline_mean": 12935.2,
+    "last_hour_mean": 13195.7,
+    "growth": 260.5,
+    "growth_pct": 2.014,
+    "peak": 13232
+  },
+  "fds": {
+    "baseline_max": 12,
+    "last_hour_max": 11,
+    "growth": -1,
+    "max": 13
+  },
+  "time_wait": {
+    "max": 321,
+    "last_hour_max": 321
+  },
+  "apply_ms": {
+    "n": 288,
+    "p50": 52.447,
+    "p95": 52.945,
+    "p99": 53.638,
+    "first_hour_p95": 52.841,
+    "last_hour_p95": 52.932,
+    "max": 56.541
+  },
+  "verdict": "PASS",
+  "reasons": [],
+  "liveness": {
+    "samples": 1440,
+    "expected_samples": 1440,
+    "max_sample_gap_s": 60.11,
+    "first_sample_elapsed_s": 0.0,
+    "last_sample_elapsed_s": 86340.02,
+    "min_traffic_delta_between_samples": 299,
+    "final_traffic_delta_after_last_sample": 300,
+    "traffic_ok": 432001,
+    "expected_traffic_min_80pct": 345600,
+    "applies": 288,
+    "expected_applies": 288,
+    "last_apply_elapsed_s": 86100.18240518402
+  },
+  "exit_code": 0,
+  "machine": {
+    "hostname": "v2202606373957475879",
+    "arch": "x86_64",
+    "kernel": "6.8.0-147-generic",
+    "cpus": 8
+  },
+  "binary": "/tmp/eqproxy-o09-final-dist3/eqproxy",
+  "binary_sha256": "e316346dd0aaddee1f185508bea15e2bd247596d3477babc6b935397335109af",
+  "source_archive_sha256": "7bd6ebd346b0c4b02e8f93120427a568a730b01c51f45980425df5a9a709d18a",
+  "tree": "base b6db4682804a094d2c14848efc98b876232c3a11 + working tree final v0.10.5 no_thp (source archive sha256 7bd6ebd346b0c4b02e8f93120427a568a730b01c51f45980425df5a9a709d18a)",
+  "mode": "scale",
+  "argv": [
+    "/tmp/eqproxy-o09-final-dist3/eqproxy",
+    "--scale",
+    "run",
+    "--config",
+    "/tmp/eqproxy-o09-final-nothp2/eqproxy.toml",
+    "--metrics-interval",
+    "1h"
+  ],
+  "harness_pid": 3385033,
+  "proxy_pid": 3385038,
+  "started_utc": "2026-12-23T01:50:29Z",
+  "active_started_utc": "2026-12-23T01:50:29Z",
+  "active_finished_utc": "2026-12-24T01:50:29Z",
+  "duration_clock": "monotonic",
+  "monotonic_active_duration_s": 86400.066,
+  "wall_clock_active_duration_s": 86400.066,
+  "config": {
+    "listener_port": 39515,
+    "origin_port": 33871,
+    "apply_every_s": 300.0,
+    "sample_every_s": 60.0,
+    "traffic_rate_per_s": 5.0,
+    "warmup_s": 3600.0,
+    "hours": 24.0
+  }
+}

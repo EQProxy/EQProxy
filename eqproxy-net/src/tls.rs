@@ -827,6 +827,19 @@ pub fn leaf_fingerprint_of(leaf: &CertificateDer<'_>) -> String {
     leaf_fingerprint_der(leaf.as_ref())
 }
 
+/// Lowercase hex SHA-256 of arbitrary bytes, using the crypto provider
+/// already in the binary (`aws-lc-rs`). Used for the apply audit's input
+/// digest (O-08): no new crate and no second implementation.
+#[must_use]
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, bytes);
+    let mut out = String::with_capacity(digest.as_ref().len() * 2);
+    for byte in digest.as_ref() {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
 /// [`leaf_fingerprint_of`] for raw DER bytes (used by the ACME resolver).
 #[must_use]
 pub fn leaf_fingerprint_der(leaf_der: &[u8]) -> String {

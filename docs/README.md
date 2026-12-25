@@ -29,6 +29,7 @@ install. The current artifact is the one linked above and in the root
 | [equivalences.md](equivalences.md) | Native filters and their EQProxy mapping |
 | [production-verdict.md](production-verdict.md) | Executed vs. still unproven for the current release |
 | [public-deployment.md](public-deployment.md) | Public IP checklist and the safe default-404 demo |
+| [haproxy-migration.md](haproxy-migration.md) | Migrating from HAProxy without a maintenance window: edit → validate → apply, keeping operational state (O-10, v0.10.5) |
 | [caddy-migration.md](caddy-migration.md) | From Caddy to EQProxy: the four differences and the migration loop |
 | [traefik-migration.md](traefik-migration.md) | From Traefik to EQProxy: rules, priorities, middlewares, labels and `@file`/`@docker` |
 | [ingress-nginx-annotations.md](ingress-nginx-annotations.md) | 117 annotations of ingress-nginx with a generated verdict and importer conditions |
@@ -36,6 +37,7 @@ install. The current artifact is the one linked above and in the root
 | [ingress-nginx-migration-guide.md](ingress-nginx-migration-guide.md) | Operator guide: inventory, import, validate, shadow, cutover, rollback and retirement |
 | [evidence/v0104-diagnostics.md](evidence/v0104-diagnostics.md) | v0.10.4 (D-01…D-10): explain/diff/journeys, error contract, import trace, apply observability, static gate and audits; 2026-12-19 Linux D-09 traces (aarch64 and amd64) |
 | [evidence/v0104-fuzz-lock.md](evidence/v0104-fuzz-lock.md) | v0.10.4 follow-up: fuzz workspace lock refreshed to the Wasmtime 50.0.5 set, effective versions and checks |
+| [evidence/v0105-operate-without-restart.md](evidence/v0105-operate-without-restart.md) | v0.10.5 (O-01…O-10): per-task state, literal apply latency with `--scale` on amd64/arm64, metrics/state continuity, TLS rotation, audit trail, historical 24 h PASS for `b2b4bc8c…`, the FAIL → `no_thp` fix → final 24 h PASS for `e316346d…` (RSS +2.014 %) |
 | [evidence/v0104-release/README.md](evidence/v0104-release/README.md) | v0.10.4 release evidence index: publication record, gates, asset hashes and verification |
 | [evidence/v0103-i04-configmap.md](evidence/v0103-i04-configmap.md) | I-04: 192 ConfigMap rows, real body/timeout conversions and Dylint repair |
 | [evidence/v0103-i05-types.md](evidence/v0103-i05-types.md) | I-05: YAML types, string validation and h2/route remanentes |

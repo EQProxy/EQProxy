@@ -1,5 +1,5 @@
 #:schema ./eqproxy.schema.json
-# Example EQProxy configuration (v0.10.4).
+# Example EQProxy configuration (v0.10.5).
 #
 # Validation errors: file, line, field, cause and a fix example.
 #

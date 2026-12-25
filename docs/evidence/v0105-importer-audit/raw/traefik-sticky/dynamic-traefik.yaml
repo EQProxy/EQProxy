@@ -1,0 +1,19 @@
+http:
+  routers:
+    s:
+      rule: Host(`h.example`) && PathPrefix(`/s`)
+      service: sticky
+      priority: 20
+  services:
+    sticky:
+      loadBalancer:
+        healthCheck:
+          path: /health
+          interval: 1s
+          timeout: 500ms
+        sticky:
+          cookie:
+            name: eqstick
+        servers:
+          - url: "http://host.docker.internal:57407"
+          - url: "http://host.docker.internal:57408"

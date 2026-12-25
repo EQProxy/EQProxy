@@ -42,5 +42,54 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "auth"
+path = "fuzz_targets/auth.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tls_policy"
+path = "fuzz_targets/tls_policy.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "expectation"
+path = "fuzz_targets/expectation.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "http_semantics"
+path = "fuzz_targets/http_semantics.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "compression_policy"
+path = "fuzz_targets/compression_policy.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "config_values"
+path = "fuzz_targets/config_values.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cache_policy"
+path = "fuzz_targets/cache_policy.rs"
+test = false
+doc = false
+bench = false
+
 [patch.crates-io]
 quinn-proto = { path = "../vendor/quinn-proto" }

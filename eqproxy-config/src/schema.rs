@@ -24,6 +24,12 @@ pub const MAX_CONFIG_BYTES: usize = 1_048_576;
 /// `[listener.*]` + `[backend.*]` sections.
 pub const MAX_SECTIONS: usize = 1024;
 
+/// Explicit bounded scale mode (ADR-0002, O-01 v0.10.5): maximum combined
+/// sections when the process is started with `--scale`. It admits the
+/// 800-listener + 2 000-backend shape (2 800 sections) with 1 296 sections of
+/// headroom; the 1 MiB file budget and every other validation remain in force.
+pub const MAX_SECTIONS_SCALED: usize = 4096;
+
 /// Resource budget: maximum size of a `local_response.body`.
 pub const MAX_LOCAL_RESPONSE_BYTES: usize = 8192;
 
@@ -386,11 +392,19 @@ pub const MAX_UNIX_SOCKET_PATH: usize = 100;
 ///`IP:PORT`, `HOST:PORT` nor a Unix socket path.
 pub fn parse_server_target(raw: &str) -> Result<ServerTarget, String> {
     // ADR-0043: `unix:/path` (nginx) and `unix@/path` (HAProxy) name a local
-    // Unix-domain socket. Both are normalised to the same target.
-    if let Some(path) = raw
-        .strip_prefix("unix:")
-        .or_else(|| raw.strip_prefix("unix@"))
-    {
+    // Unix-domain socket. Both are normalised to the same target. Match the
+    // scheme prefix case-insensitively: otherwise `Unix:99` parsed as the
+    // hostname `unix` on port 99, whose canonical lowercase `unix:99` then
+    // reparsed as a relative Unix path and failed the canonical round-trip
+    // (correction-fuzzing finding, v0.10.5). A host literally named `unix`
+    // is reserved by the scheme, like `unix:` itself.
+    let unix_path = raw
+        .get(..5)
+        .filter(|prefix| {
+            prefix.eq_ignore_ascii_case("unix:") || prefix.eq_ignore_ascii_case("unix@")
+        })
+        .map(|_| &raw[5..]);
+    if let Some(path) = unix_path {
         if path.is_empty() {
             return Err(format!(
                 "\"{raw}\": the Unix socket path is empty (expected unix:/absolute/path)"

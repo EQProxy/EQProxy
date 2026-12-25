@@ -1,0 +1,12 @@
+HTTP/1.1 503 Service Unavailable
+Content-Type: text/html
+Content-Length: 13
+
+<h1>down</h1>
+10.0.0.1:8080
+example.COM:443
+[::1]:8443
+unix:/run/eqproxy.sock
+5s
+500ms
+2m

@@ -1,0 +1,2 @@
+# Fuzz seed corpora are arbitrary input bytes, including CRLF-delimited HTTP.
+fuzz/seeds/** binary

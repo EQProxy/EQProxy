@@ -28,10 +28,11 @@ pub(crate) fn check(config: &Config, source: &str, file: &Path, result: &mut Che
         });
     };
 
-    if !(acme.directory.starts_with("https://") || acme.directory.starts_with("http://")) {
+    if !acme.directory.starts_with("https://") {
         err(
             "acme.directory".to_owned(),
-            "directory must be an http(s) URL to an RFC 8555 directory".to_owned(),
+            "directory must be an https URL to an RFC 8555 directory (the ACME client is https-only)"
+                .to_owned(),
             "directory = \"https://acme-staging-v02.api.letsencrypt.org/directory\"".to_owned(),
             "[acme]",
         );
@@ -288,6 +289,23 @@ challenge = "http-01"
             "names = [\"*.acme-test.exyonq.com\"]",
         );
         assert!(errors(&wildcard).iter().any(|e| e.contains("dns-01")));
+    }
+
+    #[test]
+    fn plain_http_directory_is_rejected_because_the_client_is_https_only() {
+        // Input-coverage finding: the gate used to accept http:// while the
+        // instant-acme client is https-only, so the runtime could never reach
+        // that directory. Reject it at validation with the fix named.
+        let source = BASE.replace(
+            "https://acme-staging-v02.api.letsencrypt.org/directory",
+            "http://127.0.0.1:18099/directory",
+        );
+        let errs = errors(&source);
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("acme.directory") && e.contains("https URL")),
+            "{source}: {errs:?}"
+        );
     }
 
     #[test]

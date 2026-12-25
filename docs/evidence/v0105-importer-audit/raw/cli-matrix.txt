@@ -1,0 +1,154 @@
+# v0.10.5 importer CLI matrix — 2026-12-25T11:54:44Z
+# binary: eqproxy 0.10.5 sha256 df0c712605886ac2365d9777c62cc51768393b337069b0004cac9a8f9cf6886b
+
+## config import --help
+Converts a reference-proxy configuration (Phase 8, CE6/Q9/CE8): nginx, `HAProxy`, ingress-nginx, Caddy, Traefik (dynamic file or Docker labels) or Envoy → eqproxy.toml plus a report that classifies every source directive. Envoy is converted partially: the report names the constructs it rejects. Traefik needs `--static` with the entryPoints that supply listener addresses. Exit 0 = no rejected or degraded directive (review notes may still require reading the report), 2 = report written with rejected/degraded directives (the TOML may be omitted when no usable object remains), 1 = input/execution error
+
+Usage: eqproxy config import [OPTIONS] --input <INPUT> --output <OUTPUT>
+
+Options:
+      --from <nginx|haproxy|ingress|envoy|caddy|traefik|traefik-labels>
+          Source dialect; omit to detect it from the file
+      --scale
+          Explicit bounded scale mode (ADR-0002, O-01 v0.10.5): allow up to 4096 combined `[listener.*]` + `[backend.*]` sections instead of the default 1024. Applies to every configuration this process validates and to every apply it accepts; the 1 MiB file budget and all other checks stay in force
+      --input <INPUT>
+          Source file (reference-proxy configuration)
+      --output <OUTPUT>
+          Destination file (eqproxy.toml)
+      --report <REPORT>
+          Write the Markdown conversion report to this file
+      --include-root <DIR>
+          Expand nginx `include` directives relative to this directory (nginx's prefix). Absolute include paths are read as written. Without this flag, `include` is reported for manual review
+      --static <FILE>
+          Traefik static configuration (YAML/TOML/JSON with `entryPoints`). Required to derive listener addresses for `--from traefik` and `--from traefik-labels`; providers are not started
+      --labels <FILE>
+          Docker inspect dump for `@docker` references (with `--from traefik`)
+      --file <FILE>
+          Dynamic file for `@file` references (with `--from traefik-labels`)
+      --controller-log <FILE>
+          Optional ingress-nginx controller log/events supplied by the operator. Used only to attach contextual evidence to a snippet diagnostic; it is never required and no cluster is contacted
+      --explain
+          Print the importer's decision trail, directive by directive, after the report and verdict (D-04)
+      --json
+          Emit the machine-readable report on stdout, trace included (unstable before 1.0; see docs/config-json.md)
+  -h, --help
+          Print help
+
+## Caddy wildcard + single-line header
+import: /tmp/eqproxy-imp-final/Caddyfile.good (caddy) → /tmp/eqproxy-imp-final/caddy.toml: 3 converted, 0 degraded, 0 with notes, 0 rejected
+IMPORT_EXIT=0
+warning: listener "caddy_0_0_0_0_0" listens on 0.0.0.0:0 without TLS: expose it only on trusted networks or enable [listener.caddy_0_0_0_0_0.tls]
+config OK: 1 listener(s), 1 backend(s) in /tmp/eqproxy-imp-final/caddy.toml
+VALIDATE_EXIT=0
+# Generado por `eqproxy config import`.
+# Revise el informe de conversión antes de usarlo en producción.
+schema_version = 1
+
+[backend.caddy_127_0_0_1_19001]
+server = "127.0.0.1:19001"
+
+[listener.caddy_0_0_0_0_0]
+listen = "0.0.0.0:0"
+mode = "http"
+backend = "caddy_127_0_0_1_19001"
+
+[[listener.caddy_0_0_0_0_0.rules]]
+name = "site__0__l_nea_1_1_header_0_0"
+use_backend = "caddy_127_0_0_1_19001"
+path_prefix = "/"
+response_headers = [{ name = "X-Added", value = "yes" }]
+
+## Caddy respond (Caddyfile shorthand is rejected, wildcard still converts)
+import: /tmp/eqproxy-imp-final/Caddyfile.respond (caddy) → /tmp/eqproxy-imp-final/caddy-respond.toml: 3 converted, 0 degraded, 0 with notes, 1 rejected
+  the generated file is valid; 1 directive(s) have no EQProxy equivalent yet (see the report)
+IMPORT_EXIT=2
+warning: listener "caddy_0_0_0_0_0" listens on 0.0.0.0:0 without TLS: expose it only on trusted networks or enable [listener.caddy_0_0_0_0_0.tls]
+config OK: 1 listener(s), 1 backend(s) in /tmp/eqproxy-imp-final/caddy-respond.toml
+VALIDATE_EXIT=0
+-- report rejected line --
+3:- Entrada: `/tmp/eqproxy-imp-final/Caddyfile.respond`
+4:- Salida: `/tmp/eqproxy-imp-final/caddy-respond.toml`
+6:- Directivas leídas: **4** · clasificadas: **4** — convertidas **3** · con degradación **0** · con aviso **0** · rechazadas **1** · ignoradas **0**
+9:- Suma de categorías: **4** = leídas **4** (convertidas + revisadas + rechazadas + ignoradas)
+27:- `respond @health ok 200` — *site :0 (línea 1:1)*: «respond» no tiene equivalente en esta rebanada del importador Caddy; consulta C-08/C-09/C-10/C-11/C-12
+29:### ⛔ rechazado (sin equivalente en EQProxy) (0)
+49:- «respond» no tiene equivalente en esta rebanada del importador Caddy; consulta C-08/C-09/C-10/C-11/C-12 (1)
+56:2. Leer las secciones «revisar» y «rechazado» de arriba y corregir a mano lo que falte.
+
+## Caddy placeholder in header (site blocked: exit 2, report, no TOML)
+error: /tmp/eqproxy-imp-final/Caddyfile.blocked is not a convertible caddy configuration: the source configuration produced no listener: every object was rejected or out of scope (:0: sitio no emitido: contiene al menos un placeholder de Caddy que EQProxy no puede representar con la misma semántica (ver tabla de placeholders); no se aproxima ni se deja el placeholder crudo en el TOML); the report classifies each directive and no TOML was written
+IMPORT_EXIT=2 TOML_EXISTS=no
+3:- Entrada: `/tmp/eqproxy-imp-final/Caddyfile.blocked`
+4:- Salida: `/tmp/eqproxy-imp-final/caddy-blocked.toml`
+26:| `{http.request.host}` | `http.request.host` | línea 2:16 | site :0 (línea 1:1) > header | `header X-Host {http.request.host}` | revisar — causa: Caddy elimina el puerto: {http.request.host} es el host sin puerto (y sin corchetes en IPv6). EQProxy solo expone $host, que es el Host recibido con puerto (comprobado con Caddy 2.11.9 y EQProxy 0.10.1) · impacto: una cabecera o Location generada incluiría el puerto que Caddy no incluye, y la comparación con el host sería distinta · acción: usa {http.request.hostport} si quieres el host con puerto; si el puerto nunca llega en Host, revisa el valor y escribe $host explícitamente |
+36:- `:0` — *site :0 (línea 1:1)*: sitio no emitido: contiene al menos un placeholder de Caddy que EQProxy no puede representar con la misma semántica (ver tabla de placeholders); no se aproxima ni se deja el placeholder crudo en el TOML
+52:- sitio no emitido: contiene al menos un placeholder de Caddy que EQProxy no puede representar con la misma semántica (ver tabla de placeholders); no se aproxima ni se deja el placeholder crudo en el TOML (1)
+
+## Traefik TLS entrypoint plus converting plain web entrypoint (exit 2, valid TOML)
+import: /tmp/eqproxy-imp-final/dynamic.yaml (traefik) → /tmp/eqproxy-imp-final/traefik.toml: 1 converted, 0 degraded, 0 with notes, 1 rejected
+  the generated file is valid; 1 directive(s) have no EQProxy equivalent yet (see the report)
+IMPORT_EXIT=2
+warning: listener "traefik_web" listens on 0.0.0.0:18080 without TLS: expose it only on trusted networks or enable [listener.traefik_web.tls]
+config OK: 1 listener(s), 1 backend(s) in /tmp/eqproxy-imp-final/traefik.toml
+VALIDATE_EXIT=0
+/tmp/eqproxy-imp-final/traefik.toml:9:listen = "0.0.0.0:18080"
+/tmp/eqproxy-imp-final/traefik.md:27:- `entryPoints.websecure.http.tls` — *entryPoints.websecure*: entryPoint TLS: EQProxy necesita cert/key explícitos y no emite listeners en claro para un entrypoint que Traefik sirve por HTTPS; el listener no se emite (C-10/T-10)
+
+## Traefik missing middleware reference (input error: exit 1, no TOML, no report)
+IMPORT_EXIT=1 TOML_EXISTS=no REPORT_EXISTS=no
+error: /tmp/eqproxy-imp-final/dynamic-missing.yaml is not a convertible traefik configuration: ningún listener de Traefik pudo emitirse sin aproximación: middleware `missing` no encontrado (referenciado por http.routers.app); Traefik lo ignoraría y serviría una ruta distinta, EQProxy no emite la ruta
+
+## Traefik without --static (exit 2, report, no TOML)
+error: /tmp/eqproxy-imp-final/dynamic.yaml is not a convertible traefik configuration: the source configuration produced no listener: every object was rejected or out of scope (entryPoints: falta la configuración estática con entryPoints: sin dirección de escucha no se emite ningún listener (no se inventa :80/:443)); the report classifies each directive and no TOML was written
+IMPORT_EXIT=2 TOML_EXISTS=no
+6:- Directivas leídas: **1** · clasificadas: **1** — convertidas **0** · con degradación **0** · con aviso **0** · rechazadas **1** · ignoradas **0**
+9:- Suma de categorías: **1** = leídas **1** (convertidas + revisadas + rechazadas + ignoradas)
+25:- `entryPoints` — *static*: falta la configuración estática con entryPoints: sin dirección de escucha no se emite ningún listener (no se inventa :80/:443)
+27:### ⛔ rechazado (sin equivalente en EQProxy) (0)
+44:- falta la configuración estática con entryPoints: sin dirección de escucha no se emite ningún listener (no se inventa :80/:443) (1)
+
+## Envoy migration fixture (partial: exit 2, report safe_regex, valid TOML)
+import: docs/migration/envoy.yaml (envoy) → /tmp/eqproxy-imp-final/envoy.toml: 20 converted, 0 degraded, 18 with notes, 1 rejected
+  the generated file is valid; 1 directive(s) have no EQProxy equivalent yet (see the report)
+IMPORT_EXIT=2
+warning: listener "edge" listens on 0.0.0.0:8080 without TLS: expose it only on trusted networks or enable [listener.edge.tls]
+config OK: 1 listener(s), 6 backend(s) in /tmp/eqproxy-imp-final/envoy.toml
+VALIDATE_EXIT=0
+35:- `match` — *listener edge*: ruta sin prefix/path literal (safe_regex): EQProxy tiene path_regex, el conversor no la traslada
+89:- ruta sin prefix/path literal (safe_regex): EQProxy tiene path_regex, el conversor no la traslada (1)
+
+## Envoy xDS (rejected: exit 2, report, no TOML)
+IMPORT_EXIT=2 TOML_EXISTS=no
+29:- `dynamic_resources: {1 claves}` — *bootstrap*: xDS (cds/lds/rds/eds) sin soporte: EQProxy lee un fichero local y recarga con SIGHUP o `config apply` (ADR-0027)
+49:- xDS (cds/lds/rds/eds) sin soporte: EQProxy lee un fichero local y recarga con SIGHUP o `config apply` (ADR-0027) (1)
+3:- Entrada: `/tmp/eqproxy-imp-final/xds.yaml`
+4:- Salida: `/tmp/eqproxy-imp-final/xds.toml`
+
+## ingress-nginx migration fixture (file objects only: exit 2, report snippets, fail-closed 503 TOML valid)
+import: docs/migration/ingress.yaml (ingress) → /tmp/eqproxy-imp-final/ingress.toml: 7 converted, 0 degraded, 10 with notes, 3 rejected
+  the generated file is valid; 3 directive(s) have no EQProxy equivalent yet (see the report)
+IMPORT_EXIT=2
+warning: listener "ingress_0_0_0_0_80" listens on 0.0.0.0:80 without TLS: expose it only on trusted networks or enable [listener.ingress_0_0_0_0_80.tls]
+config OK: 1 listener(s), 3 backend(s) in /tmp/eqproxy-imp-final/ingress.toml
+VALIDATE_EXIT=0
+/tmp/eqproxy-imp-final/ingress.md:32:- `nginx.ingress.kubernetes.io/configuration-snippet: return 200 "ok";` — *Ingress default/shop-healthz*: snippet NGINX rechazado por política: EQProxy no lo ejecuta ni lo traduce; línea 60; fragmento: «return 200 "ok";». Hecho conocido: la anotación queda fuera del TOML y el host afectado se cierra con 503. Riesgo condicional para ingress-nginx: si el controlador incluye este snippet en la configuración generada y esa configuración no valida, la recarga puede fallar; puede seguir sirviéndose la configuración anterior y algunos cambios de endpoints pueden aplicarse sin recarga. No verificado por EQProxy: sintaxis NGINX, admisión/webhook (su comportamiento depende de la versión; la validación de la configuración generada se retiró en versiones parcheadas por un problema de seguridad), versión del controlador, logs/eventos y estado del dataplane. Sin evidencia contextual aportada: no se ha verificado la sintaxis del snippet, la admisión/webhook, la versión del controlador, los logs/eventos ni el estado del clúster; la presencia del snippet no demuestra que sea inválido ni que una recarga esté bloqueada. Orden de comprobación: 1) versión y logs/eventos del controlador; 2) localizar el Ingress y el error de configuración; 3) respaldar y corregir o retirar la configuración problemática con el procedimiento autorizado del operador; 4) confirmar reconciliación/recarga y tráfico; 5) reimportar y validar en EQProxy. Ejemplos: `kubectl -n <namespace-controlador> logs <pod-controlador> --tail=200`, `kubectl -n <namespace-controlador> describe pod <pod-controlador>`, `kubectl -n <namespace-ingress> describe ingress <nombre>`. No ejecute `nginx -t` sobre snippets no confiables durante la importación ni desactive el webhook como solución general.
+/tmp/eqproxy-imp-final/ingress.md:33:- `nginx.ingress.kubernetes.io/configuration-snippet: return 301 /blog;` — *Ingress default/shop-redirect*: snippet NGINX rechazado por política: EQProxy no lo ejecuta ni lo traduce; línea 82; fragmento: «return 301 /blog;». Hecho conocido: la anotación queda fuera del TOML y el host afectado se cierra con 503. Riesgo condicional para ingress-nginx: si el controlador incluye este snippet en la configuración generada y esa configuración no valida, la recarga puede fallar; puede seguir sirviéndose la configuración anterior y algunos cambios de endpoints pueden aplicarse sin recarga. No verificado por EQProxy: sintaxis NGINX, admisión/webhook (su comportamiento depende de la versión; la validación de la configuración generada se retiró en versiones parcheadas por un problema de seguridad), versión del controlador, logs/eventos y estado del dataplane. Sin evidencia contextual aportada: no se ha verificado la sintaxis del snippet, la admisión/webhook, la versión del controlador, los logs/eventos ni el estado del clúster; la presencia del snippet no demuestra que sea inválido ni que una recarga esté bloqueada. Orden de comprobación: 1) versión y logs/eventos del controlador; 2) localizar el Ingress y el error de configuración; 3) respaldar y corregir o retirar la configuración problemática con el procedimiento autorizado del operador; 4) confirmar reconciliación/recarga y tráfico; 5) reimportar y validar en EQProxy. Ejemplos: `kubectl -n <namespace-controlador> logs <pod-controlador> --tail=200`, `kubectl -n <namespace-controlador> describe pod <pod-controlador>`, `kubectl -n <namespace-ingress> describe ingress <nombre>`. No ejecute `nginx -t` sobre snippets no confiables durante la importación ni desactive el webhook como solución general.
+/tmp/eqproxy-imp-final/ingress.md:34:- `nginx.ingress.kubernetes.io/configuration-snippet: if ($request_method = POST) { proxy_pass http://172.24.0.13:80; }` — *Ingress default/shop-admin*: snippet NGINX rechazado por política: EQProxy no lo ejecuta ni lo traduce; línea 105; fragmento: «if ($request_method = POST) { proxy_pass http://172.24.0.13:80; }». Hecho conocido: la anotación queda fuera del TOML y el host afectado se cierra con 503. Riesgo condicional para ingress-nginx: si el controlador incluye este snippet en la configuración generada y esa configuración no valida, la recarga puede fallar; puede seguir sirviéndose la configuración anterior y algunos cambios de endpoints pueden aplicarse sin recarga. No verificado por EQProxy: sintaxis NGINX, admisión/webhook (su comportamiento depende de la versión; la validación de la configuración generada se retiró en versiones parcheadas por un problema de seguridad), versión del controlador, logs/eventos y estado del dataplane. Sin evidencia contextual aportada: no se ha verificado la sintaxis del snippet, la admisión/webhook, la versión del controlador, los logs/eventos ni el estado del clúster; la presencia del snippet no demuestra que sea inválido ni que una recarga esté bloqueada. Orden de comprobación: 1) versión y logs/eventos del controlador; 2) localizar el Ingress y el error de configuración; 3) respaldar y corregir o retirar la configuración problemática con el procedimiento autorizado del operador; 4) confirmar reconciliación/recarga y tráfico; 5) reimportar y validar en EQProxy. Ejemplos: `kubectl -n <namespace-controlador> logs <pod-controlador> --tail=200`, `kubectl -n <namespace-controlador> describe pod <pod-controlador>`, `kubectl -n <namespace-ingress> describe ingress <nombre>`. No ejecute `nginx -t` sobre snippets no confiables durante la importación ni desactive el webhook como solución general.
+/tmp/eqproxy-imp-final/ingress.md:53:- `host shop.example.com` — *host*: anotación no representable (snippet o regex): el host queda con una respuesta local 503 (fail-closed) y no se enruta a ningún backend
+/tmp/eqproxy-imp-final/ingress.md:70:- snippet NGINX rechazado por política: EQProxy no lo ejecuta ni lo traduce; línea 105; fragmento: «if ($request_method = POST) { proxy_pass http://172.24.0.13:80; }». Hecho conocido: la anotación queda fuera del TOML y el host afectado se cierra con 503. Riesgo condicional para ingress-nginx: si el controlador incluye este snippet en la configuración generada y esa configuración no valida, la recarga puede fallar; puede seguir sirviéndose la configuración anterior y algunos cambios de endpoints pueden aplicarse sin recarga. No verificado por EQProxy: sintaxis NGINX, admisión/webhook (su comportamiento depende de la versión; la validación de la configuración generada se retiró en versiones parcheadas por un problema de seguridad), versión del controlador, logs/eventos y estado del dataplane. Sin evidencia contextual aportada: no se ha verificado la sintaxis del snippet, la admisión/webhook, la versión del controlador, los logs/eventos ni el estado del clúster; la presencia del snippet no demuestra que sea inválido ni que una recarga esté bloqueada. Orden de comprobación: 1) versión y logs/eventos del controlador; 2) localizar el Ingress y el error de configuración; 3) respaldar y corregir o retirar la configuración problemática con el procedimiento autorizado del operador; 4) confirmar reconciliación/recarga y tráfico; 5) reimportar y validar en EQProxy. Ejemplos: `kubectl -n <namespace-controlador> logs <pod-controlador> --tail=200`, `kubectl -n <namespace-controlador> describe pod <pod-controlador>`, `kubectl -n <namespace-ingress> describe ingress <nombre>`. No ejecute `nginx -t` sobre snippets no confiables durante la importación ni desactive el webhook como solución general. (1)
+/tmp/eqproxy-imp-final/ingress.md:71:- snippet NGINX rechazado por política: EQProxy no lo ejecuta ni lo traduce; línea 60; fragmento: «return 200 "ok";». Hecho conocido: la anotación queda fuera del TOML y el host afectado se cierra con 503. Riesgo condicional para ingress-nginx: si el controlador incluye este snippet en la configuración generada y esa configuración no valida, la recarga puede fallar; puede seguir sirviéndose la configuración anterior y algunos cambios de endpoints pueden aplicarse sin recarga. No verificado por EQProxy: sintaxis NGINX, admisión/webhook (su comportamiento depende de la versión; la validación de la configuración generada se retiró en versiones parcheadas por un problema de seguridad), versión del controlador, logs/eventos y estado del dataplane. Sin evidencia contextual aportada: no se ha verificado la sintaxis del snippet, la admisión/webhook, la versión del controlador, los logs/eventos ni el estado del clúster; la presencia del snippet no demuestra que sea inválido ni que una recarga esté bloqueada. Orden de comprobación: 1) versión y logs/eventos del controlador; 2) localizar el Ingress y el error de configuración; 3) respaldar y corregir o retirar la configuración problemática con el procedimiento autorizado del operador; 4) confirmar reconciliación/recarga y tráfico; 5) reimportar y validar en EQProxy. Ejemplos: `kubectl -n <namespace-controlador> logs <pod-controlador> --tail=200`, `kubectl -n <namespace-controlador> describe pod <pod-controlador>`, `kubectl -n <namespace-ingress> describe ingress <nombre>`. No ejecute `nginx -t` sobre snippets no confiables durante la importación ni desactive el webhook como solución general. (1)
+/tmp/eqproxy-imp-final/ingress.md:72:- snippet NGINX rechazado por política: EQProxy no lo ejecuta ni lo traduce; línea 82; fragmento: «return 301 /blog;». Hecho conocido: la anotación queda fuera del TOML y el host afectado se cierra con 503. Riesgo condicional para ingress-nginx: si el controlador incluye este snippet en la configuración generada y esa configuración no valida, la recarga puede fallar; puede seguir sirviéndose la configuración anterior y algunos cambios de endpoints pueden aplicarse sin recarga. No verificado por EQProxy: sintaxis NGINX, admisión/webhook (su comportamiento depende de la versión; la validación de la configuración generada se retiró en versiones parcheadas por un problema de seguridad), versión del controlador, logs/eventos y estado del dataplane. Sin evidencia contextual aportada: no se ha verificado la sintaxis del snippet, la admisión/webhook, la versión del controlador, los logs/eventos ni el estado del clúster; la presencia del snippet no demuestra que sea inválido ni que una recarga esté bloqueada. Orden de comprobación: 1) versión y logs/eventos del controlador; 2) localizar el Ingress y el error de configuración; 3) respaldar y corregir o retirar la configuración problemática con el procedimiento autorizado del operador; 4) confirmar reconciliación/recarga y tráfico; 5) reimportar y validar en EQProxy. Ejemplos: `kubectl -n <namespace-controlador> logs <pod-controlador> --tail=200`, `kubectl -n <namespace-controlador> describe pod <pod-controlador>`, `kubectl -n <namespace-ingress> describe ingress <nombre>`. No ejecute `nginx -t` sobre snippets no confiables durante la importación ni desactive el webhook como solución general. (1)
+/tmp/eqproxy-imp-final/ingress.toml:23:direct_response = { status = 503 }
+
+## ingress defaultBackend + Endpoints synthetic (exit 0, validate 0; host rule before host-less default)
+import: /tmp/eqproxy-imp-final/ingress-simple.yaml (ingress) → /tmp/eqproxy-imp-final/ingress-simple.toml: 5 converted, 0 degraded, 0 with notes, 0 rejected
+IMPORT_EXIT=0
+warning: listener "ingress_0_0_0_0_80" listens on 0.0.0.0:80 without TLS: expose it only on trusted networks or enable [listener.ingress_0_0_0_0_80.tls]
+config OK: 1 listener(s), 2 backend(s) in /tmp/eqproxy-imp-final/ingress-simple.toml
+VALIDATE_EXIT=0
+14:backend = "default-svc_19002"
+18:use_backend = "app-svc_19001"
+19:path_prefix = "/api"
+20:host = "app.example.test"
+24:use_backend = "default-svc_19002"
+25:path_prefix = "/"

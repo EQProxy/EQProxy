@@ -1748,8 +1748,13 @@ fn resolve_reference(
 }
 
 /// Splits `reverse_proxy [matcher] upstream…` into the matcher and the rest.
+///
+/// `*` is Caddy's wildcard matcher: it constrains nothing, so it is dropped
+/// like an absent matcher. Treating it as an upstream produced the invalid
+/// address `*:80` and aborted the whole import (C-04).
 fn split_matcher(args: &[String]) -> (Option<&str>, &[String]) {
     match args.first().map(String::as_str) {
+        Some("*") => (None, &args[1..]),
         Some(first) if first.starts_with('@') || first.starts_with('/') => {
             (Some(first), &args[1..])
         }
@@ -2281,7 +2286,15 @@ fn convert_site(conv: &mut Conv, site: &Site) -> Result<(), ImportError> {
             line,
             column: Some(column),
         });
-        return Err(ImportError::new(reason).with_location(location));
+        // A blocking out-of-scope directive refuses the site in a source that
+        // parsed and was classified: keep the report and exit 2 (no TOML) so
+        // the operator sees every classified directive, not only the message.
+        let counts = conv.classify();
+        let report = super::report::render(super::Source::Caddy, conv, counts);
+        return Err(ImportError::new(reason)
+            .with_location(location)
+            .with_report(report)
+            .rejected_only());
     }
     if !pending_headers.is_empty() {
         let Some(backend) = default_backend.clone() else {
@@ -3049,7 +3062,7 @@ fn convert_proxy_entry(
                 );
                 return Ok(());
             }
-            (Some(matcher.clone()), rewrite, directive.args.clone())
+            (Some(matcher.clone()), rewrite, rest.to_vec())
         }
         None => match reference {
             Some(reference) => match resolve_reference(matchers, reference) {
@@ -3059,7 +3072,7 @@ fn convert_proxy_entry(
                     return Ok(());
                 }
             },
-            None => (None, None, directive.args.clone()),
+            None => (None, None, rest.to_vec()),
         },
     };
     let proxy = Directive {
@@ -4569,5 +4582,63 @@ mod tests {
         );
         assert_eq!(raw_placeholder_in("location = \"https://$host/x\""), None);
         assert_eq!(raw_placeholder_in("path_regex = \"^/[0-9]{2}$\""), None);
+    }
+
+    #[test]
+    fn reverse_proxy_wildcard_matcher_is_a_catch_all() {
+        let outcome = convert_text(":8080 {\n reverse_proxy * 127.0.0.1:9000\n}\n")
+            .expect("the wildcard matcher must not become an upstream");
+        assert!(
+            outcome.toml.contains("server = \"127.0.0.1:9000\""),
+            "{}",
+            outcome.toml
+        );
+        assert!(!outcome.toml.contains("*:80"), "{}", outcome.toml);
+        assert_eq!(outcome.counts.rejected, 0, "{}", outcome.report);
+    }
+
+    #[test]
+    fn wildcard_matcher_with_respond_reports_respond_without_internal_error() {
+        let outcome = convert_text(
+            ":8080 {\n @health path /healthz\n respond @health \"ok\" 200\n reverse_proxy * 127.0.0.1:9000\n}\n",
+        )
+        .expect("respond is rejected in the report, not an internal validation error");
+        assert!(
+            outcome.toml.contains("server = \"127.0.0.1:9000\""),
+            "{}",
+            outcome.toml
+        );
+        assert!(!outcome.toml.contains("*:80"), "{}", outcome.toml);
+        assert!(outcome.report.contains("respond"), "{}", outcome.report);
+        assert!(outcome.counts.rejected >= 1, "{}", outcome.report);
+    }
+
+    #[test]
+    fn all_sites_blocked_by_placeholder_keep_report_and_exit_two() {
+        let err = convert_text(
+            ":8080 {\n header X-Host {http.request.host}\n reverse_proxy 127.0.0.1:9000\n}\n",
+        )
+        .expect_err("the only site is blocked by a review placeholder");
+        assert!(err.rejected_only, "{}", err.message);
+        let report = err
+            .report
+            .expect("a rejected-only conversion keeps its report");
+        assert!(report.contains("http.request.host"), "{report}");
+        assert!(report.contains("sitio no emitido"), "{report}");
+    }
+
+    #[test]
+    fn blocked_site_keeps_report_and_location() {
+        let err = convert_text(":8080 {\n reverse_proxy 127.0.0.1:9000\n file_server\n}\n")
+            .expect_err("file_server blocks the site");
+        assert!(err.rejected_only, "{}", err.message);
+        assert_eq!(
+            err.location.as_ref().map(|loc| loc.line),
+            Some(3),
+            "{}",
+            err.message
+        );
+        let report = err.report.expect("a blocked site keeps its report");
+        assert!(report.contains("file_server"), "{report}");
     }
 }

@@ -729,9 +729,11 @@ fn config_import_converts_and_names_what_it_refuses() {
         "nothing may be written when the source cannot be read"
     );
 
-    // A source that parses but yields no listener is a conversion failure, not
-    // a partial export: it must fail before the output path is opened. This is
-    // a real conversion error, not a mutated report vector.
+    // A source that parses and is classified but yields no listener because
+    // its only server was rejected (no proxy location: EQProxy does not serve
+    // static content): since v0.10.5 it keeps the classification report and
+    // exits 2, and still writes no TOML. It must fail before the output path
+    // is opened.
     let no_listener = temp_config(
         "import-no-listener",
         "http {\n  server {\n    listen 8080;\n  }\n}\n",
@@ -744,7 +746,17 @@ fn config_import_converts_and_names_what_it_refuses() {
         .arg(&no_listener_out)
         .output()
         .expect("run eqproxy config import");
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "stderr: {}\nstdout: {}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("Directivas leídas:"),
+        "the rejected-only source keeps its report"
+    );
     assert!(
         !no_listener_out.exists(),
         "a conversion failure must not leave a partial output file"
@@ -6851,6 +6863,20 @@ fn run_hot_maps_swap_under_traffic_without_config_reload() {
         0,
         "no config reload may happen (PP-02: no state rebuilt): {log}"
     );
+    // O-05: the same proof measured by the configuration-apply counters: a
+    // hot map swap does not apply the rest of the configuration.
+    for key in [
+        "apply_ok",
+        "apply_invalid",
+        "apply_rejected",
+        "apply_precondition",
+    ] {
+        assert_eq!(
+            keyed_count(cfg, key),
+            0,
+            "a map-only refresh must not count as a config apply ({key}): {log}"
+        );
+    }
 }
 
 /// A wait for a log line that never comes fails on its own budget and says

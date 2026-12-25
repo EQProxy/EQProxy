@@ -45,6 +45,11 @@ pub struct AuthUrl {
 /// Returns `Err` with the rule when the value has no `://`, a scheme other
 /// than `http`, an empty host, or a missing or invalid port.
 pub fn parse_auth_url(raw: &str) -> Result<AuthUrl, String> {
+    if raw.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return Err(format!(
+            "{raw:?}: auth-url contains an ASCII control character (rule: http://HOST:PORT/PATH; CR, LF and other control bytes are not allowed in the host, path or query)"
+        ));
+    }
     let (scheme, rest) = raw
         .split_once("://")
         .ok_or_else(|| format!("\"{raw}\" is not a URL (rule: http://HOST:PORT/PATH)"))?;
@@ -57,17 +62,27 @@ pub fn parse_auth_url(raw: &str) -> Result<AuthUrl, String> {
         Some((authority, tail)) => (authority, format!("/{tail}")),
         None => (rest, "/".to_owned()),
     };
+    if path.bytes().any(|b| b <= b' ' || b == 0x7f) {
+        return Err(format!(
+            "{raw:?}: auth-url path contains a space or control character (percent-encode it; rule: http://HOST:PORT/PATH)"
+        ));
+    }
     if authority.is_empty() {
         return Err(format!(
             "\"{raw}\" has no host (rule: http://HOST:PORT/PATH)"
         ));
     }
     let parse_port = |port: &str| -> Result<u16, String> {
-        port.parse().map_err(|_| {
+        let invalid = || {
             format!(
                 "\"{raw}\": the port must be a number between 1 and 65535 (rule: http://HOST:PORT/PATH)"
             )
-        })
+        };
+        let parsed: u16 = port.parse().map_err(|_| invalid())?;
+        if parsed == 0 {
+            return Err(invalid());
+        }
+        Ok(parsed)
     };
     let (host, port, bracketed) = if let Some(end) = authority.find(']') {
         // Bracketed IPv6 literal (`[::1]:PORT`).
@@ -502,9 +517,24 @@ mod tests {
             "http://host:99999/",
             "http://::1:9000/",
             "http://host:port/",
+            "http://host:0/verify",
+            "http://127.0.0.1:0/verify",
             "",
         ] {
             parse_auth_url(bad).expect_err("must be rejected");
         }
+        // Regression (input-coverage fuzzing, v0.10.5): a raw CR/LF or other
+        // control byte in the path would be written into the internal auth
+        // subrequest line and could inject headers; spaces in the path would
+        // split the request line. Reject both at the gate, before a request.
+        let injection = "http://127.0.0.1:9000/verify HTTP/1.1\r\nx-injected: yes\r\nx-end: 1\r\n";
+        let err = parse_auth_url(injection).expect_err("CRLF injection must be rejected");
+        assert!(err.contains("control character"), "{err}");
+        let err = parse_auth_url("http://127.0.0.1:9000/verify HTTP/1.1")
+            .expect_err("space must be rejected");
+        assert!(err.contains("space or control character"), "{err}");
+        let err =
+            parse_auth_url("http://127.0.0.1:0/verify").expect_err("port zero must be rejected");
+        assert!(err.contains("between 1 and 65535"), "{err}");
     }
 }

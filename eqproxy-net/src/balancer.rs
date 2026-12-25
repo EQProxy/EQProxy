@@ -123,6 +123,37 @@ impl ServerModes {
             .insert(target.to_owned(), mode)
             .unwrap_or_default()
     }
+
+    /// Drops entries whose `(backend, target)` is no longer declared by the
+    /// applied configuration (O-03, v0.10.5) and returns the non-`ready`
+    /// ones that were dropped. Called only after a swap committed: a refused
+    /// candidate never loses an administrative state. Removing a server the
+    /// operator had drained or put in maintenance is a configuration
+    /// contradiction; the caller logs and counts each returned entry.
+    pub fn prune(
+        &self,
+        mut keep: impl FnMut(&str, &str) -> bool,
+    ) -> Vec<(String, String, ServerMode)> {
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut dropped = Vec::new();
+        for (backend, servers) in inner.iter_mut() {
+            servers.retain(|target, mode| {
+                if keep(backend, target) {
+                    true
+                } else {
+                    if *mode != ServerMode::Ready {
+                        dropped.push((backend.clone(), target.clone(), *mode));
+                    }
+                    false
+                }
+            });
+        }
+        inner.retain(|_, servers| !servers.is_empty());
+        dropped
+    }
 }
 
 /// Live view of one server slot, as the admin plane reports it.
@@ -149,6 +180,30 @@ pub struct ServerView {
     /// finished (H3) or the maintenance window is open (ADR-0028). A removed
     /// but idle slot reports `true` as well — there was nothing to wait for.
     pub drained: bool,
+}
+
+/// Health-machine state of one server slot, keyed by configured target.
+///
+/// Exported by [`Balancer::health_view`] and restored by
+/// [`Balancer::restore_health`] across a configuration apply (O-03,
+/// v0.10.5): the health machine, the slow-start ramp base and the
+/// consecutive counters survive a reload when the new configuration does not
+/// change the backend's health check. The runtime `active` count is not part
+/// of this snapshot: it belongs to the old balancer while in-flight exchanges
+/// finish on it.
+#[derive(Debug, Clone)]
+pub struct ServerHealth {
+    /// Configured target (`HOSTNAME:PORT`, `IP:PORT` or `unix:...`).
+    pub target: String,
+    /// Endpoint the health state belongs to (`None` while a name is
+    /// unresolved).
+    pub addr: Option<Endpoint>,
+    pub up: bool,
+    pub consecutive_fails: u32,
+    pub consecutive_rises: u32,
+    pub current_weight: i64,
+    /// When the server became operational (slow-start ramp base).
+    pub up_since: Instant,
 }
 
 /// Balancing algorithm of a backend (B-H5/B-N12/B-E6).
@@ -548,6 +603,56 @@ impl Balancer {
             .collect()
     }
 
+    /// Exports the health-machine state of every slot for carry-over across
+    /// a configuration apply (O-03, v0.10.5). In-flight counts are excluded:
+    /// they belong to exchanges still finishing on this balancer.
+    #[must_use]
+    pub fn health_view(&self) -> Vec<ServerHealth> {
+        self.state()
+            .iter()
+            .map(|server| ServerHealth {
+                target: server.target.clone(),
+                addr: server.addr.clone(),
+                up: server.up,
+                consecutive_fails: server.consecutive_fails,
+                consecutive_rises: server.consecutive_rises,
+                current_weight: server.current_weight,
+                up_since: server.up_since,
+            })
+            .collect()
+    }
+
+    /// Seeds health-machine state from a previous generation (O-03), matched
+    /// by configured target. Returns how many slots were seeded. A slot that
+    /// already resolved to a different endpoint is not matched: a changed
+    /// address is a new server and starts cold.
+    pub fn restore_health(&self, health: &[ServerHealth]) -> usize {
+        let mut state = self.state();
+        let mut restored = 0usize;
+        for server in state.iter_mut() {
+            let Some(snapshot) = health.iter().find(|entry| entry.target == server.target) else {
+                continue;
+            };
+            if snapshot.addr.is_some() && server.addr.is_some() && snapshot.addr != server.addr {
+                continue;
+            }
+            server.up = snapshot.up;
+            server.consecutive_fails = snapshot.consecutive_fails;
+            server.consecutive_rises = snapshot.consecutive_rises;
+            server.current_weight = snapshot.current_weight;
+            server.up_since = snapshot.up_since;
+            restored += 1;
+        }
+        restored
+    }
+
+    /// Restores the completed-drain counter when a backend's balancer is
+    /// rebuilt by an apply with the same name (O-02 metric continuity): the
+    /// exported `eqproxy_backend_drains_completed_total` must not reset.
+    pub fn set_drains_completed(&self, count: u64) {
+        self.drains_completed.store(count, Ordering::Relaxed);
+    }
+
     /// Shared state; a poisoned lock (a previous panic on another thread)
     /// recovers with the state intact instead of propagating the panic.
     fn state(&self) -> MutexGuard<'_, Vec<ServerState>> {
@@ -629,12 +734,19 @@ impl Balancer {
                 continue;
             };
             if server.addr.as_ref() != Some(&Endpoint::Tcp(new)) {
+                // The first resolution of a cold name slot (`None` -> address)
+                // keeps any health state seeded from the previous generation
+                // (O-03); an address that changes under a resolved slot is a
+                // new endpoint and starts cold, as before.
+                let was_resolved = server.addr.is_some();
                 server.addr = Some(Endpoint::Tcp(new));
-                server.consecutive_fails = 0;
-                server.consecutive_rises = 0;
-                server.up = true;
-                server.current_weight = 0;
-                server.up_since = Instant::now();
+                if was_resolved {
+                    server.consecutive_fails = 0;
+                    server.consecutive_rises = 0;
+                    server.up = true;
+                    server.current_weight = 0;
+                    server.up_since = Instant::now();
+                }
                 changed += 1;
             }
         }

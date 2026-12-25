@@ -85,6 +85,10 @@ pub struct Metrics {
     /// Apply attempts refused on a stale revision (`If-Match`); nothing was
     /// attempted and the serving state is unchanged (D-05).
     pub config_apply_precondition: AtomicU64,
+    /// Operational state (health, drain/maintenance, affinity mapping) that
+    /// a committed apply could not preserve because the new configuration
+    /// contradicted it (O-03, v0.10.5). Monotonic; the log names the reason.
+    pub config_apply_state_contradictions: AtomicU64,
     /// Explicit rejections because the bounded backend queue was full (B-H7).
     pub queue_full: AtomicU64,
     /// Requests that expired in the bounded queue (B-H7).
@@ -230,6 +234,13 @@ pub struct DetailSnapshot {
     /// Observations refused because the series budget was full.
     pub dropped: u64,
     pub rows: Vec<DetailRow>,
+    /// Series retired by the last committed apply because their route or
+    /// server left the configuration (O-02, v0.10.5): their last counts are
+    /// kept here marked as removed. A series with the same labels created
+    /// later starts from zero and never merges into these counts.
+    pub removed: Vec<DetailRow>,
+    /// Monotonic total of series retired across applies.
+    pub retired_total: u64,
 }
 
 impl DetailSnapshot {
@@ -265,6 +276,14 @@ impl DetailSnapshot {
         push_line(
             &mut out,
             format_args!("eqproxy_metrics_detail_dropped_total {}\n", self.dropped),
+        );
+        out.push_str("# TYPE eqproxy_metrics_detail_retired_total counter\n");
+        push_line(
+            &mut out,
+            format_args!(
+                "eqproxy_metrics_detail_retired_total {}\n",
+                self.retired_total
+            ),
         );
         // Server family: requests and 5xx, split by backend and dialed server.
         let servers: Vec<&DetailRow> = self
@@ -361,6 +380,8 @@ struct DetailMaps {
     servers: BTreeMap<String, BTreeMap<String, Series>>,
     /// `listener` → rule name → series.
     routes: BTreeMap<String, BTreeMap<String, Series>>,
+    /// Series retired by the last apply (O-02), marked as removed.
+    retired: Vec<DetailRow>,
 }
 
 impl DetailMaps {
@@ -388,6 +409,69 @@ impl DetailMaps {
     fn clear(&mut self) {
         self.servers.clear();
         self.routes.clear();
+        self.retired.clear();
+    }
+
+    /// Removes every series whose `(scope, key)` is not in `live` for its
+    /// family, returning the retired rows (their last counts) under
+    /// `retired` (O-02). A backend with unresolved name slots keeps its
+    /// existing server series until the resolver yields an address.
+    fn reconcile(
+        &mut self,
+        live_servers: &std::collections::BTreeSet<(String, String)>,
+        live_routes: &std::collections::BTreeSet<(String, String)>,
+        keep_server_scopes: &std::collections::BTreeSet<String>,
+    ) -> Vec<DetailRow> {
+        let mut retired = Vec::new();
+        let keep_server = |scope: &str, key: &str| {
+            keep_server_scopes.contains(scope)
+                || live_servers.contains(&(scope.to_owned(), key.to_owned()))
+        };
+        let servers = std::mem::take(&mut self.servers);
+        for (scope, entries) in servers {
+            let mut kept = BTreeMap::new();
+            for (key, series) in entries {
+                if keep_server(&scope, &key) {
+                    kept.insert(key, series);
+                } else {
+                    retired.push(DetailRow {
+                        kind: DetailKind::Server,
+                        scope: scope.clone(),
+                        key,
+                        requests: series.requests.load(Ordering::Relaxed),
+                        errors: series.errors.load(Ordering::Relaxed),
+                    });
+                }
+            }
+            if !kept.is_empty() {
+                self.servers.insert(scope, kept);
+            }
+        }
+        let routes = std::mem::take(&mut self.routes);
+        for (scope, entries) in routes {
+            let mut kept = BTreeMap::new();
+            for (key, series) in entries {
+                if live_routes.contains(&(scope.clone(), key.clone())) {
+                    kept.insert(key, series);
+                } else {
+                    retired.push(DetailRow {
+                        kind: DetailKind::Route,
+                        scope: scope.clone(),
+                        key,
+                        requests: series.requests.load(Ordering::Relaxed),
+                        errors: series.errors.load(Ordering::Relaxed),
+                    });
+                }
+            }
+            if !kept.is_empty() {
+                self.routes.insert(scope, kept);
+            }
+        }
+        retired.sort_by(|a, b| {
+            (a.kind as u8, &a.scope, &a.key).cmp(&(b.kind as u8, &b.scope, &b.key))
+        });
+        self.retired.clone_from(&retired);
+        retired
     }
 
     fn snapshot(&self) -> Vec<DetailRow> {
@@ -431,6 +515,9 @@ pub struct DetailMetrics {
     maps: RwLock<DetailMaps>,
     /// Observations refused for lack of budget (monotonic).
     dropped: AtomicU64,
+    /// Series retired because their route/server left the configuration
+    /// (O-02, v0.10.5); monotonic like every counter.
+    retired_total: AtomicU64,
     /// Chunked trailer sections refused for crossing the byte/field budget
     /// (AUD-03). This lives in the opaque detail substructure so `Metrics`
     /// keeps its original public, constructible field set.
@@ -451,6 +538,7 @@ impl DetailMetrics {
             budget,
             maps: RwLock::new(DetailMaps::default()),
             dropped: AtomicU64::new(0),
+            retired_total: AtomicU64::new(0),
             trailer_limit_exceeded: AtomicU64::new(0),
         }
     }
@@ -544,6 +632,29 @@ impl DetailMetrics {
         }
     }
 
+    /// Reconciles the live detail series with the committed configuration
+    /// (O-02, v0.10.5): a series whose route or server no longer exists is
+    /// removed from the active families and marked in `removed` with its
+    /// last counts; its key is freed, so a later series reusing the same
+    /// labels starts at zero. Returns how many series were retired.
+    pub fn reconcile(
+        &self,
+        live_servers: &std::collections::BTreeSet<(String, String)>,
+        live_routes: &std::collections::BTreeSet<(String, String)>,
+        keep_server_scopes: &std::collections::BTreeSet<String>,
+    ) -> usize {
+        let mut maps = self
+            .maps
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let retired = maps.reconcile(live_servers, live_routes, keep_server_scopes);
+        if !retired.is_empty() {
+            self.retired_total
+                .fetch_add(retired.len() as u64, Ordering::Relaxed);
+        }
+        retired.len()
+    }
+
     #[must_use]
     pub fn snapshot(&self) -> DetailSnapshot {
         let maps = self
@@ -556,6 +667,8 @@ impl DetailMetrics {
             budget: self.budget,
             series: rows.len(),
             dropped: self.dropped.load(Ordering::Relaxed),
+            removed: maps.retired.clone(),
+            retired_total: self.retired_total.load(Ordering::Relaxed),
             rows,
         }
     }
@@ -914,6 +1027,9 @@ pub struct MetricsSnapshot {
     pub config_apply_invalid: u64,
     pub config_apply_rejected: u64,
     pub config_apply_precondition: u64,
+    /// Operational state elements a committed apply had to reset because the
+    /// new configuration contradicted them (O-03, v0.10.5). Monotonic.
+    pub config_apply_state_contradictions: u64,
     pub queue_full: u64,
     pub queue_timeout: u64,
     pub retry_attempts: u64,
@@ -998,6 +1114,10 @@ impl MetricsSnapshot {
             ),
             ("config_reloads", self.config_reloads),
             ("config_reload_failures", self.config_reload_failures),
+            (
+                "config_apply_state_contradictions",
+                self.config_apply_state_contradictions,
+            ),
             ("queue_full", self.queue_full),
             ("queue_timeout", self.queue_timeout),
             ("retry_attempts", self.retry_attempts),
@@ -1143,6 +1263,9 @@ impl Metrics {
             config_apply_invalid: self.config_apply_invalid.load(Ordering::Relaxed),
             config_apply_rejected: self.config_apply_rejected.load(Ordering::Relaxed),
             config_apply_precondition: self.config_apply_precondition.load(Ordering::Relaxed),
+            config_apply_state_contradictions: self
+                .config_apply_state_contradictions
+                .load(Ordering::Relaxed),
             queue_full: self.queue_full.load(Ordering::Relaxed),
             queue_timeout: self.queue_timeout.load(Ordering::Relaxed),
             retry_attempts: self.retry_attempts.load(Ordering::Relaxed),
@@ -1353,7 +1476,7 @@ impl fmt::Display for MetricsSnapshot {
         )?;
         write!(
             f,
-            " phases[header_timeouts={}] proxy_proto[denied={} invalid={}] cfg[reloads={} reload_failures={} last_swap_us={} apply_ok={} apply_invalid={} apply_rejected={} apply_precondition={}]",
+            " phases[header_timeouts={}] proxy_proto[denied={} invalid={}] cfg[reloads={} reload_failures={} last_swap_us={} apply_ok={} apply_invalid={} apply_rejected={} apply_precondition={} state_contradictions={}]",
             self.header_timeouts,
             self.proxy_protocol_denied,
             self.proxy_protocol_invalid,
@@ -1363,7 +1486,8 @@ impl fmt::Display for MetricsSnapshot {
             self.config_apply_ok,
             self.config_apply_invalid,
             self.config_apply_rejected,
-            self.config_apply_precondition
+            self.config_apply_precondition,
+            self.config_apply_state_contradictions
         )?;
         write!(
             f,

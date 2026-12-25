@@ -1,0 +1,53 @@
+{
+  "duration_s": 86340.18,
+  "samples": 1440,
+  "applies": 288,
+  "applies_ok": 288,
+  "applies_failed": 0,
+  "traffic_ok": 432000,
+  "traffic_errors": 0,
+  "rss_kib": {
+    "baseline_mean": 22867.1,
+    "last_hour_mean": 23986.3,
+    "growth": 1119.3,
+    "growth_pct": 4.895,
+    "peak": 26440
+  },
+  "fds": {
+    "baseline_max": 11,
+    "last_hour_max": 11,
+    "growth": 0,
+    "max": 13
+  },
+  "time_wait": {
+    "max": 321,
+    "last_hour_max": 320
+  },
+  "apply_ms": {
+    "n": 288,
+    "p50": 52.413,
+    "p95": 52.904,
+    "p99": 53.353,
+    "first_hour_p95": 53.24,
+    "last_hour_p95": 53.353,
+    "max": 55.504
+  },
+  "verdict": "NOT EXECUTED",
+  "reasons": [],
+  "exit_code": 0,
+  "machine": {
+    "hostname": "v2202606373957475879",
+    "arch": "x86_64",
+    "kernel": "6.8.0-147-generic",
+    "cpus": 8
+  },
+  "binary": "/tmp/eqproxy-o01-dist3/eqproxy",
+  "tree": "base b6db4682804a094d2c14848efc98b876232c3a11 + working tree (source archive sha256 245038b2f2ba1fdab16b7791ccac959cce9af0a8e66c8b6e8f3d6b62ac63ca2e)",
+  "config": {
+    "listener_port": 33385,
+    "origin_port": 54345,
+    "apply_every_s": 300.0,
+    "sample_every_s": 60.0,
+    "traffic_rate_per_s": 5.0
+  }
+}

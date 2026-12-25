@@ -68,3 +68,48 @@ Same host, same config, same generator, 12 s runs alternating:
 
 Zero errors and `sanity = ok` in both. The final S-H3-01 campaign re-run with
 the published image is in `v07-h3-profile.md` §7.
+
+## Follow-up (2026-12-23): disable THP in mimalloc (O-09-RSS)
+
+The final-tree 24 h soak failed the unchanged RSS criterion (+2 042.8 KiB /
++9.006 % between the baseline hour and last hour) while FDs, TIME_WAIT,
+applies, traffic and apply latency passed. Diagnosis
+([`docs/evidence/v0105-o09-rss/`](../evidence/v0105-o09-rss/)) showed the
+drift was dominated by transparent-huge-page (THP) accounting: mimalloc's
+MADV_HUGEPAGE let khugepaged collapse 2 MiB regions in its heap mapping, and
+RSS then jumped by +2–4 MiB while mimalloc's committed memory stayed the
+same. In the 30 s smaps probe RssAnon rose 11 440 → 15 164 KiB (+3 724 KiB),
+AnonHugePages rose 10 240 → 12 288 KiB (+2 048 KiB) and RssFile stayed
+10 732 KiB. Thus 2 048 KiB of that 3 724 KiB anonymous step is counted in
+AnonHugePages; the remaining 1 676 KiB are non-huge anonymous pages, not all
+of the step is a huge-page delta. Most of the process delta (3 620 of
+3 724 KiB) was inside one 64 MiB `[anon]` mapping with `VmFlags … hg`; about
+104 KiB was in other anonymous mappings. In the controlled 300-apply
+trial the same binary held RSS at 13.2 MiB with THP off
+(`MIMALLOC_ALLOW_THP=0`) versus 25.9 MiB with THP on, while committed memory
+was 12.7–12.8 MiB in both. Together with the final 24 h PASS on the
+`no_thp` binary under the original criteria, this supports disabling THP;
+it resolves the drift observed under this load and does not prove that every
+possible leak is absent.
+
+The dependency line keeps mimalloc 0.1.52 and adds its existing `no_thp`
+feature (`MI_NO_THP`, Linux): `mimalloc = { version = "0.1",
+features = ["no_thp"] }` (still `default-features = false`). No new crate is
+added. The manifest test `global_allocator_keeps_mimalloc_no_thp_enabled`
+guards the feature.
+
+Validation: the fresh 24 h soak on the rebuilt final binary `e316346d…`
+(source archive `7bd6ebd3…`, `--scale`) ran 2026-12-23 01:50:29 →
+2026-12-24 01:50:29 UTC and returned **PASS** with the unchanged thresholds:
+RSS baseline 12 935.2 → last-hour 13 195.7 KiB (**+2.014 %**, peak 13 232 KiB),
+FDs max 12 → 11 (growth −1), TIME_WAIT max 321, apply p95 52.84 → 52.93 ms,
+288/288 applies ok, 432 001 requests ok, 0 errors; mimalloc committed
+12.2 MiB at exit. The 13 232 KiB peak is the maximum VmRSS among the 1 440
+harness samples; mimalloc's exit summary also prints `peak rss 21.5 MiB`,
+which is its separate process-info lifetime high-water (Linux `getrusage`
+`ru_maxrss`), not the same measured quantity. Raw evidence is in
+[`docs/evidence/v0105-o09-final-nothp/`](../evidence/v0105-o09-final-nothp/).
+O-09 and O-09-RSS are closed; the earlier PASS of `b2b4bc8c…` remains
+historical and unrelated. The conclusion is limited to the drift observed
+under this soak's load and cadence; it does not establish the absence of
+every possible leak under other workloads.

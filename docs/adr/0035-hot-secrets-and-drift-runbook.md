@@ -73,6 +73,34 @@ topologies; divergent `PUT` on A → live on A only, `v2` vs `v1`, two servers
 vs one; `SIGHUP` on A → topologies equal again while revisions stay apart
 (`v3` vs `v1`), which is the documented comparison rule, not a bug.
 
+### 4. Rotation measured without failed handshakes (O-04, 2026-12-19)
+
+O-04 asked for evidence with traffic running while the server certificate,
+the client certificate and the trusted CA rotate. The E2E is
+`eqproxy-cli/tests/operate_without_restart_e2e.rs::hot_rotation_of_server_client_and_ca_keeps_zero_handshake_failures`:
+the real binary terminates a TLS listener with mTLS (`client_ca`), a real
+`openssl s_client` loop completes handshakes and HTTP/1.1 requests with
+`-verify_return_error` against a local origin, and the operator then
+performs three rotations:
+
+1. server leaf CA-A -> CA-B at the same `cert`/`key` paths, re-read by
+   `POST /api/v1/certificates/reload`; the returned `certificates[]` entry
+   for the listener reports `changed: true` and a different
+   `tls_fingerprint` on the same socket;
+2. client leaf CA-A -> CA-B while the listener trusts the CA-A + CA-B
+   overlap bundle;
+3. trusted client CA bundle -> CA-B only, committed by the same reload.
+
+Result: the loop completed handshakes before, between and after all three
+rotations with **0 failed handshakes**; the workflow-independent
+`eqproxy_tls_handshake_failures_total` counter was **0** before the negative
+control; the served fingerprint changed in the recorded reload window; and
+after the loop stopped, a client leaf signed by the removed CA-A was
+rejected (negative control, outside the loop). The rotation therefore has a
+measured zero-failure window on the tested host; the QUIC/mTLS endpoint
+replacement limit above is unchanged (this test terminates TLS over TCP).
+Raw evidence: [docs/evidence/v0105-operate-without-restart.md](../evidence/v0105-operate-without-restart.md).
+
 ## Consequences
 
 - Hot rotation covers both TLS directions with fail-closed semantics on both

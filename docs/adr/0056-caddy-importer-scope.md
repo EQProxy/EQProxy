@@ -84,3 +84,20 @@ deterministically, the report says so instead of emitting a maybe-wrong order.
   one into an error.
 - The generated TOML is re-parsed and validated before it is written (the
   contract shared with the other four sources).
+
+## Scope correction (v0.10.5 importer audit, 2026-12-25)
+
+- The "Converted" bullet lists `respond → direct response`, but the shipped
+  Caddyfile slice never implemented `respond`: it is **rejected** with its
+  reason (exit 2). The native JSON `static_response` handler is converted to
+  `direct_response`; the Caddyfile shorthand is not. See
+  [`docs/caddy-migration.md`](../caddy-migration.md) for the boundary.
+- `header { … }`, `header -Name` and `header +Name` are rejected and block
+  the site; only the single-line `header [<matcher>] <field> <value>` is
+  converted.
+- A site refused as a whole (or blocked by review placeholders) now returns
+  exit `2` with the classification report and no TOML, as the Consequences
+  below already required; previously some of those paths exited `1` without a
+  report.
+- `lb_policy` omitted is a **review** only when the pool has more than one
+  upstream (with one server there is no split to change).

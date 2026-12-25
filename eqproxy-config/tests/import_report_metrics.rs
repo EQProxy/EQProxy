@@ -48,8 +48,11 @@ fn header_counts_two_resources_and_configmap_separately() {
     // and the ConfigMap uses it in a third context.
     // The snippet closes its host fail-closed, so its body-size annotation is
     // reviewed rather than converted; the other two body-size contexts convert.
+    // v0.10.5 importer audit: the manifest declares no defaultBackend nor a
+    // host-less rule, so the listener fallback is now reported as a review
+    // row; that is the tenth occurrence and the fifth review.
     assert_eq!(
-        seen, 9,
+        seen, 10,
         "all occurrences in the controlled manifest:\n{report}"
     );
     assert_eq!(
@@ -57,9 +60,10 @@ fn header_counts_two_resources_and_configmap_separately() {
         "body-size one + path + ConfigMap + listener:\n{report}"
     );
     assert_eq!(
-        review, 4,
-        "unknown + service + omitted body-size + omitted host:\n{report}"
+        review, 5,
+        "unknown + service + omitted body-size + omitted host + fallback:\n{report}"
     );
+    assert!(report.contains("sin defaultBackend"), "{report}");
     assert_eq!(rejected, 1, "the snippet is rejected:\n{report}");
     assert_eq!(ignored, 0);
     // The same annotation key is counted once per resource/context.

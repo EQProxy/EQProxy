@@ -107,6 +107,44 @@ evaluating alternatives first.
     `too_many_sections_are_rejected_with_budget_reason`,
     `sections_at_the_budget_are_accepted`.
 
+
+### Capacity decision for the O-01 scale benchmark (2026-12-19)
+
+Roadmap 0.10.5 (O-01) asks to measure an apply with 800 frontends,
+2 000 backends and 10 000 rules. That shape has 2 800 combined sections and
+the default 1 024-section budget rejects it (`too many sections: 2800 …
+maximum 1024`). The default budget stays **1024**: a normal process is
+unchanged and keeps rejecting that file. The scale is an **explicit, bounded
+opt-in**: `--scale` (a global CLI flag on `eqproxy run` and the `config`
+commands that validate a file) raises only the combined-section ceiling of
+that process to `MAX_SECTIONS_SCALED = 4096`.
+
+- **Why 4096:** the requested shape needs 2 800 (800 + 2 000); 4 096 leaves
+  1 296 sections of headroom and is exactly four times the default. It is
+  not a claim of unlimited scale: the 1 MiB `MAX_CONFIG_BYTES` file budget,
+  `MAX_RULES = 256` per listener, the per-table limits and every other
+  validation remain in force (a 4 097-section candidate is still rejected;
+  a dangling backend under `--scale` still fails with `E_BACKEND`).
+- **Where it applies:** the process budget is chosen at startup. A process
+  started with `--scale` validates its startup file, every `SIGHUP`/admin
+  reload and every API table `apply` against 4 096 sections; without the
+  flag the same process keeps the 1 024 ceiling. `config validate`, `explain`,
+  `diff`, `plan`, `apply`, `rollback`, `doctor` and `healthcheck` accept the
+  same flag so an operator can inspect a scaled file before running it.
+  `config import` keeps validating its generated document with the default
+  budget (it is not a serving path).
+- **Rejected apply:** a candidate above the process ceiling is invalid, the
+  previous generation keeps serving, the revision does not move, and the
+  audit trail records `invalid`; this is covered by the E2E
+  `scale_mode_boundary_default_rejection_and_rejected_apply`.
+- **Evidence:** `check_with_max_sections` unit tests cover the 2 800-section
+  shape, the inclusive 4 096 boundary and the 4 097 rejection while the
+  default still rejects 1 025; the literal 800/2 000/10 000 benchmark on
+  native amd64 and arm64 is recorded in
+[`docs/evidence/v0105-operate-without-restart.md`](../../docs/evidence/v0105-operate-without-restart.md).
+  The earlier default rejection of the 2 800-section file is kept at
+[`docs/evidence/v0105-o01/gate-limit-800-2000-10000.txt`](../../docs/evidence/v0105-o01/gate-limit-800-2000-10000.txt).
+
 ## Consequences
 
 - If approved: Phase 1 implements `eqproxy-config` over TOML and the reference

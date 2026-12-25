@@ -6,7 +6,7 @@ members = ["eqproxy-core", "eqproxy-config", "eqproxy-net", "eqproxy-cli"]
 exclude = ["vendor/quinn-proto"]
 
 [workspace.package]
-version = "0.10.4"
+version = "0.10.5"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 authors = ["The EQProxy Authors"]
@@ -33,6 +33,12 @@ md5 = { package = "md-5", version = "0.10" }
 base64 = "0.22"
 schemars = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Internal path dependencies share one version and one place to change it.
+# A path dependency still resolves locally, but the version is part of the
+# package metadata: it must match the workspace release that ships it.
+eqproxy-core = { path = "eqproxy-core", version = "0.10.5" }
+eqproxy-config = { path = "eqproxy-config", version = "0.10.5" }
+eqproxy-net = { path = "eqproxy-net", version = "0.10.5" }
 
 [workspace.metadata.dylint]
 libraries = [{ path = "lints/eqproxy-lints" }]

@@ -1473,6 +1473,30 @@ pub fn convert_with_options_and_degraded(
         )?,
     }
     if conv.listeners.is_empty() {
+        // The source was read and classified, but nothing could be emitted.
+        // When directives were rejected, that is a rejected-only conversion
+        // (exit 2, report written, no TOML), not an input error: the operator
+        // needs the report that names what was refused. A source that simply
+        // declares no listener keeps the input-error path (exit 1).
+        let counts = conv.classify();
+        if counts.rejected > 0 {
+            let reasons: Vec<String> = conv
+                .notes
+                .iter()
+                .filter(|note| matches!(note.severity, Severity::Rejected | Severity::Gap))
+                .take(3)
+                .map(|note| {
+                    format!("{}: {}", note.directive, note.message).replace(['\n', '\r'], " ")
+                })
+                .collect();
+            let report = report::render(source, &conv, counts);
+            return Err(ImportError::new(format!(
+                "the source configuration produced no listener: every object was rejected or out of scope ({}); the report classifies each directive and no TOML was written",
+                reasons.join(" | ")
+            ))
+            .with_report(report)
+            .rejected_only());
+        }
         return Err(ImportError::new(
             "the source configuration produced no listener: nothing to write. Check that the file declares a proxy_section/listen (nginx), frontend or listen (HAProxy), an Ingress rule, an Envoy listener with a route or Traefik entryPoints with routers"
                 .to_owned(),

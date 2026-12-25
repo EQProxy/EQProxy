@@ -65,9 +65,24 @@ fn push_semantic_error(
 /// Validates `config` (parsed) against the `source` text to locate lines.
 #[must_use]
 pub fn check(config: &Config, source: &str, file: &Path) -> CheckResult {
+    check_with_max_sections(config, source, file, MAX_SECTIONS)
+}
+
+/// Like [`check`], with an explicit combined-section ceiling. The default
+/// process budget is [`MAX_SECTIONS`]; the only caller that passes a larger
+/// value is the explicit bounded `--scale` startup mode
+/// ([`MAX_SECTIONS_SCALED`], ADR-0002). Every other check (file size, rules
+/// per listener, resources, locations) is unchanged.
+#[must_use]
+pub fn check_with_max_sections(
+    config: &Config,
+    source: &str,
+    file: &Path,
+    max_sections: usize,
+) -> CheckResult {
     let mut result = CheckResult::default();
     let source_map = SourceMap::new(source);
-    check_globals(config, source, file, &mut result);
+    check_globals(config, source, file, max_sections, &mut result);
     check_admin(config, source, file, &mut result);
     check_access_log(config, source, file, &mut result);
     check_maps(config, source, file, &mut result);
@@ -88,18 +103,29 @@ pub fn check(config: &Config, source: &str, file: &Path) -> CheckResult {
     result
 }
 
-fn check_globals(config: &Config, source: &str, file: &Path, result: &mut CheckResult) {
+fn check_globals(
+    config: &Config,
+    source: &str,
+    file: &Path,
+    max_sections: usize,
+    result: &mut CheckResult,
+) {
     let sections = config.listener.len() + config.backend.len();
-    if sections > MAX_SECTIONS {
+    if sections > max_sections {
+        let scale_hint = if max_sections <= MAX_SECTIONS {
+            "; a deployment that needs more can opt into the bounded scale mode at startup (--scale, up to 4096 sections)"
+        } else {
+            ""
+        };
         result.errors.push(ConfigError {
             file: file.to_path_buf(),
             location: None,
             field: None,
             cause: format!(
-                "too many sections: {sections} across [listener.*] and [backend.*] (maximum {MAX_SECTIONS})"
+                "too many sections: {sections} across [listener.*] and [backend.*] (maximum {max_sections})"
             ),
             example: format!(
-                "reduce to {MAX_SECTIONS} combined sections; split the configuration per service (ADR-0002)"
+                "reduce to {max_sections} combined sections; split the configuration per service (ADR-0002){scale_hint}"
             ),
             code: codes::E_GLOBAL,
         });
@@ -3922,6 +3948,8 @@ mod tests {
     /// Config with `listeners` [listener.*] and `backends` [backend.*] built
     /// directly: the budget lives in `check`, and parsing thousands of
     /// TOML sections under the miri interpreter is pure cost.
+    use crate::schema::MAX_SECTIONS_SCALED;
+
     fn config_with_sections(listeners: usize, backends: usize) -> Config {
         use std::collections::BTreeMap;
         let mut config = Config {
@@ -4847,6 +4875,58 @@ server = "127.0.0.1:9000"
     }
 
     #[test]
+    fn scale_mode_admits_the_2800_section_shape_on_top_of_the_default() {
+        // O-01 (v0.10.5): 800 frontends + 2 000 backends = 2 800 sections.
+        // The default process budget still rejects it; the explicit bounded
+        // scale mode accepts the same configuration without loosening any
+        // other check.
+        let shape = config_with_sections(800, 2_000);
+        let file = std::path::Path::new("scale.toml");
+        let default = check_config(&shape);
+        assert!(!default.is_valid(), "the default must reject 2800 sections");
+        let err = default
+            .errors
+            .iter()
+            .find(|e| e.cause.contains("too many sections"))
+            .expect("default section budget error");
+        assert!(err.cause.contains("maximum 1024"), "{}", err.cause);
+        assert!(err.example.contains("ADR-0002"), "{}", err.example);
+        assert!(err.example.contains("--scale"), "{}", err.example);
+        let scaled = check_with_max_sections(&shape, "", file, MAX_SECTIONS_SCALED);
+        assert!(scaled.is_valid(), "scaled errors: {:?}", scaled.errors);
+    }
+
+    #[test]
+    fn scale_mode_budget_is_inclusive_at_4096_and_rejects_4097() {
+        let file = std::path::Path::new("scale.toml");
+        let at = check_with_max_sections(
+            &config_with_sections(MAX_SECTIONS_SCALED - 1, 1),
+            "",
+            file,
+            MAX_SECTIONS_SCALED,
+        );
+        assert!(at.is_valid(), "at the scaled budget: {:?}", at.errors);
+        let over = check_with_max_sections(
+            &config_with_sections(MAX_SECTIONS_SCALED, 1),
+            "",
+            file,
+            MAX_SECTIONS_SCALED,
+        );
+        assert!(!over.is_valid(), "4097 sections must be rejected");
+        let err = over
+            .errors
+            .iter()
+            .find(|e| e.cause.contains("too many sections"))
+            .expect("scaled budget error");
+        assert!(err.cause.contains("maximum 4096"), "{}", err.cause);
+        assert!(
+            !err.example.contains("--scale"),
+            "no scale hint once scaled: {}",
+            err.example
+        );
+    }
+
+    #[test]
     fn maxconn_descriptor_warning_fires_only_above_65535() {
         let config_with = |maxconn: u32| {
             format!(
@@ -5029,6 +5109,22 @@ server = "127.0.0.1:9000"
         assert!(relative.contains("absolute"), "{relative}");
         let empty = parse_server_target("unix:").expect_err("empty path");
         assert!(empty.contains("empty"), "{empty}");
+        // Correction fuzzing (v0.10.5): a mixed-case scheme prefix must not
+        // parse as hostname `unix` on port 99, because its canonical
+        // lowercase form `unix:99` is a relative Unix path. The scheme is
+        // case-insensitive for both spellings.
+        let mixed = parse_server_target("Unix:99").expect_err("scheme prefix is case-insensitive");
+        assert!(mixed.contains("absolute"), "{mixed}");
+        let lower = parse_server_target("unix:99").expect_err("relative Unix path");
+        assert!(lower.contains("absolute"), "{lower}");
+        assert_eq!(
+            parse_server_target("UNIX:/run/app.sock").expect("uppercase scheme"),
+            ServerTarget::Unix(std::path::PathBuf::from("/run/app.sock"))
+        );
+        assert_eq!(
+            parse_server_target("Unix@/run/app.sock").expect("uppercase haproxy spelling"),
+            ServerTarget::Unix(std::path::PathBuf::from("/run/app.sock"))
+        );
 
         // A Unix target is local: TLS, PROXY and `source` are refused rather
         // than silently ignored.

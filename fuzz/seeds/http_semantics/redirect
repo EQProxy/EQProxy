@@ -1,0 +1,14 @@
+Example.COM:8080
+/a/b?x=1
+https://$host$request_uri
+Example.COM:8080
+$scheme://$host/hint=$remote_addr
+10.0.0.9
+https
+Example.COM:8080
+/api/v1/items
+/api
+/v2
+session=abc; theme=dark
+SESSION
+GET /panel HTTP/1.1

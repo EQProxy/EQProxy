@@ -19,7 +19,7 @@ use error::codes;
 pub use error::{ConfigError, Location};
 pub use schema::{
     AccessLogConfig, AccessLogFormat, BackendConfig, Config, ListenerConfig, ListenerMode,
-    MAX_CONFIG_BYTES, MAX_SECTIONS, SCHEMA_VERSION,
+    MAX_CONFIG_BYTES, MAX_SECTIONS, MAX_SECTIONS_SCALED, SCHEMA_VERSION,
 };
 pub use source::SourceMap;
 pub use validate::CheckResult;

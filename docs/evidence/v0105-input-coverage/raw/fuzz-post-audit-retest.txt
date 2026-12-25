@@ -1,0 +1,9 @@
+target=expectation rc=0 wall_seconds=34 start=2026-12-25T12:09:40Z end=2026-12-25T12:10:14Z corpus=/tmp/eqproxy-fuzz-corpus/post-audit-expectation seeds=4
+Done 930471 runs in 31 second(s)
+stat::number_of_executed_units: 930471
+
+target=cache_policy rc=0 wall_seconds=41 start=2026-12-25T12:10:14Z end=2026-12-25T12:10:55Z corpus=/tmp/eqproxy-fuzz-corpus/post-audit-cache_policy seeds=4
+Done 215344 runs in 31 second(s)
+stat::number_of_executed_units: 215344
+
+POST_AUDIT_FUZZ_DONE

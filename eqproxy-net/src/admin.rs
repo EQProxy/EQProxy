@@ -63,7 +63,7 @@ use tokio::task::{JoinHandle, JoinSet};
 
 use eqproxy_core::{Metrics, Shutdown, shutdown};
 
-use crate::apply_state::{ApplySnapshot, ApplyTracker};
+use crate::apply_state::{ApplyOrigin, ApplySnapshot, ApplyTracker};
 use crate::balancer::{ServerMode, ServerModes};
 use crate::proxy::ResolvedBackend;
 
@@ -367,6 +367,9 @@ pub struct ApplyMessage {
     pub change: ConfigChange,
     pub if_match: Option<String>,
     pub reply: oneshot::Sender<ApplyReply>,
+    /// Which path asked for this attempt (O-08, v0.10.5): recorded in the
+    /// apply audit trail and never inferred from the change kind.
+    pub origin: ApplyOrigin,
 }
 
 /// Answer of the configuration task. `Applied` is sent only after the
@@ -1066,6 +1069,7 @@ async fn apply_config(
             change,
             if_match,
             reply: tx,
+            origin: ApplyOrigin::Api,
         })
         .await
         .is_err()
@@ -1477,6 +1481,10 @@ fn respond<'a>(
                     )
                     .into_bytes(),
                 },
+                // Apply audit trail (O-08, v0.10.5): the retained records of
+                // every startup/reload/write attempt, oldest first. Any
+                // authenticated role may read it; it is never a write route.
+                "/api/v1/audit/apply" => audit_apply_response(state),
                 // Cache contents (B-N7/H1, H1 visibility): entries with
                 // age, TTL, hits and size, plus the listener totals. The
                 // counters live in the shared snapshot and `/metrics`.
@@ -1512,6 +1520,20 @@ fn respond<'a>(
             }
         }
         _ => method_not_allowed(tokens),
+    }
+}
+
+/// `GET /api/v1/audit/apply` (O-08, v0.10.5): the retained apply audit
+/// records, oldest first; an empty array when no applier is attached. Any
+/// authenticated role reads it; writes never reach this route.
+fn audit_apply_response(state: &AdminState) -> Response {
+    let records = state
+        .apply_state
+        .as_ref()
+        .map_or_else(Vec::new, |tracker| tracker.audit());
+    match serde_json::to_vec(&records) {
+        Ok(body) => Response::json(200, body),
+        Err(_) => Response::error(500, "internal_error"),
     }
 }
 

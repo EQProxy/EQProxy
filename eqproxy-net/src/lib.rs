@@ -44,13 +44,13 @@ pub use admin::{
     UnixSocketOptions,
 };
 pub use apply_state::{
-    ApplyFailureSnapshot, ApplySnapshot, ApplyTotals, ApplyTracker, CODE_INVALID_CONFIG,
-    CODE_SWAP_REJECTED,
+    APPLY_AUDIT_CAPACITY, ApplyAuditRecord, ApplyFailureSnapshot, ApplyOrigin, ApplySnapshot,
+    ApplyTotals, ApplyTracker, CODE_INVALID_CONFIG, CODE_SWAP_REJECTED,
 };
 pub use auth::{AuthOutcome, DenyResponse, check_basic};
 pub use balancer::{
-    ActiveGuard, Balance, Balancer, Endpoint, ResolvedServer, ServerAddr, ServerMode, ServerModes,
-    ServerView,
+    ActiveGuard, Balance, Balancer, Endpoint, ResolvedServer, ServerAddr, ServerHealth, ServerMode,
+    ServerModes, ServerView,
 };
 pub use cache::{
     Bypass, Cache, CacheKey, CacheSettings, Decision, FetchOutcome, Lookup, SharedFetch,

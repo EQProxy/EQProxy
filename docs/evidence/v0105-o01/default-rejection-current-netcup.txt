@@ -1,0 +1,13 @@
+Date (UTC): 2026-12-19T21:52Z
+Host: netcup-bench (x86_64)
+Binary: /tmp/eqproxy-o01-dist4/eqproxy sha256 47ec4aebfcc5ccf13a8ad889c0125b13a0852827ec79d976c13f1778bc773998
+Source archive: e35eee2c41cd6f0c4b400bd53ca51b41a7fab7da7a61c7492fef4f1d3f47519c (matches working tree)
+Command: python3 /tmp/run_apply_bench.py --binary /tmp/eqproxy-o01-dist4/eqproxy --out /tmp/o01-default-reject-check.json --frontends 800 --backends 2000 --rules 10000 --iterations 1 --warmup 0
+Mode: default (no --scale), 800 frontends + 2000 backends + 10000 rules = 2800 sections
+Exit: 1 (expected rejection; no benchmark output file written)
+--- output ---
+eqproxy exited before admin was ready:
+configuration error in /tmp/eqproxy-o01-ed81zfr4/eqproxy.toml [E_GLOBAL]: too many sections: 2800 across [listener.*] and [backend.*] (maximum 1024)
+  example: reduce to 1024 combined sections; split the configuration per service (ADR-0002); a deployment that needs more can opt into the bounded scale mode at startup (--scale, up to 4096 sections)
+invalid config: 1 error(s) in /tmp/eqproxy-o01-ed81zfr4/eqproxy.toml
+

@@ -17,9 +17,10 @@
 //! can see that the last apply worked **and** what failed before it. Nothing
 //! here resets the counters; they are monotonic for the life of the process.
 
+use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use eqproxy_core::Metrics;
 use eqproxy_core::metrics::ApplyResult;
@@ -29,6 +30,60 @@ use serde::Serialize;
 pub const CODE_INVALID_CONFIG: &str = "invalid_config";
 /// Failure code for a candidate the dataplane refused to swap in.
 pub const CODE_SWAP_REJECTED: &str = "swap_rejected";
+/// Maximum retained apply audit records (O-08, v0.10.5): a bounded ring, so
+/// an admin plane left open for weeks cannot grow memory without limit.
+pub const APPLY_AUDIT_CAPACITY: usize = 256;
+
+/// Where an apply attempt came from (O-08, v0.10.5). `startup` is the load
+/// that opened the first generation; `sighup` and `api` are the two reload
+/// paths, recorded distinctly so parity can be compared without guessing
+/// from the log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ApplyOrigin {
+    /// The process started and loaded the initial configuration.
+    Startup,
+    /// The Unix `SIGHUP` reload path.
+    Sighup,
+    /// The admin HTTP API (certificate reload, backend/listener write).
+    Api,
+}
+
+impl ApplyOrigin {
+    /// Stable JSON spelling (`startup`, `sighup`, `api`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Startup => "startup",
+            Self::Sighup => "sighup",
+            Self::Api => "api",
+        }
+    }
+}
+
+/// One retained apply audit record (O-08): origin, operation, input hash,
+/// result, serving revision and wall-clock duration. Never contains the
+/// configuration text or a secret: only the SHA-256 digest of the input.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ApplyAuditRecord {
+    /// Monotonic sequence within this process (starts at 0).
+    pub sequence: u64,
+    /// Unix seconds when the attempt finished.
+    pub at_unix: u64,
+    /// `startup`, `sighup` or `api`.
+    pub origin: &'static str,
+    /// `startup`, `reload`, `backend` or `listener`.
+    pub operation: &'static str,
+    /// SHA-256 (lowercase hex) of the applied input: the TOML document for
+    /// startup/reloads, or the table body for a runtime backend/listener
+    /// write; `null` when the document could not be read.
+    pub config_hash: Option<String>,
+    /// `ok`, `invalid`, `rejected` or `precondition`.
+    pub result: ApplyResult,
+    /// Revision in service after the attempt (`v1`, `v2`, …).
+    pub revision: String,
+    /// Wall-clock duration of the attempt, in milliseconds.
+    pub duration_ms: u64,
+}
 
 /// Shared apply observer. Cheap to clone (an `Arc` and the shared `Metrics`);
 /// safe to call from the applier, the admin plane and the signal path.
@@ -44,6 +99,9 @@ struct ApplyState {
     last_result: Option<ApplyResult>,
     last_failure: Option<ApplyFailure>,
     last_precondition_revision: Option<String>,
+    /// Bounded audit trail of apply attempts (O-08), oldest first.
+    audit: VecDeque<ApplyAuditRecord>,
+    next_sequence: u64,
 }
 
 #[derive(Debug)]
@@ -102,6 +160,8 @@ impl ApplyTracker {
                 last_result: None,
                 last_failure: None,
                 last_precondition_revision: None,
+                audit: VecDeque::with_capacity(APPLY_AUDIT_CAPACITY),
+                next_sequence: 0,
             })),
             metrics,
         }
@@ -161,6 +221,48 @@ impl ApplyTracker {
         self.metrics.record_config_apply(ApplyResult::Precondition);
         state.last_result = Some(ApplyResult::Precondition);
         state.last_precondition_revision = Some(revision.to_owned());
+    }
+
+    /// Appends one audit record (O-08), keeping at most
+    /// [`APPLY_AUDIT_CAPACITY`] entries (oldest evicted first). The sequence
+    /// is assigned under the same lock, so records are ordered even when two
+    /// callers race. Never stores configuration text or a secret.
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_audit(
+        &self,
+        origin: ApplyOrigin,
+        operation: &'static str,
+        config_hash: Option<&str>,
+        result: ApplyResult,
+        revision: &str,
+        duration_ms: u64,
+    ) {
+        let mut state = self.lock();
+        let sequence = state.next_sequence;
+        state.next_sequence = sequence.saturating_add(1);
+        if state.audit.len() >= APPLY_AUDIT_CAPACITY {
+            state.audit.pop_front();
+        }
+        state.audit.push_back(ApplyAuditRecord {
+            sequence,
+            at_unix: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_secs()),
+            origin: origin.as_str(),
+            operation,
+            config_hash: config_hash.map(str::to_owned),
+            result,
+            revision: revision.to_owned(),
+            duration_ms,
+        });
+    }
+
+    /// Audit trail snapshot, oldest first (O-08): bounded by
+    /// [`APPLY_AUDIT_CAPACITY`] and taken under the tracker lock so a read
+    /// never observes a partially appended record.
+    #[must_use]
+    pub fn audit(&self) -> Vec<ApplyAuditRecord> {
+        self.lock().audit.iter().cloned().collect()
     }
 
     /// Revision named by the most recent failed `If-Match` precondition, or

@@ -1,7 +1,7 @@
 name: Fuzz
 
 # LibFuzzer needs nightly and runs far longer than the regular suite. The
-# scheduled run keeps the three committed targets building and exercising
+# scheduled run keeps the ten committed targets building and exercising
 # their seeds; a manual run accepts a different budget. It is deliberately
 # separate from ci.yml so a slow campaign never delays a pull request.
 on:
@@ -42,6 +42,20 @@ jobs:
             seed_dir: fuzz/seeds/rules
           - target: config_import
             seed_dir: docs/evidence/v085-config-import/raw
+          - target: auth
+            seed_dir: fuzz/seeds/auth
+          - target: tls_policy
+            seed_dir: fuzz/seeds/tls_policy
+          - target: expectation
+            seed_dir: fuzz/seeds/expectation
+          - target: http_semantics
+            seed_dir: fuzz/seeds/http_semantics
+          - target: compression_policy
+            seed_dir: fuzz/seeds/compression_policy
+          - target: config_values
+            seed_dir: fuzz/seeds/config_values
+          - target: cache_policy
+            seed_dir: fuzz/seeds/cache_policy
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 

@@ -1,0 +1,16 @@
+target=framing rc=0 wall_seconds=38 start=2026-12-25T11:54:25Z end=2026-12-25T11:55:03Z corpus=/tmp/eqproxy-fuzz-corpus/existing-framing seeds=11
+     Running `fuzz/target/aarch64-apple-darwin/release/framing -artifact_prefix=/Volumes/Lexar/Cursor/EQProxy/fuzz/artifacts/framing/ -max_total_time=30 -rss_limit_mb=2048 -print_final_stats=1 /tmp/eqproxy-fuzz-corpus/existing-framing`
+Done 236950 runs in 31 second(s)
+stat::number_of_executed_units: 236950
+
+target=rules rc=0 wall_seconds=33 start=2026-12-25T11:55:04Z end=2026-12-25T11:55:37Z corpus=/tmp/eqproxy-fuzz-corpus/existing-rules seeds=990
+     Running `fuzz/target/aarch64-apple-darwin/release/rules -artifact_prefix=/Volumes/Lexar/Cursor/EQProxy/fuzz/artifacts/rules/ -max_total_time=30 -rss_limit_mb=2048 -print_final_stats=1 /tmp/eqproxy-fuzz-corpus/existing-rules`
+Done 86959 runs in 31 second(s)
+stat::number_of_executed_units: 86959
+
+target=config_import rc=0 wall_seconds=34 start=2026-12-25T11:55:37Z end=2026-12-25T11:56:11Z corpus=/tmp/eqproxy-fuzz-corpus/existing-config_import seeds=26
+     Running `fuzz/target/aarch64-apple-darwin/release/config_import -artifact_prefix=/Volumes/Lexar/Cursor/EQProxy/fuzz/artifacts/config_import/ -max_total_time=30 -rss_limit_mb=2048 -print_final_stats=1 /tmp/eqproxy-fuzz-corpus/existing-config_import`
+Done 9841 runs in 31 second(s)
+stat::number_of_executed_units: 9841
+
+EXISTING_FUZZ_DONE

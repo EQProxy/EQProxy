@@ -346,7 +346,11 @@ fn convert_dynamic(
         };
         let context = format!("entryPoints.{entry_name}");
         if entry.tls {
-            conv.review(
+            // A TLS entrypoint is refused, not merely reviewed: the listener
+            // is not emitted, so leaving it as a review would exit 0 while a
+            // whole listener is missing. The operator declares cert/key in a
+            // listener of their own.
+            conv.reject(
                 1,
                 format!("entryPoints.{entry_name}.http.tls"),
                 &context,
@@ -2290,6 +2294,37 @@ mod tests {
         )
         .expect_err("a TLS-only entrypoint cannot become a plain listener");
         assert!(format!("{error}").contains("no listener"), "{error}");
+        assert!(error.rejected_only, "a classified refusal exits 2: {error}");
+        let report = error.report.expect("the refusal keeps its report");
+        assert!(
+            report.contains("entryPoints.websecure.http.tls"),
+            "{report}"
+        );
+    }
+
+    #[test]
+    fn tls_entrypoint_is_rejected_even_when_a_plain_entrypoint_converts() {
+        let outcome = convert(
+            &dynamic(
+                "    app:\n      rule: Host(`a.example`)\n      service: s\n",
+                "    s:\n      loadBalancer:\n        servers:\n          - url: http://127.0.0.1:9000\n",
+                "",
+            ),
+            "entryPoints:\n  web:\n    address: \":18080\"\n  websecure:\n    address: \":18443\"\n    http:\n      tls: {}\n",
+        )
+        .expect("the plain entrypoint still converts");
+        assert_eq!(outcome.counts.rejected, 1, "{}", outcome.report);
+        assert!(
+            outcome.toml.contains("listen = \"0.0.0.0:18080\""),
+            "{}",
+            outcome.toml
+        );
+        assert!(!outcome.toml.contains("18443"), "{}", outcome.toml);
+        assert!(
+            outcome.report.contains("entryPoints.websecure.http.tls"),
+            "{}",
+            outcome.report
+        );
     }
 
     #[test]

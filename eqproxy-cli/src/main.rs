@@ -35,6 +35,7 @@ use eqproxy_config::error::{ConfigError, Location, codes};
 use eqproxy_config::schema::{AdminConfig, Config};
 use eqproxy_config::source::SourceMap;
 use eqproxy_config::validate::{self, CheckResult};
+use eqproxy_core::metrics::ApplyResult;
 use eqproxy_core::{Metrics, RequestFacts, shutdown};
 use eqproxy_net::admin::{
     AdminTopology, ApplyMessage, ApplyReply, CertificateInfo, ConfigChange, UnixSocketPolicy,
@@ -43,8 +44,9 @@ use eqproxy_net::health::HealthCheck;
 use eqproxy_net::proxy::SwapRequest;
 use eqproxy_net::tls::{self, KxPolicy, TlsVersion};
 use eqproxy_net::{
-    AdminEndpoint, AdminState, ListenerInfo, ProxyMode, ProxyProtocolMode, ResolvedAdmin,
-    ResolvedBackend, ResolvedListener, ResolvedServer, UnixSocketOptions, bind,
+    AdminEndpoint, AdminState, ApplyOrigin, ListenerInfo, ProxyMode, ProxyProtocolMode,
+    ResolvedAdmin, ResolvedBackend, ResolvedListener, ResolvedServer, ServerMode,
+    UnixSocketOptions, bind,
 };
 use serde::Serialize;
 use serde_json::{Value as Json, json};
@@ -89,6 +91,13 @@ fn emit_report_or_exit(text: &str) -> Option<u8> {
     about = "ExyonQ Proxy (EQProxy): reverse proxy and load balancer"
 )]
 struct Cli {
+    /// Explicit bounded scale mode (ADR-0002, O-01 v0.10.5): allow up to
+    /// 4096 combined `[listener.*]` + `[backend.*]` sections instead of the
+    /// default 1024. Applies to every configuration this process validates
+    /// and to every apply it accepts; the 1 MiB file budget and all other
+    /// checks stay in force.
+    #[arg(long, global = true)]
+    scale: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -216,8 +225,12 @@ enum ConfigCommand {
     /// Restores the most recent backup into current (Phase 3, offline)
     Rollback,
     /// Converts a reference-proxy configuration (Phase 8, CE6/Q9/CE8):
-    /// nginx, `HAProxy`, ingress-nginx, Envoy or Caddy → eqproxy.toml plus a report
-    /// that classifies every source directive. Exit 0 = clean conversion,
+    /// nginx, `HAProxy`, ingress-nginx, Caddy, Traefik (dynamic file or Docker
+    /// labels) or Envoy → eqproxy.toml plus a report that classifies every
+    /// source directive. Envoy is converted partially: the report names the
+    /// constructs it rejects. Traefik needs `--static` with the entryPoints
+    /// that supply listener addresses. Exit 0 = no rejected or degraded
+    /// directive (review notes may still require reading the report),
     /// 2 = report written with rejected/degraded directives (the TOML may be
     /// omitted when no usable object remains), 1 = input/execution error
     Import {
@@ -276,26 +289,33 @@ async fn main() -> ExitCode {
     // `EQPROXY_PPROF_DIR` this is a no-op and costs nothing.
     #[cfg(feature = "profile")]
     let profiler = profile::start();
+    let max_sections = if cli.scale {
+        eqproxy_config::MAX_SECTIONS_SCALED
+    } else {
+        eqproxy_config::MAX_SECTIONS
+    };
     let code = match cli.command {
         Command::Run {
             config,
             metrics_interval,
-        } => run(config, metrics_interval).await,
-        Command::Config { command } => config_command(command).await,
+        } => run(config, metrics_interval, max_sections).await,
+        Command::Config { command } => config_command(command, max_sections).await,
         Command::Doctor {
             config,
             probe_backends,
-        } => doctor(config.as_deref(), probe_backends),
-        Command::Healthcheck { config, timeout_ms } => healthcheck(&config, timeout_ms).await,
+        } => doctor(config.as_deref(), probe_backends, max_sections),
+        Command::Healthcheck { config, timeout_ms } => {
+            healthcheck(&config, timeout_ms, max_sections).await
+        }
     };
     #[cfg(feature = "profile")]
     profile::finish(profiler);
     ExitCode::from(code)
 }
 
-async fn config_command(command: ConfigCommand) -> u8 {
+async fn config_command(command: ConfigCommand, max_sections: usize) -> u8 {
     match command {
-        ConfigCommand::Validate { config, json } => validate(&config, json).await,
+        ConfigCommand::Validate { config, json } => validate(&config, json, max_sections).await,
         ConfigCommand::Explain {
             config,
             listener,
@@ -314,17 +334,18 @@ async fn config_command(command: ConfigCommand) -> u8 {
             &client_ip,
             &headers,
             json,
+            max_sections,
         ),
         ConfigCommand::Diff {
             left,
             right,
             journeys,
             json,
-        } => diff(&left, &right, &journeys, json),
-        ConfigCommand::Plan { config } => plan(&config),
-        ConfigCommand::Apply { config } => apply(&config).await,
+        } => diff(&left, &right, &journeys, json, max_sections),
+        ConfigCommand::Plan { config } => plan(&config, max_sections),
+        ConfigCommand::Apply { config } => apply(&config, max_sections).await,
         ConfigCommand::Schema { output } => schema(output.as_deref()),
-        ConfigCommand::Rollback => rollback(),
+        ConfigCommand::Rollback => rollback(max_sections),
         ConfigCommand::Import {
             from,
             input,
@@ -384,10 +405,13 @@ fn schema(output: Option<&std::path::Path>) -> u8 {
 /// that were parsed (one read, so `/dev/stdin` pipes keep working). The parse
 /// error already carries line, field and example.
 #[allow(clippy::result_large_err)]
-fn load_and_check_with_source(path: &Path) -> Result<(String, Config, CheckResult), ConfigError> {
+fn load_and_check_with_source(
+    path: &Path,
+    max_sections: usize,
+) -> Result<(String, Config, CheckResult), ConfigError> {
     let source = read_config_source(path)?;
     let config = eqproxy_config::parse_str(&source, path)?;
-    let result = validate::check(&config, &source, path);
+    let result = validate::check_with_max_sections(&config, &source, path, max_sections);
     Ok((source, config, result))
 }
 
@@ -408,9 +432,13 @@ fn read_config_source(path: &Path) -> Result<String, ConfigError> {
 
 /// Parses and semantically checks already-read config text.
 #[allow(clippy::result_large_err)]
-fn parse_and_check(source: &str, path: &Path) -> Result<(Config, CheckResult), ConfigError> {
+fn parse_and_check(
+    source: &str,
+    path: &Path,
+    max_sections: usize,
+) -> Result<(Config, CheckResult), ConfigError> {
     let config = eqproxy_config::parse_str(source, path)?;
-    let result = validate::check(&config, source, path);
+    let result = validate::check_with_max_sections(&config, source, path, max_sections);
     Ok((config, result))
 }
 
@@ -632,8 +660,8 @@ fn check_mode_ready(
     Ok((listeners, admin))
 }
 
-async fn validate(path: &Path, json_output: bool) -> u8 {
-    let (source, config, result) = match load_and_check_with_source(path) {
+async fn validate(path: &Path, json_output: bool, max_sections: usize) -> u8 {
+    let (source, config, result) = match load_and_check_with_source(path, max_sections) {
         Ok(loaded) => loaded,
         Err(err) => {
             if json_output {
@@ -861,7 +889,13 @@ impl ModeError {
 /// means a side could not be loaded or validated, with the errors on stderr
 /// (or in the JSON report when `--json`).
 #[allow(clippy::too_many_lines)]
-fn diff(left: &Path, right: &Path, raw_journeys: &[String], json_output: bool) -> u8 {
+fn diff(
+    left: &Path,
+    right: &Path,
+    raw_journeys: &[String],
+    json_output: bool,
+    max_sections: usize,
+) -> u8 {
     let mut journeys = Vec::with_capacity(raw_journeys.len());
     for raw in raw_journeys {
         match parse_journey(raw) {
@@ -887,8 +921,8 @@ fn diff(left: &Path, right: &Path, raw_journeys: &[String], json_output: bool) -
             }
         }
     }
-    let left_loaded = load_and_check_with_source(left);
-    let right_loaded = load_and_check_with_source(right);
+    let left_loaded = load_and_check_with_source(left, max_sections);
+    let right_loaded = load_and_check_with_source(right, max_sections);
     let mut warnings: Vec<String> = Vec::new();
     let mut errors: Vec<ConfigError> = Vec::new();
     // True when both sides parsed and at least one failed validation (as
@@ -2768,6 +2802,7 @@ fn explain(
     client_ip: &str,
     raw_headers: &[String],
     json_output: bool,
+    max_sections: usize,
 ) -> u8 {
     let explain_error = |message: &str, error: Json, warnings: &[String]| -> u8 {
         if json_output {
@@ -2800,7 +2835,7 @@ fn explain(
         };
         headers.push((name.to_owned(), value.to_owned()));
     }
-    let (source, config, result) = match load_and_check_with_source(path) {
+    let (source, config, result) = match load_and_check_with_source(path, max_sections) {
         Ok(loaded) => loaded,
         Err(err) => {
             if json_output {
@@ -2888,8 +2923,8 @@ fn explain(
 /// addresses parsed, backends assembled — then reports the full activation
 /// inventory instead of binding or dialing. Exit 0 carries the report;
 /// exit 1 carries the same actionable errors `run` would fail with.
-fn plan(path: &Path) -> u8 {
-    let (source, config, result) = match load_and_check_with_source(path) {
+fn plan(path: &Path, max_sections: usize) -> u8 {
+    let (source, config, result) = match load_and_check_with_source(path, max_sections) {
         Ok(loaded) => loaded,
         Err(err) => {
             eprintln!("{err}");
@@ -3158,7 +3193,7 @@ fn atomic_write(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
 ///
 /// This touches no running process: hot-apply under traffic stays pending
 /// (S-CFG-01); the operator keeps pointing `run --config` at their file.
-async fn apply(path: &Path) -> u8 {
+async fn apply(path: &Path, max_sections: usize) -> u8 {
     // Single read: the bytes gate the config AND become the stored
     // current (pipes like /dev/stdin cannot be read twice).
     let candidate = match std::fs::read(path) {
@@ -3175,7 +3210,7 @@ async fn apply(path: &Path) -> u8 {
         }
     };
     let source = String::from_utf8_lossy(&candidate);
-    let (config, result) = match parse_and_check(&source, path) {
+    let (config, result) = match parse_and_check(&source, path, max_sections) {
         Ok(loaded) => loaded,
         Err(err) => {
             eprintln!("{err}");
@@ -3465,6 +3500,15 @@ fn import(
             Err(err) => {
                 let exit_code = if err.rejected_only { 2 } else { 1 };
                 if let Some(report) = &err.report {
+                    // The rejected-only report is rendered by the library
+                    // before the CLI knows the paths: substitute them like the
+                    // success path so the written report names the actual
+                    // input and output instead of the raw placeholders.
+                    let report = eqproxy_config::import::report_with_paths(
+                        report,
+                        &input.display().to_string(),
+                        &output.display().to_string(),
+                    );
                     match report_path {
                         Some(path) => {
                             if let Err(e) = atomic_write(path, report.as_bytes()) {
@@ -3638,7 +3682,7 @@ fn import(
 /// header) before anything is replaced; exit 1 leaves the state
 /// untouched. On success the entry is popped: walking back takes one
 /// `rollback` per `apply`, and going forward again is a fresh `apply`.
-fn rollback() -> u8 {
+fn rollback(max_sections: usize) -> u8 {
     let dir = state_dir();
     let history = dir.join("history");
     let mut entries = list_history(&history);
@@ -3669,7 +3713,7 @@ fn rollback() -> u8 {
             return 1;
         }
     };
-    let result = validate::check(&config, &text, &entry);
+    let result = validate::check_with_max_sections(&config, &text, &entry, max_sections);
     for warning in &result.warnings {
         eprintln!("warning: {warning}");
     }
@@ -3734,14 +3778,14 @@ fn rollback() -> u8 {
 /// accepts a connection: that is liveness, not routing or backend readiness,
 /// and the distinction is deliberate. It never reads the access log, binds a
 /// port, or starts the dataplane.
-async fn healthcheck(path: &Path, timeout_ms: u64) -> u8 {
+async fn healthcheck(path: &Path, timeout_ms: u64, max_sections: usize) -> u8 {
     if timeout_ms == 0 {
         eprintln!(
             "healthcheck: --timeout-ms must be greater than zero; example: --timeout-ms 2000"
         );
         return 1;
     }
-    let (source, config, result) = match load_and_check_with_source(path) {
+    let (source, config, result) = match load_and_check_with_source(path, max_sections) {
         Ok(loaded) => loaded,
         Err(err) => {
             eprintln!("healthcheck: {err}");
@@ -3887,14 +3931,14 @@ fn loopback_for(mut addr: SocketAddr) -> SocketAddr {
 ///
 /// Exit 0 unless the config gate fails or any check errors; warnings
 /// (e.g. a tight FD budget) never fail the run.
-fn doctor(path: Option<&Path>, probe_backends: bool) -> u8 {
+fn doctor(path: Option<&Path>, probe_backends: bool, max_sections: usize) -> u8 {
     let Some(path) = path else {
         let mut report = DoctorReport::new("environment only (no --config)".to_owned());
         report.push_fd(None);
         print!("{report}");
         return 0;
     };
-    let (source, config, result) = match load_and_check_with_source(path) {
+    let (source, config, result) = match load_and_check_with_source(path, max_sections) {
         Ok(loaded) => loaded,
         Err(err) => {
             eprintln!("{err}");
@@ -5492,6 +5536,180 @@ fn admin_topology(
     }
 }
 
+/// Synchronous snapshot of the committed backends (O-03, v0.10.5). Kept
+/// outside the async function so the read guard never exists across an
+/// `.await`.
+fn snapshot_backends(topology: &RwLock<AdminTopology>) -> Vec<Arc<ResolvedBackend>> {
+    topology
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .backends
+        .clone()
+}
+
+/// Carries operational state from the previous generation into the freshly
+/// resolved one (O-03, v0.10.5) and returns the reasons a piece of state had
+/// to be dropped because the new configuration contradicts it. The caller
+/// logs and counts those reasons only after the swap committed, so a refused
+/// candidate never reports a reset that did not happen.
+///
+/// - Administrative state (`drain`/`maintenance`) lives in the shared
+///   [`ServerModes`] registry and survives while `(backend, target)` exists;
+///   entries whose server disappears are pruned after commit and reported by
+///   the caller.
+/// - Health-machine state (up/down, consecutive counts, slow-start ramp and
+///   accumulated weight) is carried by target when the backend's
+///   `health_check` is unchanged; a changed health check resets it (config
+///   wins) and is reported.
+/// - The completed-drain counter is carried for a backend of the same name so
+///   `eqproxy_backend_drains_completed_total` does not reset.
+/// - Cookie affinity tokens encode the slot index, so a changed server list
+///   or affinity config is a contradiction (pinned tokens may remap) and is
+///   reported; an unchanged list keeps the same pin.
+#[allow(clippy::too_many_lines)]
+fn carry_operational_state(
+    previous: &[Arc<ResolvedBackend>],
+    next: &[Arc<ResolvedBackend>],
+    previous_config: &Config,
+    next_config: &Config,
+    modes: &eqproxy_net::ServerModes,
+) -> Vec<String> {
+    let mut notes = Vec::new();
+    let old_by_name: BTreeMap<&str, &Arc<ResolvedBackend>> = previous
+        .iter()
+        .map(|backend| (backend.name.as_str(), backend))
+        .collect();
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    for new_backend in next {
+        seen.insert(new_backend.name.as_str());
+        let Some(old_backend) = old_by_name.get(new_backend.name.as_str()) else {
+            continue;
+        };
+        new_backend
+            .balancer
+            .set_drains_completed(old_backend.balancer.drains_completed());
+        let old_cfg = previous_config.backend.get(&new_backend.name);
+        let new_cfg = next_config.backend.get(&new_backend.name);
+        let old_health = old_cfg.and_then(|backend| backend.health_check.as_ref());
+        let new_health = new_cfg.and_then(|backend| backend.health_check.as_ref());
+        let health_same = old_health == new_health;
+        // The health verdict belongs to the probed endpoint and its check.
+        // A changed health check or a changed backend definition (server
+        // list, TLS mode, PROXY protocol) is a configuration contradiction:
+        // the new definition wins and the health machine starts fresh.
+        let definition_same = match (old_cfg, new_cfg) {
+            (Some(old), Some(new)) => {
+                old.server == new.server
+                    && old.servers == new.servers
+                    && old.tls == new.tls
+                    && old.proxy_protocol == new.proxy_protocol
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        if health_same && definition_same {
+            new_backend
+                .balancer
+                .restore_health(&old_backend.balancer.health_view());
+        } else {
+            // A backend with no health check on either side has no health
+            // machine to reset: nothing to report.
+            if old_health.is_some() || new_health.is_some() {
+                notes.push(format!(
+                    "backend={} health state reset: {}",
+                    new_backend.name,
+                    if health_same {
+                        "server definitions changed"
+                    } else {
+                        "health_check changed"
+                    }
+                ));
+            }
+        }
+        let old_view = old_backend.balancer.servers_view();
+        let new_view = new_backend.balancer.servers_view();
+        let old_entries = old_cfg.map(eqproxy_config::schema::BackendConfig::server_entries);
+        let new_entries = new_cfg.map(eqproxy_config::schema::BackendConfig::server_entries);
+        for (index, old_server) in old_view.iter().enumerate() {
+            let mode = modes.get(&new_backend.name, &old_server.target);
+            let Some(new_index) = new_view
+                .iter()
+                .position(|server| server.target == old_server.target)
+            else {
+                if !old_server.up || mode != ServerMode::Ready {
+                    notes.push(format!(
+                        "backend={} target={} removed from configuration; {} dropped (server no longer exists)",
+                        new_backend.name,
+                        old_server.target,
+                        if mode == ServerMode::Ready {
+                            "health state".to_owned()
+                        } else {
+                            format!("administrative state {}", mode.as_str())
+                        }
+                    ));
+                }
+                continue;
+            };
+            let old_entry = old_entries.as_ref().and_then(|entries| entries.get(index));
+            let new_entry = new_entries
+                .as_ref()
+                .and_then(|entries| entries.get(new_index));
+            if let (Some(old_entry), Some(new_entry)) = (old_entry, new_entry) {
+                let redefined = old_entry.addr != new_entry.addr
+                    || old_entry.weight != new_entry.weight
+                    || old_entry.backup != new_entry.backup
+                    || old_entry.priority != new_entry.priority
+                    || old_entry.maxconn != new_entry.maxconn
+                    || old_entry.source != new_entry.source;
+                if redefined && mode != ServerMode::Ready {
+                    notes.push(format!(
+                        "backend={} target={} redefined by configuration while {}; new definition applied, administrative state kept",
+                        new_backend.name,
+                        old_server.target,
+                        mode.as_str()
+                    ));
+                }
+            }
+        }
+        if let Some(old_cfg) = old_cfg
+            && old_cfg.affinity.is_some()
+        {
+            let old_targets: Vec<&str> = old_view
+                .iter()
+                .map(|server| server.target.as_str())
+                .collect();
+            let new_targets: Vec<&str> = new_view
+                .iter()
+                .map(|server| server.target.as_str())
+                .collect();
+            let affinity_changed =
+                old_cfg.affinity != new_cfg.and_then(|backend| backend.affinity.clone());
+            if old_targets != new_targets || affinity_changed {
+                notes.push(format!(
+                    "backend={} affinity mapping changed: server list/order or affinity config differs; pinned tokens may remap",
+                    new_backend.name
+                ));
+            }
+        }
+    }
+    for (name, old_backend) in &old_by_name {
+        if seen.contains(name) {
+            continue;
+        }
+        let had_state = old_backend
+            .balancer
+            .servers_view()
+            .iter()
+            .any(|server| !server.up || modes.get(name, &server.target) != ServerMode::Ready);
+        if had_state {
+            notes.push(format!(
+                "backend={name} removed from configuration; its operational state is dropped"
+            ));
+        }
+    }
+    notes
+}
+
 /// Single writer of the configuration (ADR-0019): API `PUT`s and SIGHUP
 /// arrive in one queue, so a revision check and the swap it authorizes can
 /// never interleave with another write. The candidate is parsed, validated
@@ -5501,6 +5719,10 @@ struct ConfigApplier {
     path: PathBuf,
     config: Config,
     revision: u64,
+    /// Combined-section ceiling of this process (ADR-0002): 1024 by default,
+    /// 4096 when started with `--scale`. Every apply/reload this process
+    /// accepts is validated against it.
+    max_sections: usize,
     modes: Arc<eqproxy_net::ServerModes>,
     topology: Arc<RwLock<AdminTopology>>,
     reloads: tokio::sync::mpsc::Sender<SwapRequest>,
@@ -5534,8 +5756,17 @@ impl ConfigApplier {
                 _ = shutdown.wait() => break,
                 message = messages.recv() => {
                     let Some(message) = message else { break };
-                    let reply = self.handle(&message).await;
-                    self.observe(&message.change, &reply);
+                    let started = std::time::Instant::now();
+                    let (reply, config_hash) = self.handle(&message).await;
+                    let duration_ms =
+                        u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                    self.observe(
+                        &message.change,
+                        message.origin,
+                        &reply,
+                        config_hash.as_deref(),
+                        duration_ms,
+                    );
                     // A closed receiver (the caller went away) is not an error.
                     let _ = message.reply.send(reply);
                 }
@@ -5543,13 +5774,25 @@ impl ConfigApplier {
         }
     }
 
-    /// D-05: records the outcome of one handled message (exactly once per
-    /// apply attempt) and leaves the single actionable failure line in the
-    /// log. Success and swap rejection are already logged by the dataplane;
-    /// an invalid candidate was not, so it is logged here.
-    fn observe(&self, change: &ConfigChange, reply: &ApplyReply) {
-        match reply {
-            ApplyReply::Applied { .. } => self.apply_state.record_ok(),
+    /// D-05 + O-08: records the outcome of one handled message (exactly once
+    /// per apply attempt) in `config_apply`, appends one audit record with
+    /// origin, operation, input hash, result and duration, and leaves the
+    /// single actionable failure line in the log. Success and swap rejection
+    /// are already logged by the dataplane; an invalid candidate was not, so
+    /// it is logged here.
+    fn observe(
+        &self,
+        change: &ConfigChange,
+        origin: ApplyOrigin,
+        reply: &ApplyReply,
+        config_hash: Option<&str>,
+        duration_ms: u64,
+    ) {
+        let result = match reply {
+            ApplyReply::Applied { .. } => {
+                self.apply_state.record_ok();
+                ApplyResult::Ok
+            }
             ApplyReply::Invalid { message } => {
                 self.apply_state
                     .record_invalid(eqproxy_net::CODE_INVALID_CONFIG, message);
@@ -5558,21 +5801,45 @@ impl ConfigApplier {
                 } else {
                     eprintln!("ERROR config apply rejected: {message}");
                 }
+                ApplyResult::Invalid
             }
-            ApplyReply::Rejected { message } => self.apply_state.record_rejected(message),
+            ApplyReply::Rejected { message } => {
+                self.apply_state.record_rejected(message);
+                ApplyResult::Rejected
+            }
             ApplyReply::Precondition { revision } => {
                 self.apply_state.record_precondition(revision);
+                ApplyResult::Precondition
             }
-        }
+        };
+        let revision = format!("v{}", self.revision);
+        self.apply_state.record_audit(
+            origin,
+            change.kind(),
+            config_hash,
+            result,
+            &revision,
+            duration_ms,
+        );
     }
 
-    async fn handle(&mut self, message: &ApplyMessage) -> ApplyReply {
+    async fn handle(&mut self, message: &ApplyMessage) -> (ApplyReply, Option<String>) {
         if matches!(message.change, ConfigChange::Reload) {
             return self.reload().await;
         }
+        // O-08: the audit digest covers the input the operator applied. A
+        // runtime table write has no whole document, so its input is the
+        // table body sent on the wire. Computed before the revision check so
+        // a stale precondition is recorded with the input it carried.
+        let input_hash = match &message.change {
+            ConfigChange::Backend { table, .. } | ConfigChange::Listener { table, .. } => {
+                Some(tls::sha256_hex(table.as_bytes()))
+            }
+            ConfigChange::Reload => None,
+        };
         let current = format!("v{}", self.revision);
         if message.if_match.as_deref() != Some(current.as_str()) {
-            return ApplyReply::Precondition { revision: current };
+            return (ApplyReply::Precondition { revision: current }, input_hash);
         }
         let mut candidate = self.config.clone();
         match &message.change {
@@ -5582,9 +5849,12 @@ impl ConfigApplier {
                         candidate.backend.insert(name.clone(), backend);
                     }
                     Err(err) => {
-                        return ApplyReply::Invalid {
-                            message: err.to_string(),
-                        };
+                        return (
+                            ApplyReply::Invalid {
+                                message: err.to_string(),
+                            },
+                            input_hash,
+                        );
                     }
                 }
             }
@@ -5594,34 +5864,41 @@ impl ConfigApplier {
                         candidate.listener.insert(name.clone(), listener);
                     }
                     Err(err) => {
-                        return ApplyReply::Invalid {
-                            message: err.to_string(),
-                        };
+                        return (
+                            ApplyReply::Invalid {
+                                message: err.to_string(),
+                            },
+                            input_hash,
+                        );
                     }
                 }
             }
             ConfigChange::Reload => unreachable!("handled above"),
         }
-        self.apply_candidate(candidate, None).await
+        (self.apply_candidate(candidate, None).await, input_hash)
     }
 
-    async fn reload(&mut self) -> ApplyReply {
-        let loaded = match load_and_check_with_source(&self.path) {
+    async fn reload(&mut self) -> (ApplyReply, Option<String>) {
+        let loaded = match load_and_check_with_source(&self.path, self.max_sections) {
             Ok(loaded) => loaded,
-            Err(err) => return self.reload_failed(err.to_string()),
+            Err(err) => return (self.reload_failed(err.to_string()), None),
         };
         let (source, config, result) = loaded;
+        let input_hash = Some(tls::sha256_hex(source.as_bytes()));
         for warning in &result.warnings {
             eprintln!("warning: {warning}");
         }
         if !result.is_valid() {
-            return self.reload_failed(
-                result
-                    .errors
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join("; "),
+            return (
+                self.reload_failed(
+                    result
+                        .errors
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join("; "),
+                ),
+                input_hash,
             );
         }
         let reply = self.apply_candidate(config, Some(&source)).await;
@@ -5636,7 +5913,7 @@ impl ConfigApplier {
                 .config_reload_failures
                 .fetch_add(1, Ordering::Relaxed);
         }
-        reply
+        (reply, input_hash)
     }
 
     fn reload_failed(&self, message: String) -> ApplyReply {
@@ -5651,7 +5928,12 @@ impl ConfigApplier {
     /// validation never reaches it (the running generation keeps serving).
     #[allow(clippy::too_many_lines)]
     async fn apply_candidate(&mut self, candidate: Config, source: Option<&str>) -> ApplyReply {
-        let result = validate::check(&candidate, source.unwrap_or(""), &self.path);
+        let result = validate::check_with_max_sections(
+            &candidate,
+            source.unwrap_or(""),
+            &self.path,
+            self.max_sections,
+        );
         for warning in &result.warnings {
             eprintln!("warning: {warning}");
         }
@@ -5701,6 +5983,69 @@ impl ConfigApplier {
         let caches: Vec<Arc<eqproxy_net::Cache>> = listeners
             .iter()
             .filter_map(|listener| listener.cache.clone())
+            .collect();
+        // O-03: carry health state, completed-drain counts and report the
+        // contradictions against the new configuration before the swap. The
+        // notes become log lines and a metric only after the swap commits.
+        let previous_backends = snapshot_backends(&self.topology);
+        let state_notes = carry_operational_state(
+            &previous_backends,
+            &backends,
+            &self.config,
+            &candidate,
+            &self.modes,
+        );
+        let live_servers: Vec<(String, String)> = backends
+            .iter()
+            .flat_map(|backend| {
+                let name = backend.name.clone();
+                backend
+                    .balancer
+                    .servers_view()
+                    .into_iter()
+                    .map(move |server| (name.clone(), server.target))
+            })
+            .collect();
+        // O-02: the live detail series after this generation commits. Server
+        // series are keyed by the dialed address; route series by the
+        // resolved rule name (config name or the default `rule-N`).
+        let detail_live_servers: BTreeSet<(String, String)> = backends
+            .iter()
+            .flat_map(|backend| {
+                let name = backend.name.clone();
+                backend
+                    .balancer
+                    .servers_view()
+                    .into_iter()
+                    .filter_map(move |server| {
+                        server.addr.map(|addr| (name.clone(), addr.to_string()))
+                    })
+            })
+            .collect();
+        let detail_unresolved: BTreeSet<String> = backends
+            .iter()
+            .filter(|backend| {
+                backend
+                    .balancer
+                    .servers_view()
+                    .iter()
+                    .any(|server| server.addr.is_none())
+            })
+            .map(|backend| backend.name.clone())
+            .collect();
+        let detail_live_routes: BTreeSet<(String, String)> = candidate
+            .listener
+            .iter()
+            .flat_map(|(listener, config)| {
+                config.rules.iter().enumerate().map(move |(index, rule)| {
+                    (
+                        listener.clone(),
+                        rule.name
+                            .clone()
+                            .unwrap_or_else(|| format!("rule-{}", index + 1)),
+                    )
+                })
+            })
             .collect();
         // The admin socket policy moves before the dataplane swap and is put
         // back if the swap is refused: a rejected generation leaves neither
@@ -5770,6 +6115,47 @@ impl ConfigApplier {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = view;
         self.apply_metrics_options(&candidate);
         self.config = candidate;
+        // O-02: series whose route or server left the configuration are
+        // retired (marked, never reused); the active families only keep the
+        // live keys, and a later series with the same labels starts at zero.
+        let retired = self.metrics.detail.reconcile(
+            &detail_live_servers,
+            &detail_live_routes,
+            &detail_unresolved,
+        );
+        if retired > 0 {
+            eprintln!(
+                "INFO metrics detail retired {retired} series absent from the applied configuration"
+            );
+        }
+        // O-03: report contradictions and prune administrative state for
+        // servers the committed configuration no longer declares.
+        let mut contradicted = state_notes;
+        let dropped = self.modes.prune(|backend, target| {
+            live_servers
+                .iter()
+                .any(|(live_backend, live_target)| live_backend == backend && live_target == target)
+        });
+        for (backend, target, mode) in dropped {
+            if !contradicted.iter().any(|note| {
+                note.contains(&format!("backend={backend} target={target}"))
+                    && note.contains("administrative state")
+            }) {
+                contradicted.push(format!(
+                    "backend={backend} target={target} administrative state {} dropped: server no longer in configuration",
+                    mode.as_str()
+                ));
+            }
+        }
+        if !contradicted.is_empty() {
+            for note in &contradicted {
+                eprintln!("WARN config apply state contradiction: {note}");
+            }
+            self.metrics.config_apply_state_contradictions.fetch_add(
+                u64::try_from(contradicted.len()).unwrap_or(u64::MAX),
+                Ordering::Relaxed,
+            );
+        }
         ApplyReply::Applied {
             revision,
             summary: outcome.summary.to_string(),
@@ -6805,7 +7191,8 @@ fn load_error_pages(
 }
 
 #[allow(clippy::too_many_lines)]
-async fn run(path: PathBuf, metrics_interval: String) -> u8 {
+async fn run(path: PathBuf, metrics_interval: String, max_sections: usize) -> u8 {
+    let startup_started = std::time::Instant::now();
     let interval = match eqproxy_config::duration::parse(&metrics_interval) {
         Ok(value) if !value.is_zero() => value,
         _ => {
@@ -6816,13 +7203,14 @@ async fn run(path: PathBuf, metrics_interval: String) -> u8 {
         }
     };
 
-    let (source, config, result) = match load_and_check_with_source(&path) {
+    let (source, config, result) = match load_and_check_with_source(&path, max_sections) {
         Ok(loaded) => loaded,
         Err(err) => {
             eprintln!("{err}");
             return 1;
         }
     };
+    let startup_config_hash = tls::sha256_hex(source.as_bytes());
     let prepared = match gate(config, result, &source, &path, GateMode::Serve).await {
         Ok(prepared) => prepared,
         Err(code) => return code,
@@ -6912,6 +7300,7 @@ async fn run(path: PathBuf, metrics_interval: String) -> u8 {
                         change: ConfigChange::Reload,
                         if_match: None,
                         reply,
+                        origin: ApplyOrigin::Sighup,
                     })
                     .await
                     .is_err()
@@ -7029,6 +7418,18 @@ async fn run(path: PathBuf, metrics_interval: String) -> u8 {
         }
         None => None,
     };
+    // O-08: the startup load is the first audit record (origin `startup`),
+    // recorded once the dataplane and admin plane are bound and serving.
+    let startup_duration_ms =
+        u64::try_from(startup_started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    apply_state.record_audit(
+        ApplyOrigin::Startup,
+        "startup",
+        Some(&startup_config_hash),
+        ApplyResult::Ok,
+        "v1",
+        startup_duration_ms,
+    );
     let (reload_tx, reload_rx) = tokio::sync::mpsc::channel(4);
     let grace = config.shutdown_grace;
     let applier = tokio::spawn(
@@ -7036,6 +7437,7 @@ async fn run(path: PathBuf, metrics_interval: String) -> u8 {
             path: path.clone(),
             config,
             revision: 1,
+            max_sections,
             modes: Arc::clone(&modes),
             topology: Arc::clone(&topology),
             reloads: reload_tx,
@@ -7638,5 +8040,20 @@ mod tests {
         );
         // Warnings never fail the run.
         assert_eq!(report.exit_code(), 0);
+    }
+
+    /// O-09-RSS (v0.10.5): mimalloc's `MADV_HUGEPAGE` made khugepaged inflate
+    /// RSS by +2–4 MiB in 2 MiB steps without new live memory (final-tree
+    /// soak failed the 5 % drift criterion at +9.006 %). The global allocator
+    /// must keep the `no_thp` feature; this manifest guard catches a silent
+    /// removal (the behavioural diagnostics live in
+    /// docs/evidence/v0105-o09-rss/ and the 24 h soak).
+    #[test]
+    fn global_allocator_keeps_mimalloc_no_thp_enabled() {
+        const MANIFEST: &str = include_str!("../Cargo.toml");
+        assert!(
+            MANIFEST.contains("mimalloc = { version = \"0.1\", default-features = false, features = [\"no_thp\"] }"),
+            "mimalloc must keep features = [\"no_thp\"]: without it THP collapses inflate RSS without new live memory"
+        );
     }
 }

@@ -1,0 +1,5 @@
+gzip, br
+text/html; charset=utf-8
+TEXT/PLAIN
+application/json
+*/*

@@ -424,14 +424,18 @@ async fn leastconn_weights_share_in_flight_load_by_conns_over_weight() {
 )]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn slow_start_ramps_the_recovered_server_up() {
-    // Round-robin + slow start (2s). B starts unhealthy (DOWN after the
+    // Round-robin + slow start (10s). B starts unhealthy (DOWN after the
     // first check); when it recovers, its effective weight ramps from
     // ~0 to full over the window: almost no traffic at first, exactly
-    // its 1:1 fair share once the ramp is over.
+    // its 1:1 fair share once the ramp is over. The window is 10s, not 2s:
+    // the early 20-request sample loop must stay inside a small fraction of
+    // the ramp even on a loaded CI host (2s flaked under host load average
+    // ~90 with the recovered server getting 6/20 instead of <= 5/20; the
+    // ratio assertions are unchanged).
     let a = start_origin("a", false, false).await;
     let b = start_origin("b", false, true).await;
     let metrics = Arc::new(Metrics::default());
-    let slow_start = Duration::from_millis(2000);
+    let slow_start = Duration::from_millis(10_000);
     let backend = Arc::new(
         ResolvedBackend::new(
             "api",
@@ -491,7 +495,7 @@ async fn slow_start_ramps_the_recovered_server_up() {
 
     // Let A's own slow-start window (from startup) finish before the
     // comparison, then recover B.
-    tokio::time::sleep(Duration::from_millis(2100)).await;
+    tokio::time::sleep(slow_start + Duration::from_millis(100)).await;
     b.set_healthy(true);
     eventually(
         || backend.balancer.is_up(&eqproxy_net::Endpoint::Tcp(b.addr)),
@@ -527,7 +531,7 @@ async fn slow_start_ramps_the_recovered_server_up() {
     );
 
     // Phase 3 (ramp over): the split is exactly fair.
-    tokio::time::sleep(Duration::from_millis(2100)).await;
+    tokio::time::sleep(slow_start + Duration::from_millis(100)).await;
     let mut late = (0usize, 0usize);
     for _ in 0..20 {
         match get_body(proxy_addr).await.as_str() {

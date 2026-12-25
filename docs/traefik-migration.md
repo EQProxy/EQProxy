@@ -1,10 +1,11 @@
 # From Traefik to EQProxy: what changes
 
 `eqproxy config import --from traefik --input dynamic.yaml --static static.yaml`
-imports a Traefik dynamic configuration (YAML or TOML) plus an optional static
-file; `--from traefik-labels` reads one `docker inspect` dump instead of a live
-provider. The report classifies every router, service, middleware and static
-option; the generated TOML is validated by EQProxy before it is written.
+imports a Traefik dynamic configuration (YAML or TOML) plus the static file
+that supplies `entryPoints`; `--from traefik-labels` reads one `docker inspect`
+dump instead of a live provider and also needs that `--static` file. The report
+classifies every router, service, middleware and static option; the generated
+TOML is validated by EQProxy before it is written.
 
 Reference version: **Traefik v3.8.0**, imported by EQProxy 0.10.2. Behaviour below was measured with that
 binary, the real EQProxy binary and real HTTP backends; the raw runs are in
@@ -17,11 +18,14 @@ dump, the non-secret Docker provider settings). `providers`,
 `certificatesResolvers`, `api`, `ping` and `metrics` are **rejected**: they are
 discovery, control, ACME or observability planes that EQProxy does not execute.
 Without `--static` there are no entrypoint addresses, so no listener is
-invented: the import reports that it cannot derive them.
+invented: the import exits 2, writes the report (the `entryPoints` row is
+rejected) and writes no TOML.
 
 A TLS entrypoint (`entryPoints.websecure.http.tls`) is not emitted as plain
-HTTP. EQProxy needs explicit `cert`/`key`; a listener that cannot be represented
-is left out and reported (T-10).
+HTTP. EQProxy needs explicit `cert`/`key` in a listener you declare; the TLS
+entrypoint is **rejected** (exit 2, row in the report), so a Traefik static file
+that defines a `websecure` entrypoint is not a clean conversion even when its
+plain `web` entrypoint translates.
 
 ## 2. Priority, not file order
 
@@ -37,7 +41,9 @@ priority case in the differential (both sides choose the same backend).
 `middleware@file`, `service@docker` and entrypoint default middlewares are
 resolved before emitting. A missing middleware or service is **rejected** with
 its exact name; the route is not written (a partial route would silently change
-routing or lose a security middleware). See
+routing or lose a security middleware). When no listener remains, the import
+exits 1 with the missing name and writes neither TOML nor report (a source that
+references a non-existent object is an input error; T-13 negative case). See
 `missing_middleware_rejects_the_route_and_keeps_it_out_of_the_toml` and the
 `missing@file` case in the evidence.
 
@@ -80,6 +86,13 @@ proportion, not by exact sequence.
 `healthCheck` path/interval/timeout becomes the backend HTTP check.
 `weighted.services` (a different Traefik structure) is reviewed, not confused
 with server weights.
+
+Sticky failover was re-measured on 2026-12-25 with the candidate binary against
+Traefik v3.8.0 and real origins: with the cookie pinned to a server whose
+`/health` returned 503, both Traefik and EQProxy moved the request to the
+healthy server and reissued the cookie. The T-09 follow-up in the historical
+v0.10.1 evidence had recorded a failover mismatch (EQProxy still selecting the
+pinned server); that behaviour is not reproduced by the current tree.
 
 A label dump is a **snapshot**: the importer reconstructs routers, services and
 middlewares from `traefik.http.*` labels and resolves the backend from

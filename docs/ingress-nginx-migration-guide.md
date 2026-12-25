@@ -20,7 +20,7 @@ Referencias de inventario y límites:
 
 | Área | Estado real | Acción |
 |---|---|---|
-| Hosts, paths `Exact`/`Prefix`, rewrites literales, capturas `$1/$2`, CORS, rate limit, allowlist IP, body size, timeouts por listener y por ruta | soportado; ver inventarios | importar y revisar el informe |
+| Hosts, paths `Exact`/`Prefix`, `spec.defaultBackend`, rewrites literales, capturas `$1/$2`, CORS, rate limit, allowlist IP, body size, timeouts por listener y por ruta | soportado; ver inventarios | importar y revisar el informe |
 | Snippets NGINX (`configuration-snippet`, `server-snippet`, `http-snippet`, `location-snippet`) | **no se ejecutan ni traducen**; el host afectado queda fail-closed | reescribir a reglas, WASM o retirar la anotación antes de importar |
 | `ssl-passthrough` por SNI | **no soportado** | usar un listener TCP a un destino fijo o mantener otro componente |
 | UDP general / `tcp-services` | **no soportado** como proxy UDP general | mantener otro componente; `tcp-services` válido se conserva como túnel TCP |
@@ -318,6 +318,12 @@ para el clúster del operador.
   re-export, import, validate y recarga.
 - **Snippets:** no se ejecutan; host fail-closed. Ver
   [política de snippets](ingress-nginx-snippets.md).
+- **Host desconocido sin `defaultBackend`:** si el manifiesto no declara
+  `spec.defaultBackend` ni una regla sin host, el listener usa como fallback el
+  backend de la regla `/`. ingress-nginx responde con su backend por defecto
+  (normalmente 404), así que **no es equivalente**: el informe lo marca
+  `revisar` (`fallback`) en cada listener afectado. Añade `defaultBackend` o
+  una regla sin host con el destino que quieras antes del corte.
 - **`ssl-passthrough` por SNI:** no soportado; listener TCP fijo o mantener
   otro componente.
 - **UDP general / `tcp-services`:** no hay proxy UDP general; `tcp-services`

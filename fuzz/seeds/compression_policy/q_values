@@ -1,0 +1,4 @@
+gzip;q=0.5, br;q=0.9
+text/*
+application/xhtml+xml
+image/svg+xml

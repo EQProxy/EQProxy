@@ -342,9 +342,12 @@ stay fixed at startup and a reload that changes them warns. It serves
 finished, ADR-0024 — and live counters as JSON), `GET /metrics` (the same
 counters as Prometheus text with a fixed series set, plus the label-free
 `eqproxy_backend_servers_draining` gauge and
-`eqproxy_backend_drains_completed_total` counter, and — only with
-`[metrics] detailed = true` — the budgeted per-server and per-route families,
-ADR-0026) and one write, `PUT
+`eqproxy_backend_drains_completed_total` counter, `GET /api/v1/audit/apply`
+(the retained apply audit trail, O-08: origin `startup`/`sighup`/`api`,
+operation, SHA-256 of the applied input, result, serving revision and
+duration, oldest first, bounded to the last 256 records, readable by any
+authenticated role), and — only with `[metrics] detailed = true` — the
+budgeted per-server and per-route families, ADR-0026) and one write, `PUT
 /api/v1/backends/{backend}/servers/{target}/state` (`ready`, `drain` or
 `maintenance`).
 Writes need their own secret (`write_token`/`write_token_file`, distinct from
@@ -354,7 +357,16 @@ the read one); without it the plane is read-only and every write is
 `{state}` document, and emits one `AUDIT` line per attempt (role, peer,
 outcome, transition; never the secret). A drained server takes no new
 requests, finishes its in-flight exchanges, and the state survives a `SIGHUP`
-reload. The exchange that ends a drain is logged once
+reload. An apply carries operational state when the new configuration does
+not contradict it (O-03, v0.10.5): administrative state survives while
+`(backend, target)` exists (entries whose server disappears are pruned after
+commit), health-machine state (up/down, consecutive counts and slow-start
+ramp) is restored when the backend's health check is unchanged, and the
+completed-drain counter is kept per backend. A configuration that changes a
+health check, changes the affinity mapping or removes/redefines a server
+with non-default state logs `WARN config apply state contradiction: …` with
+the reason and increments `eqproxy_config_apply_state_contradictions_total`;
+the configuration wins. The exchange that ends a drain is logged once
 (`INFO server drained: backend=… target=… active=0`), with no timer and no
 poll: the event is written where the last in-flight guard drops. `maintenance`
 is the same removal plus closing the slot's idle material at the transition —
@@ -374,11 +386,17 @@ for a matched rule; traffic on the default backend has no invented label).
 `max_series` (default 128, 1..=4096) counts leaves across both families: a
 series that would exceed it is refused, the observation is counted in
 `eqproxy_metrics_detail_dropped_total`, and an existing series keeps counting,
-so the index never grows past the operator's number. Four label-free series
-describe the budget in every scrape — `eqproxy_metrics_detail_enabled`,
-`_series`, `_budget` and `_dropped_total` — so "no traffic", "detail off"
-and "budget refused it" are distinguishable. `GET /api/v1/status` carries the
-same rows under `metrics_detail`. `detailed` is hot (enabling starts an empty
+so the index never grows past the operator's number. Five label-free series
+describe the budget and lifecycle in every scrape —
+`eqproxy_metrics_detail_enabled`, `_series`, `_budget`, `_dropped_total` and
+`_retired_total` — so "no traffic", "detail off", "budget refused it" and
+"series retired by a committed apply" are distinguishable (O-02, v0.10.5).
+A committed apply reconciles the detail families with its routes and servers:
+a series whose route or server left the configuration is removed from the
+active families, counted in `eqproxy_metrics_detail_retired_total` and kept
+with its last counts under `metrics_detail.removed` (marked, never reused: a
+later series with the same labels starts at zero). `GET /api/v1/status`
+carries the same rows under `metrics_detail`. `detailed` is hot (enabling starts an empty
 window; disabling drops it); `max_series` is fixed at startup and a reload
 that changes it warns and keeps the live budget. Detail follows
 `http_requests_proxied`: h1, h2 and h3 exchanges and gRPC streams; protocol
@@ -390,7 +408,14 @@ counts every attempt monotonically (a later success never resets a failure),
 and `GET /api/v1/status` carries `config_apply` with `serving_previous`,
 `last_result`, the last failure's `code` and `message` (retained as history
 after a later success) and the same totals. An invalid or rejected candidate
-leaves the previous generation serving and the failure is logged once.
+leaves the previous generation serving and the failure is logged once. Every
+apply attempt is also appended to a bounded in-memory audit trail (O-08,
+v0.10.5) with origin (`startup`, `sighup`, `api`), operation (`startup`,
+`reload`, `backend`, `listener`), SHA-256 of the applied input (the TOML file
+for startup/reload; the table body for a runtime PUT; `null` when the file
+could not be read), result, serving revision and wall-clock duration. `SIGHUP`
+and the admin reload share the same single writer and reach the same
+observable state (O-07).
 
 ACME ([docs/acme.md](docs/acme.md)) issues and renews from RFC 8555 with
 HTTP-01 on an HTTP listener, TLS-ALPN-01 on the TLS listener, or DNS-01

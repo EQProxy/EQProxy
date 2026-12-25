@@ -4,8 +4,9 @@
 //! (THREAT_MODEL T01-T03). Fed with `fuzz/seeds/framing/*`.
 //!
 //! Oracle: the parsers must never panic and must reject explicitly —
-//! requests with 400/431/501/505, responses with 502. Any panic or
-//! off-spec status fails the fuzzer.
+//! requests with 400/431/417/501/505 (417 is an unsupported `Expect`,
+//! RFC 9112 §10.1.2), responses with 502. Any panic or off-spec status
+//! fails the fuzzer.
 
 use eqproxy_net::http1::{HeadLimits, parse_request_head, parse_response_head};
 use libfuzzer_sys::fuzz_target;
@@ -18,7 +19,7 @@ fuzz_target!(|data: &[u8]| {
         Ok(_) => {}
         Err(reject) => {
             assert!(
-                matches!(reject.status, 400 | 431 | 501 | 505),
+                matches!(reject.status, 400 | 417 | 431 | 501 | 505),
                 "request rejection must be explicit, got {}",
                 reject.status
             );

@@ -1,0 +1,14 @@
+example.com
+/path
+$nope
+example.com
+$unknown
+1.2.3.4
+http
+example.com
+/a
+/a
+/b
+foo=bar
+foo
+GET /panelx HTTP/1.1

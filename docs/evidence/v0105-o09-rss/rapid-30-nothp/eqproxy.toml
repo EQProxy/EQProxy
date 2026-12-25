@@ -1,0 +1,23 @@
+schema_version = 1
+shutdown_grace = "1s"
+
+[admin]
+listen = "127.0.0.1:0"
+token = "0123456789abcdef0123456789abcdef"
+write_token = "fedcba9876543210fedcba9876543210"
+
+[listener.soak]
+listen = "127.0.0.1:42513"
+mode = "http"
+backend = "api"
+
+[[listener.soak.rules]]
+name = "alt"
+host = "alt.example"
+use_backend = "alt"
+
+[backend.api]
+server = "127.0.0.1:45751"
+
+[backend.alt]
+server = "127.0.0.1:9"

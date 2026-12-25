@@ -239,11 +239,19 @@ async fn quic_requires_h3_alpn_and_refuses_other_offers() {
         refused.map(|c| c.close_reason())
     );
     assert_eq!(hits.load(Ordering::SeqCst), 0);
-    assert!(
-        metrics.tls_handshake_failures.load(Ordering::Relaxed) >= 1,
-        "the TLS-alert refusal is counted as a failed QUIC handshake: {:?}",
-        metrics.snapshot()
-    );
+    // The client observes the TLS alert before the server task necessarily
+    // returns from `incoming` and increments the counter; wait for the
+    // observable server-side accounting instead of racing it (this raced on
+    // the Linux x86_64 CI runner).
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while metrics.tls_handshake_failures.load(Ordering::Relaxed) == 0 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the TLS-alert refusal is counted as a failed QUIC handshake: {:?}",
+            metrics.snapshot()
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 
     let mut client = connect(addr).await;
     let (status, body) = h3_get(&mut client, "/ok").await;

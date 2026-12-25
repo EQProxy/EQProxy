@@ -271,12 +271,16 @@ policy predicates are checked on the outgoing range before push.
   the corrected base) or explicitly authorizes retiring/re-creating the
   v0.10.5 tag. Raw evidence:
   [docs/evidence/v0105-release/README.md](evidence/v0105-release/README.md).
-- **Raw log files in the follow-up commit:** the maintainer's global
-  `*.log` ignore rule had kept the raw log files linked from
-  `docs/evidence/v0105-*` out of the release commit; the follow-up commit
-  force-adds them (31 files, ~5.3 MB) on `main`. The immutable tag tree
-  `dd088c3…` does not contain those ignored `.log` files; the non-log raw
-  files are already in the tag.
+- **Follow-up commits on `main` (tag untouched):** besides the base pin,
+  follow-ups force-add the raw `.log` evidence files linked from
+  `docs/evidence/v0105-*` that the maintainer's global `*.log` ignore had
+  kept out of the release commit (31 files, ~5.3 MB; the immutable tag tree
+  `dd088c3…` does not contain them) and fix a Linux CI race in the new
+  `e2e_http3_input` test: run `51784430605` on `dd088c3` failed because the
+  test read `tls_handshake_failures` before the server task incremented it.
+  The follow-up polls the counter up to the test wait budget; the targeted
+  test passes. CI on the final `main` commit is checked after the docs commit
+  and reported in the final delivery.
 
 ## 7. Limits
 

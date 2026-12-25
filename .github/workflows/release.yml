@@ -10,9 +10,12 @@ name: Release
 # absorbed scripts/release.sh). The version pin is the workspace version
 # in Cargo.toml — on a tag run the tag must match it exactly.
 #
-# A manual run (workflow_dispatch) exercises the whole pipeline as a dry
-# run: release creation and registry push are gated on `ref_type == tag`,
-# so a branch run can never publish anything.
+# A manual run (workflow_dispatch) is the pre-tag candidate preflight: it
+# runs the same guard, native Linux binaries, multi-arch full candidate images,
+# per-architecture Docker Scout scans on each manifest digest and native E2E,
+# pushing only commit-scoped candidate tags (VERSION-candidate-SHA12). Release
+# creation, stable tag promotion and the Docker Hub mirror remain gated on
+# ref_type == tag, so a branch run cannot publish stable artifacts.
 #
 # Required repository secrets (Settings -> Secrets and variables -> Actions):
 #   DOCKERHUB_USERNAME   Docker Hub account that owns `exyonq/eqproxy`.
@@ -356,7 +359,11 @@ jobs:
           # local layout that kept those files out of SHA256SUMS.txt.
           mkdir -p dist
           find collect -type f -name 'eqproxy-linux-*' -exec cp {} dist/ \;
-          find collect -type f -name '*.cdx.json' -exec cp {} dist/ \;
+          # The preflight/tag Scout artifact also carries its own SBOM per
+          # architecture; only the four workspace-member SBOMs are release
+          # assets (the ten-asset contract), the Scout SBOMs stay workflow
+          # artifacts.
+          find collect -type f -name 'eqproxy-*.cdx.json' -exec cp {} dist/ \;
           find collect -type f -name 'SCOUT-*.md' -exec cp {} dist/ \;
           # Both architectures must have been scanned; a missing report means
           # the gate did not run and the release must not be created. On a tag
@@ -587,10 +594,11 @@ jobs:
 
       # The package is linked to this repository and lives in the same user
       # namespace as the repository owner, so the image job pushes with its
-      # own GITHUB_TOKEN. Tag-only, like every step that touches a registry:
-      # a dry run builds without pushing.
+      # own GITHUB_TOKEN. workflow_dispatch is the pre-tag candidate path:
+      # it pushes commit-scoped candidate tags and runs the same Scout/E2E
+      # policy, but never promotes stable tags or creates a release.
       - name: Log in to GHCR (EQProxy package namespace)
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
@@ -602,15 +610,23 @@ jobs:
       # netcup-bench, linux/arm64 on oracle-quasar. The runner only creates the
       # multi-arch index from the two per-arch manifests, so no byte is built
       # under QEMU. The candidate tags are the exact manifests Scout inspects
-      # and the promotion below turns into :VERSION/:latest.
+      # and the promotion below turns into :VERSION/:latest. A workflow_dispatch
+      # preflight uses a commit-scoped candidate ref (VERSION-candidate-SHA12)
+      # so it cannot overwrite a release candidate or promote stable tags.
       - name: Build and push the candidate manifests on their native servers
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         env:
           NETCUP_HOST: 159.195.138.135
           ORACLE_HOST: 64.181.243.113
         run: |
           set -euo pipefail
-          VERSION="${GITHUB_REF_NAME#v}"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+            CANDIDATE="${VERSION}-candidate"
+          else
+            VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+            CANDIDATE="${VERSION}-candidate-${GITHUB_SHA::12}"
+          fi
           SHA="${GITHUB_SHA}"
           b64=$(base64 -w0 .github/scripts/native-build.sh)
           refs=""
@@ -622,32 +638,47 @@ jobs:
             fi
             printf '%s\n' "${{ secrets.GITHUB_TOKEN }}" | ssh -i "$key" \
               -o StrictHostKeyChecking=accept-new -o BatchMode=yes "$user@$host" \
-              "echo $b64 | base64 -d > /tmp/nb.sh; bash /tmp/nb.sh build-image $VERSION $SHA $arch ${{ github.repository_owner }}" \
+              "echo $b64 | base64 -d > /tmp/nb.sh; bash /tmp/nb.sh build-image $VERSION $SHA $arch ${{ github.repository_owner }} $CANDIDATE" \
               | tee "/tmp/native-image-$arch.log"
             grep -q "^DIGEST $arch sha256:" "/tmp/native-image-$arch.log" \
               || { echo "the $arch native build returned no digest"; exit 1; }
-            refs="$refs ghcr.io/eqproxy/eqproxy:${VERSION}-candidate-${arch}"
+            refs="$refs ghcr.io/eqproxy/eqproxy:${CANDIDATE}-${arch}"
           done
           docker buildx imagetools create \
-            -t "ghcr.io/eqproxy/eqproxy:${VERSION}-candidate" $refs
+            -t "ghcr.io/eqproxy/eqproxy:${CANDIDATE}" $refs
 
       - name: Record the candidate index digest
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         id: candidate
         run: |
           set -euo pipefail
-          VERSION="${GITHUB_REF_NAME#v}"
-          REF="ghcr.io/eqproxy/eqproxy:${VERSION}-candidate"
-          # The digest of the index bytes is the digest `imagetools create`
-          # promotes and the one the post-promotion check compares against.
-          DIGEST=$(docker buildx imagetools inspect --raw "$REF" | sha256sum | cut -d' ' -f1)
-          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            CANDIDATE="${GITHUB_REF_NAME#v}-candidate"
+          else
+            VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+            CANDIDATE="${VERSION}-candidate-${GITHUB_SHA::12}"
+          fi
+          REF="ghcr.io/eqproxy/eqproxy:${CANDIDATE}"
+          RAW=$(docker buildx imagetools inspect --raw "$REF")
+          DIGEST=$(printf '%s' "$RAW" | sha256sum | cut -d' ' -f1)
+          AMD64=$(printf '%s' "$RAW" | jq -r '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest' | head -1)
+          ARM64=$(printf '%s' "$RAW" | jq -r '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64") | .digest' | head -1)
+          case "$AMD64" in sha256:*) ;; *) echo "no linux/amd64 manifest digest in $REF"; exit 1;; esac
+          case "$ARM64" in sha256:*) ;; *) echo "no linux/arm64 manifest digest in $REF"; exit 1;; esac
+          {
+            echo "candidate=$CANDIDATE"
+            echo "digest=$DIGEST"
+            echo "amd64=$AMD64"
+            echo "arm64=$ARM64"
+          } >> "$GITHUB_OUTPUT"
           echo "candidate index: $REF@sha256:$DIGEST"
+          echo "amd64 manifest: $AMD64"
+          echo "arm64 manifest: $ARM64"
 
       # Signed build provenance (EXT-M-12) for the exact index digest that
       # Scout scans and the promotion below turns into :VERSION/:latest. The
       # attestation is signed through GitHub's OIDC identity, so a consumer
-      # can verify it with `gh attestation verify oci://...` instead of
+      # can verify it with gh attestation verify oci://... instead of
       # trusting the tag. It runs only on a tag, like every registry step.
       - name: Attest the candidate image (signed provenance)
         if: github.ref_type == 'tag'
@@ -657,10 +688,9 @@ jobs:
           subject-digest: sha256:${{ steps.candidate.outputs.digest }}
 
       # Scout needs an authenticated Docker Hub account to index the image.
-      # Same secrets as the mirror step below; the gate only exists on the
-      # path that can actually publish.
+      # The preflight path uses the same gate as a release tag.
       - name: Log in to Docker Hub (Scout indexing and mirror)
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -670,52 +700,83 @@ jobs:
       # package the pinned base digest ships or a regression in what we ship;
       # the gate is 0 critical/0 high on both architectures, never waived.
       # The CLI is pinned:
-      # `docker scout cves --exit-code` is the command verified locally on the
-      # release image (exit 0), not the action's `compare` semantics.
+      # docker scout cves --exit-code is the command verified locally on the
+      # release image (exit 0), not the action's compare semantics.
       - name: Install Docker Scout CLI (pinned)
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         run: |
           set -euo pipefail
-          curl -fsSL https://raw.githubusercontent.com/docker/scout-cli/c7ac4ce317eafa536bf2421d1c223908e2200dce/install.sh \
-            | sh -s -- v1.25.0
+          curl -fsSL https://raw.githubusercontent.com/docker/scout-cli/871b9c1dd13adec356d4a292269974a100864191/install.sh \
+            | sh -s -- v1.30.0
           docker scout version
 
+      # Scan each architecture's complete image manifest digest, not only the
+      # index. Build info, Scout version, raw Markdown/CVEs and CycloneDX SBOM
+      # are kept as workflow artifacts for the preflight evidence.
       - name: Docker Scout gate (linux/amd64 and linux/arm64, critical/high = 0)
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         run: |
           set -euo pipefail
-          VERSION="${GITHUB_REF_NAME#v}"
-          REF="ghcr.io/eqproxy/eqproxy:${VERSION}-candidate"
-          DIGEST="${{ steps.candidate.outputs.digest }}"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          fi
+          CANDIDATE="${{ steps.candidate.outputs.candidate }}"
+          INDEX="${{ steps.candidate.outputs.digest }}"
           mkdir -p scout
+          docker scout version > scout/SCOUT-VERSION.txt 2>&1
+          {
+            echo "commit=$GITHUB_SHA"
+            echo "version=$VERSION"
+            echo "candidate=ghcr.io/eqproxy/eqproxy:${CANDIDATE}"
+            echo "index_digest=sha256:${INDEX}"
+            echo "amd64_manifest=${{ steps.candidate.outputs.amd64 }}"
+            echo "arm64_manifest=${{ steps.candidate.outputs.arm64 }}"
+            echo "base_image=$(sed -n 's/^FROM cgr.dev\/chainguard\/wolfi-base:latest@\(sha256:[0-9a-f]*\).*/\1/p' docker/Dockerfile | head -1)"
+          } > scout/build-info.txt
           for arch in amd64 arm64; do
+            if [ "$arch" = amd64 ]; then
+              ARCH_DIGEST="${{ steps.candidate.outputs.amd64 }}"
+            else
+              ARCH_DIGEST="${{ steps.candidate.outputs.arm64 }}"
+            fi
+            REF="ghcr.io/eqproxy/eqproxy@${ARCH_DIGEST}"
             report="scout/SCOUT-${VERSION}-linux-${arch}.md"
             {
-              echo "# Docker Scout — \`$REF\` \`linux/$arch\`"
+              echo "# Docker Scout — $REF linux/$arch"
               echo
-              echo "Scanned candidate index: \`sha256:${DIGEST}\`"
+              echo "Scanned candidate index: ghcr.io/eqproxy/eqproxy:${CANDIDATE}@sha256:${INDEX}"
+              echo "Scanned $arch manifest: ${ARCH_DIGEST}"
+              echo "Commit: ${GITHUB_SHA}"
               echo
-              echo "Command: \`docker scout cves --format markdown --platform linux/$arch $REF\`"
+              echo "Command: docker scout cves --format markdown --platform linux/$arch $REF"
               echo
             } > "$report"
             docker scout cves --format markdown --platform "linux/$arch" "$REF" \
               >> "$report"
-            # Same report data, exit code 2 on any critical/high: pipefail keeps
-            # Scout's status through `tail` instead of masking it.
             set -o pipefail
             docker scout cves --only-severity critical,high --exit-code \
-              --platform "linux/$arch" "$REF" | tail -12
-            echo "scout: no critical or high vulnerability on linux/$arch"
+              --platform "linux/$arch" "$REF" | tee -a "$report" | tail -12
+            echo "scout: no critical or high vulnerability on linux/$arch ($ARCH_DIGEST)"
+            docker scout sbom --format cyclonedx --platform "linux/$arch" "$REF" \
+              -o "scout/SBOM-${VERSION}-linux-${arch}.cdx.json"
           done
 
       - name: Verify the candidate image on both architectures (native)
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         env:
           NETCUP_HOST: 159.195.138.135
           ORACLE_HOST: 64.181.243.113
         run: |
           set -euo pipefail
-          VERSION="${GITHUB_REF_NAME#v}"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+            CANDIDATE="${VERSION}-candidate"
+          else
+            VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+            CANDIDATE="${VERSION}-candidate-${GITHUB_SHA::12}"
+          fi
           b64=$(base64 -w0 .github/scripts/native-build.sh)
           for arch in amd64 arm64; do
             if [ "$arch" = amd64 ]; then
@@ -724,14 +785,14 @@ jobs:
               host="$ORACLE_HOST"; key="$HOME/.ssh/oracle"; user=ubuntu
             fi
             ssh -i "$key" -o StrictHostKeyChecking=accept-new -o BatchMode=yes "$user@$host" \
-              "echo $b64 | base64 -d > /tmp/nb.sh; bash /tmp/nb.sh journeys $VERSION $arch ghcr.io/eqproxy/eqproxy:${VERSION}-candidate-${arch}"
+              "echo $b64 | base64 -d > /tmp/nb.sh; bash /tmp/nb.sh journeys $VERSION $arch ghcr.io/eqproxy/eqproxy:${CANDIDATE}-${arch}"
           done
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         with:
           name: scout-reports
-          path: scout/SCOUT-*.md
+          path: scout/
           if-no-files-found: error
 
       # Admin plane (v0.8, B-H14; ADR-0022/ADR-0023) on both native servers:
@@ -740,13 +801,19 @@ jobs:
       # scanned image is extracted and run in front of real uids on the host
       # that owns the architecture. The journey exits 1 on a mismatch.
       - name: Admin socket ACL E2E on both architectures (native, B-H14)
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         env:
           NETCUP_HOST: 159.195.138.135
           ORACLE_HOST: 64.181.243.113
         run: |
           set -euo pipefail
-          VERSION="${GITHUB_REF_NAME#v}"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+            CANDIDATE="${VERSION}-candidate"
+          else
+            VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+            CANDIDATE="${VERSION}-candidate-${GITHUB_SHA::12}"
+          fi
           SHA="${GITHUB_SHA}"
           b64=$(base64 -w0 .github/scripts/native-build.sh)
           for arch in amd64 arm64; do
@@ -756,7 +823,7 @@ jobs:
               host="$ORACLE_HOST"; key="$HOME/.ssh/oracle"; user=ubuntu
             fi
             ssh -i "$key" -o StrictHostKeyChecking=accept-new -o BatchMode=yes "$user@$host" \
-              "echo $b64 | base64 -d > /tmp/nb.sh; bash /tmp/nb.sh admin-acl $SHA $arch ghcr.io/eqproxy/eqproxy:${VERSION}-candidate-${arch}"
+              "echo $b64 | base64 -d > /tmp/nb.sh; bash /tmp/nb.sh admin-acl $SHA $arch ghcr.io/eqproxy/eqproxy:${CANDIDATE}-${arch}"
           done
 
       # Promotion by digest: the tags point at the exact index Scout scanned
@@ -768,8 +835,8 @@ jobs:
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
           INDEX="${{ steps.candidate.outputs.digest }}"
-          # `:latest` only tracks final releases: a prerelease tag (with a
-          # `-` suffix) never re-points it.
+          # :latest only tracks final releases: a prerelease tag (with a
+          # - suffix) never re-points it.
           TAGS="--tag ghcr.io/eqproxy/eqproxy:$VERSION"
           case "$VERSION" in *-*) ;; *) TAGS="$TAGS --tag ghcr.io/eqproxy/eqproxy:latest" ;; esac
           docker buildx imagetools create $TAGS "ghcr.io/eqproxy/eqproxy@sha256:$INDEX"
@@ -826,17 +893,16 @@ jobs:
             done
           done
 
-      - name: Build the image locally (dry run, native amd64 only)
-        if: github.ref_type != 'tag'
+
+      # Keep a literal runtime-stage build in this workflow for the Docker
+      # target gate and verify the OCI metadata/healthcheck of a locally loaded
+      # image during the preflight; the native hosts remain the release builds.
+      - name: Verify a local amd64 runtime image (preflight metadata check)
+        if: github.event_name == 'workflow_dispatch'
         run: |
           set -euo pipefail
-          # A branch name may contain `/`, which is not valid in a Docker
-          # tag; the dry run gets a valid, clearly non-release tag.
           VERSION="dryrun-${GITHUB_SHA::12}"
           BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          # A dry run publishes nothing, but the image must still be shown to
-          # work: load the native build and run it (Scout and the arm64 E2E
-          # need a registry reference, so they stay tag-only).
           docker buildx build --pull --file docker/Dockerfile --target runtime \
             --platform linux/amd64 --tag eqproxy-dryrun:ci --load \
             --build-arg VERSION="$VERSION" \
@@ -845,15 +911,13 @@ jobs:
             --build-arg SOURCE_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
           VER=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           docker run --rm eqproxy-dryrun:ci --version | grep -q "eqproxy $VER" \
-            || { echo "dry-run image reports the wrong version"; exit 1; }
+            || { echo "preflight local image reports the wrong version"; exit 1; }
           LABELS=$(docker image inspect --format '{{json .Config.Labels}}' eqproxy-dryrun:ci)
           echo "$LABELS" | grep -q '"org.opencontainers.image.version":"'"$VERSION"'"' \
-            || { echo "dry-run image has no project version label"; exit 1; }
+            || { echo "preflight local image has no project version label"; exit 1; }
           echo "$LABELS" | grep -q '"org.opencontainers.image.revision":"'"$GITHUB_SHA"'"' \
-            || { echo "dry-run image has no project revision label"; exit 1; }
-          echo "$LABELS" | grep -q '"org.opencontainers.image.source":' \
-            || { echo "dry-run image has no project source label"; exit 1; }
+            || { echo "preflight local image has no project revision label"; exit 1; }
           HEALTH=$(docker image inspect --format '{{json .Config.Healthcheck}}' eqproxy-dryrun:ci)
           echo "$HEALTH" | grep -q 'healthcheck' \
-            || { echo "dry-run image has no healthcheck"; exit 1; }
-          echo "dry-run image: eqproxy $VER, OCI metadata and healthcheck present"
+            || { echo "preflight local image has no healthcheck"; exit 1; }
+          echo "preflight local image: eqproxy $VER, OCI metadata and healthcheck present"

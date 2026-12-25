@@ -7,7 +7,7 @@
 #   native-build.sh build-binary  <version> <sha> <arch>
 #   native-build.sh emit-binary   <arch>
 #   native-build.sh verify-binary <version> <arch>
-#   native-build.sh build-image   <version> <sha> <arch> [<ghcr-owner>]
+#   native-build.sh build-image   <version> <sha> <arch> [<ghcr-owner> [<candidate-base>]]
 #   native-build.sh journeys      <version> <arch> <image-ref>
 #   native-build.sh admin-acl     <sha> <arch> <image-ref>
 #   native-build.sh replay        <version> <arch> <image-ref>
@@ -141,13 +141,13 @@ EOF
 }
 
 build_image() {
-    local version="$1" sha="$2" arch="$3" owner="${4:-}"
+    local version="$1" sha="$2" arch="$3" owner="${4:-}" candidate="${5:-${version}-candidate}"
     local tree
     tree="$(ensure_tree "$sha")"
     ensure_builder
     local ts ref
     ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    ref="ghcr.io/eqproxy/eqproxy:${version}-candidate-${arch}"
+    ref="ghcr.io/eqproxy/eqproxy:${candidate}-${arch}"
     log "native build linux/$arch (image) on $(uname -m)"
     if [ -n "$owner" ]; then
         local token cfg

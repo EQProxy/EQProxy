@@ -1,5 +1,10 @@
 # v0.10.5 — failed publication attempt and recovery state
 
+> **Superseded as a publication:** the fix was published as v0.10.6; see
+> [../v0106-release/README.md](../v0106-release/README.md) and
+> [../../release-0.10.6.md](../../release-0.10.6.md). This page remains the
+> preserved record of the v0.10.5 blocked tag.
+
 Language: **English**.
 
 **What this page answers:** why the v0.10.5 tag run did not publish a GitHub

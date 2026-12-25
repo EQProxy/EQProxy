@@ -25,9 +25,13 @@ adds the executed preflight and publication results without moving the tag.
   **v0.10.6 is the first stable publication that carries the prepared
   v0.10.5 changes.**
 - Last public release before this cut: **v0.10.4** (2026-12-18).
-- Branch/HEAD at preparation: `main` at `d4ea3f9…` plus the v0.10.6 working
-  tree. The signed tag is cut only after this exact candidate commit passes the
-  workflow_dispatch preflight (Scout on both full image digest) and CI.
+- **Status: PUBLISHED 2026-12-25.** Release commit
+  `02aab23205e2bc2df641edf11575d5e93772974d`, annotated SSH-signed tag
+  `v0.10.6` (object `48f91a621bdb6ff4c0d56a7b2f029238605586df`), workflow run
+  [51852955552](https://github.com/EQProxy/EQProxy/actions/runs/51852955552)
+  completed **success**; CI [51842523472](https://github.com/EQProxy/EQProxy/actions/runs/51842523472)
+  and the full-image preflight [51842522549](https://github.com/EQProxy/EQProxy/actions/runs/51842522549)
+  both passed on the same commit before the tag was cut.
 
 ## 1. What this cut carries
 
@@ -135,64 +139,111 @@ requires it). The complete rationale, versions and raw logs are in
 
 ## 4. O-09 and O-01 attribution
 
-- **O-09 (netcup-bench amd64 only):** historical PASS `b2b4bc8c…`; earlier
-  final-tree FAIL `47ec4aeb…` (+9.006 % RSS); final PASS `e316346d…` from
-  source archive `7bd6ebd3…` with real `--scale`: 24 h, 1 440 samples,
-  288/288 applies, 432 001 requests, 0 errors, RSS +2.014 % (limit 5 %), FDs
-  growth −1, apply p95 52.84→52.93 ms. Raw records are preserved separately in
-  `docs/evidence/v0105-o09*`. The v0.10.6 diff does not change the measured
-  soak path or its runtime crates (see §3): code changes since the soak
-  archive are importer/auth/ACME/parser/report paths not used by the two-IPv4
-  soak config, metadata, tests/docs and the v0.10.6 workflow/tooling change.
-  A new 24 h soak was therefore not required or executed; the PASS remains
-  attributed to `e316346d…` and is not claimed as a soak of the final
-  candidate hash.
-- **O-01 (amd64 + arm64):** the v0.10.5 candidate final revalidation produced
-  60/60 applies with exit 0 on both native hosts: amd64 `0e19aee2…` wall
-  p50/p95/p99 229.2/253.2/265.2 ms; arm64 `d00b7d51…` 225.6/250.0/263.4 ms
-  (literal 800 frontends / 2 000 backends / 10 000 rules, `--scale`, 1 MiB
-  config, 2 800 sections, 10 000 rules). Those JSON files are
-  `docs/evidence/v0105-o01/candidate-final-*`. The v0.10.6 diff changes no
-  O-01-measured path: the apply/validate loop code and its runtime dependency
-  versions are unchanged; only version metadata and crates outside the
-  benchmark path changed (CLI parse, compression, build/proc-macro support),
-  plus workflow/docs. The evidence therefore remains applicable to its
-  measured binaries; no new O-01 run is claimed for v0.10.6.
+- **O-09 (netcup-bench amd64 only):** preserved exactly as in the v0.10.5
+  record: historical PASS ``b2b4bc8c…``, earlier final-tree FAIL `47ec4aeb…`
+  (+9.006 % RSS), final PASS `e316346d…` from source archive `7bd6ebd3…` with
+  real `--scale` — 24 h, 1 440 samples, 288/288 applies, 432 001 requests,
+  0 errors, RSS +2.014 % (limit 5 %), FDs growth −1, apply p95
+  52.84→52.93 ms. Raw files remain in `docs/evidence/v0105-o09*`. No new
+  24 h soak was required: the v0.10.6 diff changes no measured soak path
+  (code changes are importer/auth/ACME/parser/report paths not used by the
+  two-IPv4 soak config; workspace metadata, tests/docs and workflow/tooling;
+  the measured runtime crates are pinned at their prior versions — `3).
+  The PASS stays attributed to `e316346d…`, never to the v0.10.6 hash.
+- **O-01 (amd64 + arm64): revalidated on the v0.10.6 final candidate.** The
+  literal 800 listeners / 2 000 backends / 10 000 rules benchmark (`--scale`,
+  1 007 697 bytes, 2 800 sections) ran from source archive
+  `25fccef7…` (commit `02aab232…`) with 3 warm-up + 60 measured applies on the
+  native hosts. Clean runs (host load averages 0.21/1.13/4.15 amd64 and
+  1.02/2.91/5.60 arm64; an earlier run during the build settling was 60/60
+  exit 0 but slower and is retained only locally):
 
-## 5. Candidate gates before the tag
+  | Host/arch | Binary sha256 | wall p50/p95/p99 ms | handler p50/p95/p99 ms | swap p50/p95/p99 ms | RSS steady/peak MiB | result |
+  |---|---|---:|---:|---:|---:|---|
+  | netcup-bench x86_64 | `e78b1cc1e364f8ad78a330111e5a9eb281f10847d52affe81eb14a813875e0b2` | 225.1 / 242.0 / 244.6 | 172 / 189 / 192 | 7 / 10 / 14 | 106.0 / 127.5 | 60/60, 0 errors, exit 0 |
+  | oracle-quasar aarch64 | `53f70da240375289246f1976e95a0342650ad712e24a27204e0ee8e6fab7e2fd` | 224.3 / 244.5 / 252.3 | 172 / 192 / 200 | 11 / 12 / 12 | 110.0 / 134.4 | 60/60, 0 errors, exit 0 |
+
+  Both validated the effective topology 800 listeners/2 000 backends/2 000
+  servers, revision `v1`, `mode = "scale"`, 4 096-section / 1 MiB / 256-rule
+  limits. Raw JSON:
+  `docs/evidence/v0106-release/o01/o01-final-netcup-amd64.json` and
+  `…/o01-final-oracle-arm64.json`. Previous v0.10.5-candidate numbers
+  (0e19aee2…/d00b7d51…) remain in `v0105-o01/candidate-final-*` as history.
+
+## 5. Gates executed (candidate and tag)
 
 | Gate | Command / evidence | Result |
 |---|---|---|
 | Format | `cargo fmt --all -- --check` | exit 0 |
-| Locked metadata | `cargo metadata --locked --format-version 1 --no-deps` | exit 0; four members 0.10.6 |
-| Clippy | `cargo clippy --workspace --all-targets --locked -- -D warnings` | exit 0 (one deprecation warning on the vendored quinn-proto dependency; no workspace error) |
-| Workspace tests | `cargo test --workspace --locked` | exit 0: **1 253 passed, 0 failed, 8 ignored** (64 test-result groups, macOS arm64, Rust 1.100.0) |
-| Release build | `cargo build --workspace --release --locked` | exit 0; `eqproxy 0.10.6` |
+| Locked metadata | `cargo metadata --locked --format-version 1 --no-deps` | exit 0; all four members 0.10.6, internal req `^0.10.6` |
+| Clippy | `cargo clippy --workspace --all-targets --locked -- -D warnings` | exit 0 (one dependency-only deprecation warning on vendored quinn-proto; no workspace error) |
+| Workspace tests | `cargo test --workspace --locked` | exit 0: **1 253 passed, 0 failed, 8 ignored** (64 test-result groups; macOS arm64, Rust 1.100.0). A loaded-host run had three timing flakes; isolated reruns and the clean full rerun passed |
+| Release build | `cargo build --workspace --release --locked` | exit 0; local binary reports `eqproxy 0.10.6` |
 | Fuzz workspace | `cargo check --manifest-path fuzz/Cargo.toml --bins --locked` | exit 0 |
-| Advisories / licenses | `cargo audit`; `cargo deny check` | exit 0 (0 vulnerabilities; advisories/bans/licenses/sources ok) |
+| Advisories/licenses | `cargo audit`; `cargo deny check` | exit 0 (0 vulnerabilities; advisories/bans/licenses/sources ok) |
 | Vet | `cargo vet --locked` | exit 0, 317 exempted after regenerated exemptions |
-| Semver | `cargo semver-checks --baseline-rev v0.10.1 --release-type major` | recorded in the post-publish record (run before tag) |
-| Doc gates | `check-secrets.py` self-test/normal/range; `check-evidence-test-citations.py` self-test/normal; `check-short-health-probes.py` self-test/normal; `check-docker-build-target.py` self-test/normal; `check-uid-skips.py --self-test`; `check-release-notes.py --version 0.10.6` | recorded in the post-publish record (all required before tag) |
-| Veyra Proof / Rust Audit | standard profile / `rust-audit-gate.sh` | recorded in the post-publish record before tag; geiger INCONCLUSIVE, deep/supply-chain NOT EXECUTED |
-| **Preflight (workflow_dispatch)** | `release.yml` on the exact candidate commit: guard + native Linux + full multi-arch images + per-digest Scout + native E2E | **Required before tag; result and raw evidence recorded in the post-publication commit** |
-| **Tag workflow** | signed `v0.10.6` push | **Required before any publication claim; recorded after it finishes** |
+| Semver | guard job of preflight/tag: `cargo semver-checks --baseline-rev v0.10.1 --release-type major` | success on commit 02aab23 in both workflow runs |
+| Doc gates | secret self-test/normal/range, evidence citations self-test/normal, short health probes, Docker target, uid-skip self-test, release notes `--version 0.10.6` | all exit 0 locally and in the guard jobs |
+| Veyra Proof | `/Users/toni/.veyra/.venv/bin/veyra audit . --profile standard` | **ACCEPTED**, exit 0, evidence `.veyra/evidence/20261225T204053Z/` (84.15 % llvm-cov total; cargo-geiger **INCONCLUSIVE**; all other tools OK, wall 658 s). First run `.veyra/evidence/20261225T202128Z/` was **REJECTED** by a load-related timeout in `pool_sizing_keeps_a_400_stream_burst_without_churn`; rerun after load settled is ACCEPTED (both runs retained) |
+| Rust Audit gate | `.github/scripts/rust-audit-gate.sh` (Python 3.13, engine 0.2.9) | **PASS**, exit 0; 6 reviewed high findings exactly match baseline, 0 new/extra/stale; report `report/rust-audit-20261225-212249.md`; deep/supply-chain/online **NOT EXECUTED** |
+| CI on candidate | [run 51842523472](https://github.com/EQProxy/EQProxy/actions/runs/51842523472) at 02aab23 | **success** (all jobs) |
+| Preflight (workflow_dispatch) | [run 51842522549](https://github.com/EQProxy/EQProxy/actions/runs/51842522549) at 02aab23 | **success**: guard, native Linux, full multiarq image build, per-manifest Scout gate (0C/0H/0M/0L on 46 packages each), native image E2E, Admin ACL, release dry run |
+| Tag workflow | [run 51852955552](https://github.com/EQProxy/EQProxy/actions/runs/51852955552) at 02aab23 / v0.10.6 | **success**: all jobs including Scout before promotion, GitHub Release, sync-main, Docker Hub page |
 
-The tag's preparation copy intentionally does not claim preflight or tag-run
-results that do not exist yet at the time it is committed; the follow-up on
-`main` records the actual run ids, artifact digests, Scout reports and
-checksums.
+The tag's preparation copy did not claim preflight/run results before they
+existed; this post-publication revision records the executed results above.
 
-## 6. Preflight and publication record
+## 6. Publication record (executed 2026-12-25)
 
-To be completed in the post-publication documentation commit on `main`.
-The required sequence is: push the candidate commit to `main`; run
-`gh workflow run release.yml --ref main` and wait for the full preflight;
-require CI green on the same commit; create and verify the signed `v0.10.6`
-tag over that exact commit; wait for the tag workflow; verify GitHub Release
-(with notes/assets/SHA256SUMS/SBOM/Scout), stable `0.10.6`/`latest` on GHCR
-and Docker Hub, both architectures, tag signature and digests; only then
-refresh current-state docs. If the pipeline fails after the tag push, preserve
-the tag and visible artifacts and record the exact blocker.
+- **Commit:** `02aab23205e2bc2df641edf11575d5e93772974d`; remote `main` was at
+  this commit when tagged. **Tag:** annotated, SSH-signed `v0.10.6`, object
+  `48f91a621bdb6ff4c0d56a7b2f029238605586df`; signature verified as Good for
+  Doken with ED25519 key SHA256:CcbIhBxYmPf71LtEYCrMzAVOX/PtTdwwnvCTiTmR+WA.
+  The tag is not moved by the post-publication docs commit.
+- **Workflow:** [run 51852955552](https://github.com/EQProxy/EQProxy/actions/runs/51852955552)
+  completed **success** at 2026-12-25T22:06:35Z; all seven jobs (native
+  preflight, guard, Linux binaries+SBOM, multiarch image, GitHub release,
+  sync-main, Docker Hub page) succeeded.
+- **GitHub Release:** https://github.com/EQProxy/EQProxy/releases/tag/v0.10.6
+  — published 2026-12-25T22:06:35Z, marked **Latest**, ten assets; body is
+  `docs/release-notes/v0.10.6.md` verbatim.
+- **Checksums/downloads:** all ten assets downloaded; `SHA256SUMS.txt` verified
+  **9/9 OK**; each downloaded asset SHA-256 equals its GitHub asset digest.
+  Binary/asset SHA-256 values are in the table below.
+- **Source tarball:** `eqproxy-0.10.6-src.tar.gz` SHA-256
+  `1e0938c4e1e5c913a0865ea11b3b580de5b7a77445db0bd34f53147bd21bb23b`,
+  9,304,414 bytes, 5,079 entries, byte-identical to
+  `git archive refs/tags/v0.10.6` locally; no local-only paths; `Cargo.toml`
+  in the tarball declares 0.10.6.
+- **SBOMs:** four CycloneDX 1.3 files, component versions all **0.10.6**, no
+  absolute `path+file:///` paths: cli 242 components, config 51, core 30,
+  net 212.
+- **Published image index (GHCR = Docker Hub):**
+  `sha256:b721dab0756c574837b873cc8109546d845c72e89e18bed69502c81927bf1e99`.
+  Verified `:0.10.6`, `:latest` and `:0.10.6-candidate` on GHCR, and
+  `:0.10.6` and `:latest` on Docker Hub all resolve to that index.
+  - linux/amd64 manifest:
+    `sha256:96de30441041eea754f4112e878f27eb8b46c067c5746491f48709872726043b`
+  - linux/arm64 manifest:
+    `sha256:cca833d7c070dd7bdb1effee9340b3025c10962d947dbf4c2019161588ec9a2c`
+  - attestation manifests: `sha256:e49687b1…`, `sha256:183f3d81…`.
+  - Published Scout reports (attached assets) scan exactly those manifest
+    digests and report **0C 0H 0M 0L** on both (copies:
+    `docs/evidence/v0106-release/published/SCOUT-0.10.6-linux-{amd64,arm64}.md`).
+  - The tag workflow rebuilt the images; this published index differs from the
+    preflight index `sha256:4417142a…` (full-image preflight reports: 0C/0H in
+    `docs/evidence/v0106-release/preflight/`). The tag rebuild was re-scanned
+    and verified before promotion.
+- **Verified delivered artifacts:** downloaded binaries executed on their
+  native hosts print `eqproxy 0.10.6` (amd64 static-pie, arm64 static ELF);
+  the arm64 image pulled from GHCR runs `eqproxy 0.10.6` locally; the workflow
+  re-pulled and replayed both GHCR and Docker Hub images on both native hosts.
+- **Release-main sync:** `sync-main` job success; `main` remained at the tagged
+  commit; a post-publication documentation-only commit follows on `main` and
+  does not move the tag or rewrite assets.
+- **Raw copies:** downloaded assets live locally-only under
+  `artifacts/evidence/release-0.10.6/published/`; Scout reports, checksums and
+  release metadata are copied under `docs/evidence/v0106-release/published/`.
 
 ## 7. Limits
 

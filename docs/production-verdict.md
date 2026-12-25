@@ -1,9 +1,9 @@
-# Production verdict — EQProxy v0.10.4
+# Production verdict — EQProxy v0.10.6
 
 **Verdict: NOT PRODUCTION READY.**
 
-This page is the production verdict for the v0.10.4 tree and the published
-v0.10.4 artifact. It separates what has actually been executed from what is
+This page is the production verdict for the v0.10.6 tree and the published
+v0.10.6 artifact. It separates what has actually been executed from what is
 still a hypothesis, a local-only result or a known open gap. A green build,
 tag or release is not a production declaration.
 
@@ -11,100 +11,74 @@ tag or release is not a production declaration.
 
 | Item | State |
 |---|---|
-| Branch | `main`; release commit `cff9b9acb1eb4abc3dedab55e8b2898dabd82123` (tag `v0.10.4`, SSH-signed, object `6dc1d00b9830ea8715fa05d7351f55ceb1b052b6`) |
-| Version | `0.10.4` in `Cargo.toml`; `CHANGELOG.md` has `## [v0.10.4] — 2026-12-18` |
-| Release record | [release-0.10.4.md](release-0.10.4.md) |
-| Published artifact | GitHub release [v0.10.4](https://github.com/EQProxy/EQProxy/releases/tag/v0.10.4), 2026-12-18T20:39:12Z, run [50373367466](https://github.com/EQProxy/EQProxy/actions/runs/50373367466) attempt 1 `success`; ten assets, `SHA256SUMS.txt` verified 9/9 after download |
-| Image | OCI index `sha256:4d312a571c78fe271ed5b26562a09a391cff7c7bc0197c8ea5207ff575e1c99c` on GHCR and Docker Hub (`:0.10.4`, `:latest`); amd64 `sha256:68731e38…`, arm64 `sha256:1d9c6fb3…`; Scout **0C 0H 0M 0L** on both |
-| Binaries | amd64 `f33fa9245acba5b56efae7f359e4348e4efe64849848dbff17d68e597d10ecd8`; arm64 `8e63cabc182b4998d9937430440f37b2c78279aa51ca3cbb6da920b7c0de7e7d`; built and verified on their native hosts by the release workflow as `eqproxy 0.10.4` |
+| Branch | `main`; release commit `02aab23205e2bc2df641edf11575d5e93772974d` (annotated SSH-signed tag `v0.10.6`, object `48f91a621bdb6ff4c0d56a7b2f029238605586df`) |
+| Version | `0.10.6` in `Cargo.toml`; `CHANGELOG.md` has `## [v0.10.6] — 2026-12-25` |
+| Release record | [release-0.10.6.md](release-0.10.6.md) |
+| Published artifact | GitHub release [v0.10.6](https://github.com/EQProxy/EQProxy/releases/tag/v0.10.6), 2026-12-25T22:06:35Z, **Latest**, run [51852955552](https://github.com/EQProxy/EQProxy/actions/runs/51852955552) attempt 1 `success`; ten assets, `SHA256SUMS.txt` verified 9/9 after download |
+| Images | OCI index `sha256:b721dab0756c574837b873cc8109546d845c72e89e18bed69502c81927bf1e99` on GHCR and Docker Hub (`:0.10.6`, `:latest`, and GHCR `:0.10.6-candidate`); amd64 `sha256:96de3044…`, arm64 `sha256:cca833d7…`; Scout **0C 0H 0M 0L** on both |
+| Binaries | amd64 `6e01c7f0164e8af9aa176a01f4412469c7a9171b387a95978b214678cb658830`; arm64 `c666bafe624deee3a0d276fa68db89f2078afcf8b4ed27bc3bd0f20a8824ba75`; built and verified natively as `eqproxy 0.10.6` |
+| Historical v0.10.5 tag | preserved at `dd088c3…` / tag object `223a0820…`; its run 51784455787 failed at Scout (0C/33H, old Wolfi base) and published no release or stable image. v0.10.6 is the first stable publication with its prepared changes |
 
 ## What the evidence shows
 
-- **Release workflow:** run `50373367466` attempt 1 completed **success**:
-  line gates (secret scans, citations/health/docker-target/uid checks, tests as
-  unprivileged user and root, `cargo deny`, `cargo vet`, semver against
-  `v0.10.1`, version pin and release-notes checks), native Linux builds plus
-  SBOMs, multiarch image builds, Docker Scout on both architectures, candidate
-  image E2E, admin ACL E2E on amd64 and arm64, promotion by digest, mirror to
-  Docker Hub, published-tag digest verification, re-pull/replay on both native
-  hosts, GitHub Release, `sync-main` and the Docker Hub page.
-- **Local audits:** Veyra **ACCEPTED** (`.veyra/evidence/20261218T170629Z/`);
-  Rust Audit **PASS** (6 reviewed baseline highs, 0 new,
-  `report/rust-audit-20261218-185049.md`). `geiger` remains **INCONCLUSIVE**.
-- **Supply chain:** `cargo deny` passed; `cargo vet --locked` passed with 316
-  exempted crates (the version exemptions for Cranelift 0.137.5, Pulley 50.0.5
-  and Wasmtime 50.0.5 included). Those are **exemptions, not audits**; no new
-  audit claims are made. The release commit updates the root `Cargo.lock` to
-  Wasmtime 50.0.5 for RUSTSEC-2026-0691/0692/0693; the 2026-12-19 follow-up
-  refreshes the independent `fuzz` workspace lock to the same set (plus the
-  advisory-driven lock updates) and `cargo audit --file fuzz/Cargo.lock` exits
-  0. See [evidence/v0104-fuzz-lock.md](evidence/v0104-fuzz-lock.md).
-- **Images:** built natively on `netcup-bench` (amd64) and `oracle-quasar`
-  (arm64), promoted by digest, re-pulled from GHCR and Docker Hub on both
-  architectures and replayed with real validation, config apply and live HTTP
-  200 traffic. Scout reports 0C/0H/0M/0L on both.
-- **Diagnostics:** `config explain` names the winning rule/default and failed
-  predicates from the same evaluation the proxy uses; `config diff --journey`
-  classifies traffic changes; `config import --explain` traces each walked
-  directive; errors carry `archivo:línea:columna`, field, stable `E_*` code,
-  cause and example; `validate`/`explain`/`diff`/`import` emit versioned JSON;
-  failed applies leave `eqproxy_config_apply_total{result}` and
-  `/api/v1/status.config_apply` with `serving_previous`; static configuration
-  failures are detected before listener sockets.
-- **Limits under test:** D-02 keeps `location: null` for errors without a real
-  source position; YAML nested-flow parse errors covered by the import tests
-  report their original source columns; D-03 unreachable-rule warnings stay
-  conservative; D-09's macOS bind trace used an earlier debug binary, and
-  Linux aarch64 and amd64 traces with the published `v0.10.4` binaries were
-  added in the 2026-12-19 follow-up (valid control 4 bind/listen syscalls,
-  five static failures 0 in both;
-  [evidence/v0104-diagnostics/raw/bind-trace-linux.txt](evidence/v0104-diagnostics/raw/bind-trace-linux.txt),
-  [evidence/v0104-diagnostics/raw/bind-trace-linux-amd64.txt](evidence/v0104-diagnostics/raw/bind-trace-linux-amd64.txt)).
-- **Tests:** on the macOS preparation tree `cargo test --workspace` reported
-  1,191 passed, 0 failed, 8 ignored; on the tagged Linux tree the guard's
-  unprivileged and root runs and the linux job each reported 1,192 passed, 0
-  failed, 8 ignored (declared harnesses).
+- **Two green runs on the exact tagged commit before the tag.** CI
+  [51842523472](https://github.com/EQProxy/EQProxy/actions/runs/51842523472)
+  and the workflow_dispatch full-image preflight
+  [51842522549](https://github.com/EQProxy/EQProxy/actions/runs/51842522549)
+  both succeeded on `02aab232…`. The preflight ran the same guard, native
+  Linux builds, multi-arch image build, per-manifest Docker Scout gate
+  (amd64 `sha256:df28f529…`, arm64 `sha256:ac2519fb…`, both 0C/0H/0M/0L on 46
+  packages), native image E2E and Admin ACL E2E without promoting anything.
+- **Tag workflow:** run [51852955552](https://github.com/EQProxy/EQProxy/actions/runs/51852955552)
+  completed `success` — guard, native Linux binaries + SBOM, multi-arch image
+  rebuilt and re-scanned on both manifest digests before promotion, GitHub
+  release, sync-main and Docker Hub page.
+- **Published images:** full-image Docker Scout (v1.30.0) reports 0 critical /
+  0 high / 0 medium / 0 low on both architectures for the published manifests
+  `96de3044…` and `cca833d7…`; the reports, checksums and release metadata are
+  in [evidence/v0106-release/](evidence/v0106-release/README.md).
+- **Local candidate gates:** `cargo fmt --all -- --check` exit 0;
+  `cargo metadata --locked` OK; `cargo clippy --workspace --all-targets
+  --locked -- -D warnings` exit 0; `cargo test --workspace --locked` **1 253
+  passed, 0 failed, 8 ignored**; `cargo build --workspace --release --locked`
+  exit 0; `cargo audit` 0 vulnerabilities, `cargo deny check` and `cargo vet
+  --locked` (317 exempted) exit 0; semver baselines v0.10.1 passed in guard.
+- **Audits:** Veyra Proof **ACCEPTED** (exit 0,
+  `.veyra/evidence/20261225T204053Z/`; coverage 84.15 %; a first run rejected
+  by a load-related timeout was rerun cleanly; both retained); Rust Audit gate
+  **PASS** (6 reviewed highs exactly baseline, 0 new/extra/stale,
+  `report/rust-audit-20261225-212249.md`); `cargo-geiger` **INCONCLUSIVE**;
+  deep/supply-chain extra legs **NOT EXECUTED**.
+- **Dependencies/base:** Wolfi base `sha256:0832f444…`; compatible updates
+  applied outside the measured path while the TLS stack (rustls 0.23.46 /
+  aws-lc-rs 1.18.2) and runtime soak crates were kept at tested versions after
+  review; see [evidence/v0106-deps/README.md](evidence/v0106-deps/README.md).
+- **O-01** revalidated on the v0.10.6 candidate on native amd64/arm64
+  (60/60 applies, exit 0); **O-09** 24 h PASS remains attributed to
+  `e316346d…`/archive `7bd6ebd3…` with amd64 scope; historical PASS and FAIL
+  stay separately recorded. No new 24 h soak was required because the measured
+  path is unchanged.
 
 ## What remains unproven
 
-- **No users outside the author.** This is the main reason the project is not
-  declared production ready; the Phase 9 hardening gate is still pending.
-- **HTTP/3 is experimental for production:** browsers and `curl` over h3 are
-  not part of the acceptance journeys, and the QUIC adversarial T19 tests are
-  not executed. It is never enabled implicitly (`quic = true` required).
-- **No Darwin binary is published:** macOS builds from source; only Linux
-  amd64/arm64 artifacts are verified.
-- **Importer compatibility is not equivalence.** Unsupported directives are
-  named as `revisar`/`rechazada`; Envoy is not fully converted, and
-  Caddy/Traefik limits remain in their guides and ADRs.
-- **Performance claims remain scoped:** the published benchmark matrix has
-  measured losses and unmeasured scenarios; nothing here is a capacity
-  guarantee.
-- **The source tarball is not rebuilt in CI as a separate artifact**; its
-  checksum is published and verified, not a reproducibility proof.
-- **geiger is INCONCLUSIVE**, so unsafe-count coverage is a lower bound; the
-  cargo-vet exemptions are not audits.
-- **The fuzz workspace lock** pinned Wasmtime 50.0.1 in the released tag; the
-  2026-12-19 follow-up refreshes `fuzz/Cargo.lock` to Wasmtime 50.0.5 /
-  Cranelift 0.137.5 / Pulley 50.0.5 (and advisory fixes) in the working tree,
-  pending commit. The fuzz crate remains local tooling, not a shipped artifact.
+- **No users outside the author.** The Phase 9 hardening gate is still
+  pending, so v0.10.6 is not declared production ready.
+- **HTTP/3 is experimental for production:** browsers/curl over h3 are not
+  acceptance journeys, T19 QUIC adversarial tests are not executed; it is
+  never enabled implicitly (`quic = true` required).
+- **No Darwin binary is published:** macOS builds from source; Linux
+  amd64/arm64 are the published artifacts.
+- **ACME external staging is NOT EXECUTED** on this candidate (no authorized
+  public name/DNS/CA access); local CA HTTP-01 uses an in-process CA transport
+  test double; historical v0.10.3 staging evidence remains historical.
+- **Importer compatibility is not equivalence.** Envoy is partial
+  (static subset; regex routes/xDS rejected), Caddy/Traefik limits stay in
+  their guides; ingress-nginx is a file importer, not a Kubernetes controller.
+- **Docker Scout is a package-vulnerability gate**, not proof of absence of
+  defects; the base is pinned by digest and must be kept current.
+- **Performance claims remain scoped:** published losses and unmeasured
+  scenarios are not capacity guarantees.
+- **geiger INCONCLUSIVE**, deep/supply-chain NOT EXECUTED; cargo-vet
+  exemptions (317) are not audits; no crates.io publication.
 
-## Release gates that did run
-
-| Gate | Host | Result |
-|---|---|---|
-| `cargo fmt --all -- --check` | macOS workspace | exit 0 |
-| `cargo clippy --workspace --all-targets -- -D warnings` | macOS workspace | exit 0 |
-| `cargo build --workspace --release` | macOS workspace | exit 0 |
-| Release workflow line gates (tests unprivileged + root, deny, vet, semver, pin, notes) | GitHub + native hosts | success |
-| `cargo build --workspace --release` and binary E2E | amd64 + arm64 | success |
-| Veyra `audit . --profile standard` | macOS workspace | ACCEPTED |
-| Rust Audit gate | macOS workspace | PASS |
-| Admin socket ACL E2E | native amd64 + arm64 | success |
-| D-09 bind/listen trace | macOS (earlier debug) + Linux aarch64 `oracle-quasar` and amd64 `netcup-bench` with published binaries | 4 events valid / 0 events five failures; OK on both architectures |
-| Fuzz workspace lock and targets (2026-12-19 follow-up) | macOS workspace | `cargo audit` exit 0; three targets build |
-| Docker Scout both architectures | published candidate index | 0 critical / 0 high / 0 medium / 0 low |
-| Release workflow `50373367466` attempt 1 | native hosts + GitHub | success |
-
-See [KNOWN_GAPS](../KNOWN_GAPS.md) for the full open list and
-[release-0.10.4.md](release-0.10.4.md) for the cut record.
+See [KNOWN_GAPS.md](../KNOWN_GAPS.md) and [release-0.10.6.md](release-0.10.6.md).

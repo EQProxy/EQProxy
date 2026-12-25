@@ -1,7 +1,7 @@
 # EQProxy documentation
 
-**Current release: v0.10.4** (2026-12-18) —
-[release record](release-0.10.4.md) ·
+**Current release: v0.10.6** (2026-12-25) —
+[release record](release-0.10.6.md) ·
 [production verdict](production-verdict.md) ·
 [CHANGELOG](../CHANGELOG.md).
 
@@ -38,6 +38,12 @@ install. The current artifact is the one linked above and in the root
 | [evidence/v0104-diagnostics.md](evidence/v0104-diagnostics.md) | v0.10.4 (D-01…D-10): explain/diff/journeys, error contract, import trace, apply observability, static gate and audits; 2026-12-19 Linux D-09 traces (aarch64 and amd64) |
 | [evidence/v0104-fuzz-lock.md](evidence/v0104-fuzz-lock.md) | v0.10.4 follow-up: fuzz workspace lock refreshed to the Wasmtime 50.0.5 set, effective versions and checks |
 | [evidence/v0105-operate-without-restart.md](evidence/v0105-operate-without-restart.md) | v0.10.5 (O-01…O-10): per-task state, literal apply latency with `--scale` on amd64/arm64, metrics/state continuity, TLS rotation, audit trail, historical 24 h PASS for `b2b4bc8c…`, the FAIL → `no_thp` fix → final 24 h PASS for `e316346d…` (RSS +2.014 %) |
+| [evidence/v0105-input-coverage/README.md](evidence/v0105-input-coverage/README.md) | v0.10.5 input coverage: seven new correction fuzz targets, 30 s campaigns, real Admin/h2/h3/TLS/mTLS/ACME integration and ACME staging NOT EXECUTED |
+| [evidence/v0105-importer-audit/README.md](evidence/v0105-importer-audit/README.md) | v0.10.5 importer alignment: Envoy/Caddy/Traefik/ingress-nginx matrix, real-origin tests and Traefik sticky failover |
+| [evidence/v0105-workspace-versions/README.md](evidence/v0105-workspace-versions/README.md) | v0.10.5 workspace/internal dependency alignment and lockfile-only version diff |
+| [evidence/v0105-release/README.md](evidence/v0105-release/README.md) | v0.10.5 failed publication attempt: Docker Scout 33 HIGH on old Wolfi base, visible GHCR candidates and preserved tag |
+| [evidence/v0106-deps/README.md](evidence/v0106-deps/README.md) | v0.10.6 dependency/base/tool review: applied updates, retained runtime/TLS versions and rationale |
+| [evidence/v0106-release/README.md](evidence/v0106-release/README.md) | v0.10.6 full-image Scout preflight, candidate digests, O-01 revalidation and publication evidence |
 | [evidence/v0104-release/README.md](evidence/v0104-release/README.md) | v0.10.4 release evidence index: publication record, gates, asset hashes and verification |
 | [evidence/v0103-i04-configmap.md](evidence/v0103-i04-configmap.md) | I-04: 192 ConfigMap rows, real body/timeout conversions and Dylint repair |
 | [evidence/v0103-i05-types.md](evidence/v0103-i05-types.md) | I-05: YAML types, string validation and h2/route remanentes |
@@ -58,7 +64,9 @@ Newest first. Each page is kept as published; later releases do not rewrite it.
 
 | Version | Date | Record |
 |---|---|---|
-| **v0.10.4** | 2026-12-18 | [release-0.10.4.md](release-0.10.4.md) — **current** |
+| **v0.10.6** | 2026-12-25 | [release-0.10.6.md](release-0.10.6.md) — **current** |
+| v0.10.5 | 2026-12-25 | [release-0.10.5.md](release-0.10.5.md) — tag exists, publication blocked at Scout (unpublished) |
+| v0.10.4 | 2026-12-18 | [release-0.10.4.md](release-0.10.4.md) |
 | v0.10.3 | 2026-12-15 | [release-0.10.3.md](release-0.10.3.md) |
 | v0.10.2 | 2026-12-06 | [release-0.10.2.md](release-0.10.2.md) |
 | v0.10.1 | 2026-11-28 | [release-0.10.1.md](release-0.10.1.md) |
@@ -70,5 +78,5 @@ Newest first. Each page is kept as published; later releases do not rewrite it.
 | v0.8.5 | 2026-10-31 | [release-0.8.5.md](release-0.8.5.md) |
 
 The short, user-facing notes of the current release are in
-[release-notes/v0.10.4.md](release-notes/v0.10.4.md); the full record is
+[release-notes/v0.10.6.md](release-notes/v0.10.6.md); the full record is
 [CHANGELOG.md](../CHANGELOG.md).

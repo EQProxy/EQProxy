@@ -9,8 +9,8 @@ keep serving cycle, with the measurements that back each claim. It is the
 O-10 guide of Roadmap 0.10.5; every number links to the evidence that produced
 it, and anything not measured is named as such.
 
-Status: guide published 2026-12-19 for the v0.10.5 working tree on `main`
-`b6db468` (changes uncommitted; workspace version still `0.10.4`). It is not a
+Status: guide published 2026-12-19 for the v0.10.5 work and first shipped in
+v0.10.6 (2026-12-25); the workspace is at 0.10.6. It is not a
 production-readiness declaration; see [production-verdict.md](production-verdict.md)
 and [KNOWN_GAPS.md](../KNOWN_GAPS.md).
 
@@ -219,8 +219,8 @@ See §O-03 of [the evidence page](evidence/v0105-operate-without-restart.md#o-03
 - There is no latency-histogram metric family; counter, gauge and labelled
   detail continuity are what O-02 demonstrates.
 - EQProxy remains **not production ready**: no external users yet, the Phase 9
-  hardening gate is pending, and the release status is the published v0.10.4.
+  hardening gate is pending, and the release status is the published v0.10.6.
 
 Evidence index: [v0105-operate-without-restart.md](evidence/v0105-operate-without-restart.md)
 · [v0104-diagnostics.md](evidence/v0104-diagnostics.md)
-· [release-0.10.4.md](release-0.10.4.md) · [SPEC §9](../SPEC.md).
+· [release-0.10.6.md](release-0.10.6.md) · [SPEC §9](../SPEC.md).

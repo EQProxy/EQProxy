@@ -1,9 +1,10 @@
 # Contributing to EQProxy
 
-EQProxy is a reverse proxy and load balancer in Rust. It is pre-1.0: v0.10.4 is
-the current release (2026-12-18); its publication record is in
-[docs/release-0.10.4.md](docs/release-0.10.4.md), and v0.10.3 remains the
-previous published release. Issues and pull requests are
+EQProxy is a reverse proxy and load balancer in Rust. It is pre-1.0: v0.10.6 is
+the current release (2026-12-25); its publication record is in
+[docs/release-0.10.6.md](docs/release-0.10.6.md). v0.10.5 remains a preserved
+unpublished tag (blocked at the Docker Scout gate) and v0.10.4 is the previous
+published release. Issues and pull requests are
 welcome; for a change that touches behaviour, configuration or the wire
 protocol, open an issue first so the scope can be agreed before code is
 written.
@@ -179,7 +180,27 @@ git log origin/main..HEAD --format=%b | grep -iE '^co-authored-by:'
 
 ## Releases
 
-### Latest published release — v0.10.4
+### Latest published release — v0.10.6
+
+`v0.10.6` was published `2026-12-25T22:06:35Z` from the annotated, SSH-signed
+tag `v0.10.6` (object `48f91a621bdb6ff4c0d56a7b2f029238605586df`) over commit
+`02aab23205e2bc2df641edf11575d5e93772974d`. Workflow run
+[51852955552](https://github.com/EQProxy/EQProxy/actions/runs/51852955552)
+completed `success`. The GitHub Release
+[v0.10.6](https://github.com/EQProxy/EQProxy/releases/tag/v0.10.6) — marked
+Latest — carries ten assets: the two Linux binaries, source tarball, four
+CycloneDX SBOMs, two Scout reports and `SHA256SUMS.txt`; the downloaded
+checksums verify 9/9. The image index
+`sha256:b721dab0756c574837b873cc8109546d845c72e89e18bed69502c81927bf1e99`
+is on GHCR and Docker Hub behind `:0.10.6` and `:latest`, with Scout
+0C/0H/0M/0L on both architectures. CI and the full-image Scout preflight
+passed on the same commit before the tag; the tag run rebuilt and re-scanned
+its own images before promotion. Full record and verification:
+[docs/release-0.10.6.md](docs/release-0.10.6.md). The signed `v0.10.5` tag is
+preserved as an unpublished attempt (blocked at Scout); see
+[docs/release-0.10.5.md](docs/release-0.10.5.md).
+
+### Previous published release — v0.10.4
 
 `v0.10.4` was published `2026-12-18T20:39:12Z` from the annotated, SSH-signed
 tag `v0.10.4` over commit `cff9b9acb1eb4abc3dedab55e8b2898dabd82123`. Workflow
@@ -194,7 +215,7 @@ is on GHCR and Docker Hub behind `:0.10.4` and `:latest`, with Scout
 [docs/release-0.10.4.md](docs/release-0.10.4.md). The section below is the
 previous published release, kept as history.
 
-### Previous published release — v0.10.3
+### Earlier published release — v0.10.3
 
 `v0.10.3` was published `2026-12-15T21:36:45Z` from the annotated, SSH-signed
 tag `v0.10.3` over commit `23de6430873681076d413b3099e399b783d3feb4`. Workflow
@@ -281,6 +302,26 @@ classic-token exception is needed.
 To rotate the Docker Hub token, create a new token on the `exyonq` account
 with write access to `exyonq/eqproxy`, update the `DOCKERHUB_TOKEN` secret, and
 re-run the failed tag. Revoke the old token afterwards.
+
+### Pre-tag preflight — required
+
+Before cutting a tag, run the release workflow manually on the candidate commit
+that CI certifies:
+
+```bash
+gh workflow run release.yml --ref main
+gh run watch <run-id> --exit-status
+```
+
+The `workflow_dispatch` path runs the same guard, native Linux builds, full
+multi-arch candidate images, **Docker Scout on each architecture's manifest
+digest**, native image E2E and Admin ACL E2E as a tag run, but only pushes
+commit-scoped candidate tags (`VERSION-candidate-SHA12`), never promotes stable
+tags, creates a Release or mirrors to Docker Hub. Its `scout-reports` artifact
+contains Scout version, build info, raw Markdown/CVEs and a CycloneDX SBOM per
+architecture. Do not sign or push the release tag until that preflight and CI
+are green for the exact commit to tag; a tag run rebuilds, rescans and verifies
+its own digests before promotion.
 
 ### Release notes — short by design
 

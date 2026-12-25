@@ -9,7 +9,7 @@ EQProxy — the reverse proxy and load balancer that imports your HAProxy and ng
 **Six config importers** — HAProxy, nginx, ingress-nginx, Envoy (partial), Caddy
 and Traefik — a 70/70 migration matrix for four **hand-written** translations
 (HAProxy, nginx, ingress-nginx, Envoy) and separate Caddy/Traefik differentials
-· **1024 tests passed, 0 failed** on native Linux amd64 and arm64 · a single
+· **1 253 tests passed, 0 failed** in the v0.10.6 candidate suite · a single
 static Linux binary (musl).
 
 ```bash
@@ -75,13 +75,14 @@ JSON Schema for editor completion; `doctor` and the
 
 ## Status
 
-**v0.10.4 · pre-1.0 · not production-ready.** Published 2026-12-18
-([release record](docs/release-0.10.4.md)): GitHub release
-[v0.10.4](https://github.com/EQProxy/EQProxy/releases/tag/v0.10.4), image index
-`sha256:4d312a57…` on GHCR and Docker Hub behind `:0.10.4` and `:latest`, Scout
+**v0.10.6 · pre-1.0 · not production-ready.** Published 2026-12-25
+([release record](docs/release-0.10.6.md)): GitHub release
+[v0.10.6](https://github.com/EQProxy/EQProxy/releases/tag/v0.10.6), image index
+`sha256:b721dab0…` on GHCR and Docker Hub behind `:0.10.6` and `:latest`, Scout
 0 critical / 0 high / 0 medium / 0 low on both architectures, and ten release
-assets with `SHA256SUMS.txt` verified after download. There are still no users
-outside the author.
+assets with `SHA256SUMS.txt` verified 9/9 after download. v0.10.6 is the first
+stable release carrying the prepared v0.10.5 changes (the v0.10.5 tag remains
+unpublished at the Scout gate). There are still no users outside the author.
 Try it on a staging config and tell me what breaks:
 [KNOWN_GAPS.md](KNOWN_GAPS.md) · [open an issue](https://github.com/EQProxy/EQProxy/issues).
 

@@ -1,5 +1,10 @@
 # v0.10.5 — release record
 
+> **Superseded as a publication:** v0.10.5 was not published; **v0.10.6 is the
+> first stable release carrying the prepared v0.10.5 content** with the fixed
+> Wolfi base and the pre-tag Scout preflight. This record is kept as the
+> history of the blocked attempt. See [release-0.10.6.md](release-0.10.6.md).
+
 Language: **English**.
 
 **What this page answers:** what the 0.10.5 cut carries, which version and

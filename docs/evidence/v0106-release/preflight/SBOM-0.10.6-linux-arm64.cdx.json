@@ -1,0 +1,2856 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.5.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "serialNumber": "urn:uuid:d552d3d6-16ec-433c-af3b-0d2c0c6a0daf",
+  "version": 15,
+  "metadata": {
+    "tools": [
+      {
+        "name": "docker-scout",
+        "version": "1.30.0"
+      }
+    ],
+    "component": {
+      "bom-ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "type": "container",
+      "name": "ghcr.io/eqproxy/eqproxy",
+      "purl": "pkg:oci/eqproxy/eqproxy@sha256:ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548?repository_url=ghcr.io\u0026tag="
+    }
+  },
+  "components": [
+    {
+      "bom-ref": "package-pkg-apk-wolfi-pqc-mldsa-1-r0-os-name-wolfi-os-version-rolling",
+      "type": "application",
+      "supplier": {
+        "name": "wolfi"
+      },
+      "name": "pqc-mldsa",
+      "version": "1-r0",
+      "description": "NIST ML-DSA standardized post-quantum signature scheme metapackage",
+      "licenses": [
+        {
+          "license": {
+            "id": "NIST-PD"
+          }
+        }
+      ],
+      "purl": "pkg:apk/wolfi/pqc-mldsa@1-r0?os_name=wolfi\u0026os_version=rolling",
+      "components": [
+        {
+          "bom-ref": "File---var-lib-db-sbom-PQC-MLDSA-1-r0.spdx.json",
+          "type": "file",
+          "name": "/var/lib/db/sbom/PQC-MLDSA-1-r0.spdx.json"
+        }
+      ]
+    },
+    {
+      "bom-ref": "package-pkg-apk-wolfi-apk-tools-2.14.13-r1-os-name-wolfi-os-version-rolling",
+      "type": "application",
+      "supplier": {
+        "name": "wolfi"
+      },
+      "name": "apk-tools",
+      "version": "2.14.13-r1",
+      "description": "apk-tools (Wolfi package manager)",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-2.0-only"
+          }
+        }
+      ],
+      "purl": "pkg:apk/wolfi/apk-tools@2.14.13-r1?os_name=wolfi\u0026os_version=rolling",
+      "components": [
+        {
+          "bom-ref": "File---usr-lib-libapk.so.2.14.10",
+          "type": "file",
+          "name": "/usr/lib/libapk.so.2.14.10"
+        },
+        {
+          "bom-ref": "File---usr-share-doc-apk-README.md",
+          "type": "file",
+          "name": "/usr/share/doc/apk/README.md"
+        },
+        {
+          "bom-ref": "File---var-lib-db-sbom-apk-tools-2.14.13-r1.spdx.json",
+          "type": "file",
+          "name": "/var/lib/db/sbom/apk-tools-2.14.13-r1.spdx.json"
+        },
+        {
+          "bom-ref": "File---usr-bin-apk",
+          "type": "file",
+          "name": "/usr/bin/apk"
+        }
+      ]
+    },
+    {
+      "bom-ref": "package-pkg-github-chainguard-dev-stereo-b9898dbb7125f3678bc8c6cd9e7a43d9d9d2c518-libxcrypt.yaml",
+      "type": "application",
+      "name": "stereo",
+      "version": "b9898dbb7125f3678bc8c6cd9e7a43d9d9d2c518",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "purl": "pkg:github/chainguard-dev/stereo@b9898dbb7125f3678bc8c6cd9e7a43d9d9d2c518#libxcrypt.yaml",
+      "components": [
+        {
+          "bom-ref": "File---var-lib-db-sbom-libxcrypt-4.5.2-r8.spdx.json",
+          "type": "file",
+          "name": "/var/lib/db/sbom/libxcrypt-4.5.2-r8.spdx.json"
+        }
+      ]
+    },
+    {
+      "bom-ref": "package-pkg-apk-wolfi-libbrotlidec1-1.2.1-r4-os-name-wolfi-os-version-rolling",
+      "type": "application",
+      "supplier": {
+        "name": "wolfi"
+      },
+      "name": "libbrotlidec1",
+      "version": "1.2.1-r4",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "purl": "pkg:apk/wolfi/libbrotlidec1@1.2.1-r4?os_name=wolfi\u0026os_version=rolling",
+      "components": [
+        {
+          "bom-ref": "File---var-lib-db-sbom-libbrotlidec1-1.2.1-r4.spdx.json",
+          "type": "file",
+          "name": "/var/lib/db/sbom/libbrotlidec1-1.2.1-r4.spdx.json"
+        },
+        {
+          "bom-ref": "File---usr-lib-libbrotlidec.so.1.2.1",
+          "type": "file",
+          "name": "/usr/lib/libbrotlidec.so.1.2.1"
+        }
+      ]
+    },
+    {
+      "bom-ref": "package-pkg-apk-wolfi-wolfi-base-1-r8-os-name-wolfi-os-version-rolling",
+      "type": "application",
+      "supplier": {
+        "name": "wolfi"
+      },
+      "name": "wolfi-base",
+      "version": "1-r8",
+      "description": "Wolfi base metapackage",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "purl": "pkg:apk/wolfi/wolfi-base@1-r8?os_name=wolfi\u0026os_version=rolling",
+      "components": [
+        {
+          "bom-ref": "File---var-lib-db-sbom-wolfi-base-1-r8.spdx.json",
+          "type": "file",
+          "name": "/var/lib/db/sbom/wolfi-base-1-r8.spdx.json"
+        }
+      ]
+    },
+    {
+      "bom-ref": "package-pkg-apk-wolfi-wolfi-baselayout-20230201-r31-os-name-wolfi-os-version-rolling",
+      "type": "application",
+      "supplier": {
+        "name": "wolfi"
+      },
+      "name": "wolfi-baselayout",
+      "version": "20230201-r31",
+      "description": "baselayout data for Wolfi",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "purl": "pkg:apk/wolfi/wolfi-baselayout@20230201-r31?os_name=wolfi\u0026os_version=rolling",
+      "components": [
+        {
+          "bom-ref": "File---etc-profile.d-locale.sh",
+          "type": "file",
+          "name": "/etc/profile.d/locale.sh"
+        },
+        {
+          "bom-ref": "File---etc-hosts",
+          "type": "file",
+          "name": "/etc/hosts"
+        },
+        {
+          "bom-ref": "File---etc-passwd",
+          "type": "file",
+          "name": "/etc/passwd"
+        },
+        {
+          "bom-ref": "File---etc-secfixes.d-wolfi",
+          "type": "file",
+          "name": "/etc/secfixes.d/wolfi"
+        },
+        {
+          "bom-ref": "File---etc-shadow",
+          "type": "file",
+          "name": "/etc/shadow"
+        },
+        {
+          "bom-ref": "File---var-lib-db-sbom-wolfi-baselayout-20230201-r31.spdx.json",
+          "type": "file",
+          "name": "/var/lib/db/sbom/wolfi-baselayout-20230201-r31.spdx.json"
+        },
+        {
+          "bom-ref": "File---etc-nsswitch.conf",
+          "type": "file",
+          "name": "/etc/nsswitch.conf"
+        },
+        {
+          "bom-ref": "File---etc-host.conf",
+          "type": "file",
+          "name": "/etc/host.conf"
+        },
+        {
+          "bom-ref": "File---etc-group",
+          "type": "file",
+          "name": "/etc/group"
+        },
+        {
+          "bom-ref": "File---etc-profile",
+          "type": "file",
+          "name": "/etc/profile"
+        },
+        {
+          "bom-ref": "File---etc-protocols",
+          "type": "file",
+          "name": "/etc/protocols"
+        },
+        {
+          "bom-ref": "File---etc-os-release",
+          "type": "file",
+          "name": "/etc/os-release"
+        },
+        {
+          "bom-ref": "File---etc-services",
+          "type": "file",
+          "name": "/etc/services"
+        },
+        {
+          "bom-ref": "File---etc-shells",
+          "type": "file",
+          "name": "/etc/shells"
+        }
+      ]
+    },
+    {
+      "bom-ref": "package-pkg-github-chainguard-dev-stereo-8d9b2f919e5ce0efbb7932e43d96c3cf121fd484-PQC-RFC-10024.yaml",
+      "type": "application",
+      "name": "stereo",
+      "version": "8d9b2f919e5ce0efbb7932e43d96c3cf121fd484",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "purl": "pkg:github/chainguard-dev/stereo@8d9b2f919e5ce0efbb7932e43d96c3cf121fd484#PQC-RFC-10024.yaml",
+      "components": [
+        {
+          "bom-ref": "File---var-lib-db-sbom-PQC-RFC-10024-1-r0.spdx.json",
+          "type": "file",
+          "name": "/var/lib/db/sbom/PQC-RFC-10024-1-r0.spdx.json"
+        }
+      ]
+    },
+    {
+      "bom-ref": "package-pkg-github-chainguard-dev-stereo-94ddcf603fd7e64ca43b69529ff83bbe7393a7c8-wolfi-openssl-cbom.yaml",
+      "type": "application",
+      "name": "stereo",
+      "version": "94ddcf603fd7e64ca43b69529ff83bbe7393a7c8",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "purl": "pkg:github/chainguard-dev/stereo@94ddcf603fd7e64ca43b69529ff83bbe7393a7c8#wolfi-openssl-cbom.yaml",
+      "components": [
+        {
+          "bom-ref": "File---var-lib-db-sbom-wolfi-openssl-cbom-1-r0.spdx.json",
+          "type": "file",
+          "name": "/var/lib/db/sbom/wolfi-openssl-cbom-1-r0.spdx.json"
+        }
+      ]
+    },
+    {
+      "bom-ref": "package-pkg-github-chainguard-dev-stereo-aff16b716f3ab2dc7c7ea882138811528974ba2f-brotli.yaml",
+      "type": "application",
+      "name": "stereo",
+      "version": "aff16b716f3ab2dc7c7ea882138811528974ba2f",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "purl": "pkg:github/chainguard-dev/stereo@aff16b716f3ab2dc7c7ea882138811528974ba2f#brotli.yaml",
+      "components": [
+        {
+          "bom-ref": "File---var-lib-db-sbom-libbrotlicommon1-1.2.1-r4.spdx.json",
+          "type": "file",
+          "name": "/var/lib/db/sbom/libbrotlicommon1-1.2.1-r4.spdx.json"
+        },
+        {
+          "bom-ref": "File---var-lib-db-sbom-libbrotlienc1-1.2.1-r4.spdx.json",
+          "type": "file",
+          "name": "/var/lib/db/sbom/libbrotlienc1-1.2.1-r4.spdx.json"
+        }
+      ]
+    },
+    {
+      "bom-ref": "package-pkg-apk-wolfi-libbrotlienc1-1.2.1-r4-os-name-wolfi-os-version-rolling",
+      "type": "application",
+      "supplier": {
+        "name": "wolfi"
+      },
+      "name": "libbrotlienc1",
+      "version": "1.2.1-r4",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "purl": "pkg:apk/wolfi/libbrotlienc1@1.2.1-r4?os_name=wolfi\u0026os_version=rolling",
+      "components": [
+        {
+          "bom-ref": "File---usr-lib-libbrotlienc.so.1.2.1",
+          "type": "file",
+          "name": "/usr/lib/libbrotlienc.so.1.2.1"
+        }
+      ]
+    },
+    {
+      "bom-ref": "package-pkg-apk-wolfi-openssl-4.0-libcrypto-4.0.5-git20261222-r0-os-name-wolfi-os-version-rolling",
+      "type": "application",
+      "supplier": {
+        "name": "wolfi"
+      },
+      "name": "openssl-4.0-libcrypto",
+      "version": "4.0.5_git20261222-r0",
+      "description": "OpenSSL libcrypto library",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "purl": "pkg:apk/wolfi/openssl-4.0-libcrypto@4.0.5_git20261222-r0?os_name=wolfi\u0026os_version=rolling",
+      "components": [
+        {
+          "bom-ref": "File---var-lib-db-sbom-openssl-4.0-libcrypto-4.0.5_git20261222-r0.spdx.json",
+          "type": "file",
+          "name": "/var/lib/db/sbom/openssl-4.0-libcrypto-4.0.5_git20261222-r0.spdx.json"
+        },
+        {
+          "bom-ref": "File---etc-ssl-ca.cnf",
+          "type": "file",
+          "name": "/etc/ssl/ca.cnf"
+        },
+        {
+          "bom-ref": "File---etc-ssl-openssl.cnf",
+          "type": "file",
+          "name": "/etc/ssl/openssl.cnf"
+        },
+        {
+          "bom-ref": "File---usr-lib-libcrypto.so.4",
+          "type": "file",
+          "name": "/usr/lib/libcrypto.so.4"
+        }
+      ]
+    },
+    {
+      "bom-ref": "package-pkg-github-chainguard-dev-stereo-8d9b2f919e5ce0efbb7932e43d96c3cf121fd484-PQC-MLDSA.yaml",
+      "type": "application",
+      "name": "stereo",
+      "version": "8d9b2f919e5ce0efbb7932e43d96c3cf121fd484",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "purl": "pkg:github/chainguard-dev/stereo@8d9b2f919e5ce0efbb7932e43d96c3cf121fd484#PQC-MLDSA.yaml"
+    },
+    {
+      "bom-ref": "package-pkg-apk-wolfi-libxcrypt-4.5.2-r8-os-name-wolfi-os-version-rolling",
+      "type": "application",
+      "supplier": {
+        "name": "wolfi"
+      },
+      "name": "libxcrypt",
+      "version": "4.5.2-r8",
+      "description": "Modern library for one-way hashing of passwords",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-2.0-or-later"
+          }
+        },
+        {
+          "license": {
+            "id": "LGPL-2.1-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:apk/wolfi/libxcrypt@4.5.2-r8?os_name=wolfi\u0026os_version=rolling",
+      "components": [
+        {
+          "bom-ref": "File---usr-lib-libcrypt.so.1.1.0",
+          "type": "file",
+          "name": "/usr/lib/libcrypt.so.1.1.0"
+        }
+      ]
+    },
+    {
+      "bom-ref": "package-pkg-github-chainguard-dev-stereo-a87f68b1eadbb7b8923802cf3a9f7efd5174d578-openssl-4.0.yaml",
+      "type": "application",
+      "name": "stereo",
+      "version": "a87f68b1eadbb7b8923802cf3a9f7efd5174d578",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "purl": "pkg:github/chainguard-dev/stereo@a87f68b1eadbb7b8923802cf3a9f7efd5174d578#openssl-4.0.yaml",
+      "components": [
+        {
+          "bom-ref": "File---var-lib-db-sbom-openssl-4.0-libssl-4.0.5_git20261222-r0.spdx.json",
+          "type": "file",
+          "name": "/var/lib/db/sbom/openssl-4.0-libssl-4.0.5_git20261222-r0.spdx.json"
+        }
+      ]
+    },
+    {
+      "bom-ref": "package-pkg-github-chainguard-dev-stereo-09f8fa2a6ee89ced3c49f2253fc16ba62cd17fdf-wolfi-base.yaml",
+      "type": "application",
+      "name": "stereo",
+      "version": "09f8fa2a6ee89ced3c49f2253fc16ba62cd17fdf",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "purl": "pkg:github/chainguard-dev/stereo@09f8fa2a6ee89ced3c49f2253fc16ba62cd17fdf#wolfi-base.yaml"
+    },
+    {
+      "bom-ref": "package-pkg-apk-wolfi-brotli-1.2.1-r4-os-name-wolfi-os-version-rolling",
+      "type": "application",
+      "supplier": {
+        "name": "wolfi"
+      },
+      "name": "brotli",
+      "version": "1.2.1-r4",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "purl": "pkg:apk/wolfi/brotli@1.2.1-r4?os_name=wolfi\u0026os_version=rolling",
+      "components": [
+        {
+          "bom-ref": "File---usr-lib-libbrotlicommon.so.1.2.1",
+          "type": "file",
+          "name": "/usr/lib/libbrotlicommon.so.1.2.1"
+        }
+      ]
+    },
+    {
+      "bom-ref": "package-pkg-github-chainguard-dev-stereo-8d9b2f919e5ce0efbb7932e43d96c3cf121fd484-PQC-SLHDSA.yaml",
+      "type": "application",
+      "name": "stereo",
+      "version": "8d9b2f919e5ce0efbb7932e43d96c3cf121fd484",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "purl": "pkg:github/chainguard-dev/stereo@8d9b2f919e5ce0efbb7932e43d96c3cf121fd484#PQC-SLHDSA.yaml",
+      "components": [
+        {
+          "bom-ref": "File---var-lib-db-sbom-PQC-SLHDSA-1-r0.spdx.json",
+          "type": "file",
+          "name": "/var/lib/db/sbom/PQC-SLHDSA-1-r0.spdx.json"
+        }
+      ]
+    },
+    {
+      "bom-ref": "package-pkg-apk-wolfi-openssl-provider-legacy-allowed-4.1.1-r1-os-name-wolfi-os-version-rolling",
+      "type": "application",
+      "supplier": {
+        "name": "wolfi"
+      },
+      "name": "openssl-provider-legacy-allowed",
+      "version": "4.1.1-r1",
+      "description": "Chainguard Legacy Allowed FIPS 140-3 I.G. 2.4.A Provider",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "purl": "pkg:apk/wolfi/openssl-provider-legacy-allowed@4.1.1-r1?os_name=wolfi\u0026os_version=rolling",
+      "components": [
+        {
+          "bom-ref": "File---usr-lib-ossl-modules-4-legacy.so",
+          "type": "file",
+          "name": "/usr/lib/ossl-modules-4/legacy.so"
+        },
+        {
+          "bom-ref": "File---usr-lib-ossl-modules-legacy.so",
+          "type": "file",
+          "name": "/usr/lib/ossl-modules/legacy.so"
+        },
+        {
+          "bom-ref": "File---var-lib-db-sbom-openssl-provider-legacy-allowed-4.1.1-r1.spdx.json",
+          "type": "file",
+          "name": "/var/lib/db/sbom/openssl-provider-legacy-allowed-4.1.1-r1.spdx.json"
+        },
+        {
+          "bom-ref": "File---usr-lib-ossl-modules-3-legacy.so",
+          "type": "file",
+          "name": "/usr/lib/ossl-modules-3/legacy.so"
+        }
+      ]
+    },
+    {
+      "bom-ref": "package-pkg-apk-wolfi-busybox-1.38.0-r4-os-name-wolfi-os-version-rolling",
+      "type": "application",
+      "supplier": {
+        "name": "wolfi"
+      },
+      "name": "busybox",
+      "version": "1.38.0-r4",
+      "description": "swiss-army knife for embedded systems",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-2.0-only"
+          }
+        }
+      ],
+      "purl": "pkg:apk/wolfi/busybox@1.38.0-r4?os_name=wolfi\u0026os_version=rolling",
+      "components": [
+        {
+          "bom-ref": "File---usr-bin-busybox",
+          "type": "file",
+          "name": "/usr/bin/busybox"
+        },
+        {
+          "bom-ref": "File---var-lib-db-sbom-busybox-1.38.0-r4.spdx.json",
+          "type": "file",
+          "name": "/var/lib/db/sbom/busybox-1.38.0-r4.spdx.json"
+        },
+        {
+          "bom-ref": "File---etc-busybox-paths.d-busybox",
+          "type": "file",
+          "name": "/etc/busybox-paths.d/busybox"
+        },
+        {
+          "bom-ref": "File---etc-securetty",
+          "type": "file",
+          "name": "/etc/securetty"
+        }
+      ]
+    },
+    {
+      "bom-ref": "package-pkg-apk-wolfi-libcrypt1-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "type": "application",
+      "supplier": {
+        "name": "wolfi"
+      },
+      "name": "libcrypt1-2.44",
+      "version": "2.44-r39",
+      "description": "Password hashing library included with glibc",
+      "licenses": [
+        {
+          "license": {
+            "id": "LGPL-2.1-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:apk/wolfi/libcrypt1-2.44@2.44-r39?os_name=wolfi\u0026os_version=rolling",
+      "components": [
+        {
+          "bom-ref": "File---var-lib-db-sbom-libcrypt1-2.44-2.44-r39.spdx.json",
+          "type": "file",
+          "name": "/var/lib/db/sbom/libcrypt1-2.44-2.44-r39.spdx.json"
+        }
+      ]
+    },
+    {
+      "bom-ref": "package-pkg-apk-wolfi-pqc-rfc-10024-1-r0-os-name-wolfi-os-version-rolling",
+      "type": "application",
+      "supplier": {
+        "name": "wolfi"
+      },
+      "name": "pqc-rfc-10024",
+      "version": "1-r0",
+      "description": "IETF RFC for hybrid key agreement in TLS 1.3 metapackage",
+      "licenses": [
+        {
+          "license": {
+            "id": "LicenseRef-scancode-ietf"
+          }
+        }
+      ],
+      "purl": "pkg:apk/wolfi/pqc-rfc-10024@1-r0?os_name=wolfi\u0026os_version=rolling"
+    },
+    {
+      "bom-ref": "package-pkg-github-chainguard-dev-stereo-ed415005c84750f03c4a9252137813734a224ae7-wolfi-baselayout.yaml",
+      "type": "application",
+      "name": "stereo",
+      "version": "ed415005c84750f03c4a9252137813734a224ae7",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "purl": "pkg:github/chainguard-dev/stereo@ed415005c84750f03c4a9252137813734a224ae7#wolfi-baselayout.yaml"
+    },
+    {
+      "bom-ref": "package-pkg-apk-wolfi-openssl-4.0-libssl-4.0.5-git20261222-r0-os-name-wolfi-os-version-rolling",
+      "type": "application",
+      "supplier": {
+        "name": "wolfi"
+      },
+      "name": "openssl-4.0-libssl",
+      "version": "4.0.5_git20261222-r0",
+      "description": "OpenSSL libssl library",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "purl": "pkg:apk/wolfi/openssl-4.0-libssl@4.0.5_git20261222-r0?os_name=wolfi\u0026os_version=rolling",
+      "components": [
+        {
+          "bom-ref": "File---usr-lib-libssl.so.4",
+          "type": "file",
+          "name": "/usr/lib/libssl.so.4"
+        }
+      ]
+    },
+    {
+      "bom-ref": "package-pkg-github-chainguard-dev-stereo-6c098409be1a22f2a39908d5e2252683bda5dca3-ca-certificates.yaml",
+      "type": "application",
+      "name": "stereo",
+      "version": "6c098409be1a22f2a39908d5e2252683bda5dca3",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "purl": "pkg:github/chainguard-dev/stereo@6c098409be1a22f2a39908d5e2252683bda5dca3#ca-certificates.yaml",
+      "components": [
+        {
+          "bom-ref": "File---var-lib-db-sbom-ca-certificates-bundle-20261118-r0.spdx.json",
+          "type": "file",
+          "name": "/var/lib/db/sbom/ca-certificates-bundle-20261118-r0.spdx.json"
+        }
+      ]
+    },
+    {
+      "bom-ref": "package-pkg-apk-wolfi-zlib-1.4-r1-os-name-wolfi-os-version-rolling",
+      "type": "application",
+      "supplier": {
+        "name": "wolfi"
+      },
+      "name": "zlib",
+      "version": "1.4-r1",
+      "description": "a library implementing the zlib compression algorithms",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        },
+        {
+          "license": {
+            "id": "MPL-2.0"
+          }
+        }
+      ],
+      "purl": "pkg:apk/wolfi/zlib@1.4-r1?os_name=wolfi\u0026os_version=rolling",
+      "components": [
+        {
+          "bom-ref": "File---var-lib-db-sbom-zlib-1.4-r1.spdx.json",
+          "type": "file",
+          "name": "/var/lib/db/sbom/zlib-1.4-r1.spdx.json"
+        },
+        {
+          "bom-ref": "File---usr-lib-libz.so.1.4",
+          "type": "file",
+          "name": "/usr/lib/libz.so.1.4"
+        }
+      ]
+    },
+    {
+      "bom-ref": "package-pkg-github-chainguard-dev-stereo-984595522611d79e6a17f017b8179f031c3871c0-wolfi-keys.yaml",
+      "type": "application",
+      "name": "stereo",
+      "version": "984595522611d79e6a17f017b8179f031c3871c0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "purl": "pkg:github/chainguard-dev/stereo@984595522611d79e6a17f017b8179f031c3871c0#wolfi-keys.yaml",
+      "components": [
+        {
+          "bom-ref": "File---var-lib-db-sbom-wolfi-keys-1-r15.spdx.json",
+          "type": "file",
+          "name": "/var/lib/db/sbom/wolfi-keys-1-r15.spdx.json"
+        }
+      ]
+    },
+    {
+      "bom-ref": "package-pkg-apk-wolfi-openssl-4.0-4.0.5-git20261222-r0-os-name-wolfi-os-version-rolling",
+      "type": "application",
+      "supplier": {
+        "name": "wolfi"
+      },
+      "name": "openssl-4.0",
+      "version": "4.0.5_git20261222-r0",
+      "description": "OpenSSL libcrypto library",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "purl": "pkg:apk/wolfi/openssl-4.0@4.0.5_git20261222-r0?os_name=wolfi\u0026os_version=rolling"
+    },
+    {
+      "bom-ref": "package-pkg-apk-wolfi-wolfi-keys-1-r15-os-name-wolfi-os-version-rolling",
+      "type": "application",
+      "supplier": {
+        "name": "wolfi"
+      },
+      "name": "wolfi-keys",
+      "version": "1-r15",
+      "description": "Wolfi signing keyring",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "purl": "pkg:apk/wolfi/wolfi-keys@1-r15?os_name=wolfi\u0026os_version=rolling",
+      "components": [
+        {
+          "bom-ref": "File---usr-share-apk-keys-aarch64-wolfi-signing.rsa.pub",
+          "type": "file",
+          "name": "/usr/share/apk/keys/aarch64/wolfi-signing.rsa.pub"
+        },
+        {
+          "bom-ref": "File---usr-share-apk-keys-x86_64-wolfi-signing.rsa.pub",
+          "type": "file",
+          "name": "/usr/share/apk/keys/x86_64/wolfi-signing.rsa.pub"
+        },
+        {
+          "bom-ref": "File---etc-apk-keys-wolfi-signing.rsa.pub",
+          "type": "file",
+          "name": "/etc/apk/keys/wolfi-signing.rsa.pub"
+        }
+      ]
+    },
+    {
+      "bom-ref": "package-pkg-apk-wolfi-ld-linux-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "type": "application",
+      "supplier": {
+        "name": "wolfi"
+      },
+      "name": "ld-linux-2.44",
+      "version": "2.44-r39",
+      "description": "the GLIBC ELF interpreter",
+      "licenses": [
+        {
+          "license": {
+            "id": "LGPL-2.1-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:apk/wolfi/ld-linux-2.44@2.44-r39?os_name=wolfi\u0026os_version=rolling",
+      "components": [
+        {
+          "bom-ref": "File---etc-ld.so.conf.d-libc.conf",
+          "type": "file",
+          "name": "/etc/ld.so.conf.d/libc.conf"
+        },
+        {
+          "bom-ref": "File---usr-lib-ld-linux-aarch64.so.1",
+          "type": "file",
+          "name": "/usr/lib/ld-linux-aarch64.so.1"
+        },
+        {
+          "bom-ref": "File---var-lib-db-sbom-ld-linux-2.44-2.44-r39.spdx.json",
+          "type": "file",
+          "name": "/var/lib/db/sbom/ld-linux-2.44-2.44-r39.spdx.json"
+        },
+        {
+          "bom-ref": "File---etc-ld.so.conf",
+          "type": "file",
+          "name": "/etc/ld.so.conf"
+        }
+      ]
+    },
+    {
+      "bom-ref": "package-pkg-apk-wolfi-pqc-slhdsa-1-r0-os-name-wolfi-os-version-rolling",
+      "type": "application",
+      "supplier": {
+        "name": "wolfi"
+      },
+      "name": "pqc-slhdsa",
+      "version": "1-r0",
+      "description": "NIST SLH-DSA standardized post-quantum signature scheme metapackage",
+      "licenses": [
+        {
+          "license": {
+            "id": "NIST-PD"
+          }
+        }
+      ],
+      "purl": "pkg:apk/wolfi/pqc-slhdsa@1-r0?os_name=wolfi\u0026os_version=rolling"
+    },
+    {
+      "bom-ref": "package-pkg-github-chainguard-dev-stereo-7f6a0a356489be5fecae127fb70986716e90b6fe-openssl-provider-legacy-allowed.yaml",
+      "type": "application",
+      "name": "stereo",
+      "version": "7f6a0a356489be5fecae127fb70986716e90b6fe",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "purl": "pkg:github/chainguard-dev/stereo@7f6a0a356489be5fecae127fb70986716e90b6fe#openssl-provider-legacy-allowed.yaml"
+    },
+    {
+      "bom-ref": "package-pkg-apk-wolfi-libgcc-16.2.0-r5-os-name-wolfi-os-version-rolling",
+      "type": "application",
+      "supplier": {
+        "name": "wolfi"
+      },
+      "name": "libgcc",
+      "version": "16.2.0-r5",
+      "description": "GCC runtime library",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later WITH GCC-exception-3.1"
+          }
+        }
+      ],
+      "purl": "pkg:apk/wolfi/libgcc@16.2.0-r5?os_name=wolfi\u0026os_version=rolling"
+    },
+    {
+      "bom-ref": "package-pkg-apk-wolfi-wolfi-openssl-cbom-1-r0-os-name-wolfi-os-version-rolling",
+      "type": "application",
+      "supplier": {
+        "name": "wolfi"
+      },
+      "name": "wolfi-openssl-cbom",
+      "version": "1-r0",
+      "description": "Wolfi CBOM placeholder",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "purl": "pkg:apk/wolfi/wolfi-openssl-cbom@1-r0?os_name=wolfi\u0026os_version=rolling"
+    },
+    {
+      "bom-ref": "package-pkg-github-chainguard-dev-stereo-5a1b25ef74fadbbf030c4a4ea9cd2a5c23105fba-glibc-2.44.yaml",
+      "type": "application",
+      "name": "stereo",
+      "version": "5a1b25ef74fadbbf030c4a4ea9cd2a5c23105fba",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "purl": "pkg:github/chainguard-dev/stereo@5a1b25ef74fadbbf030c4a4ea9cd2a5c23105fba#glibc-2.44.yaml",
+      "components": [
+        {
+          "bom-ref": "File---var-lib-db-sbom-glibc-2.44-2.44-r39.spdx.json",
+          "type": "file",
+          "name": "/var/lib/db/sbom/glibc-2.44-2.44-r39.spdx.json"
+        },
+        {
+          "bom-ref": "File---var-lib-db-sbom-glibc-2.44-locale-posix-2.44-r39.spdx.json",
+          "type": "file",
+          "name": "/var/lib/db/sbom/glibc-2.44-locale-posix-2.44-r39.spdx.json"
+        }
+      ]
+    },
+    {
+      "bom-ref": "package-pkg-apk-wolfi-ca-certificates-bundle-20261118-r0-os-name-wolfi-os-version-rolling",
+      "type": "application",
+      "supplier": {
+        "name": "wolfi"
+      },
+      "name": "ca-certificates-bundle",
+      "version": "20261118-r0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        },
+        {
+          "license": {
+            "id": "MPL-2.0"
+          }
+        }
+      ],
+      "purl": "pkg:apk/wolfi/ca-certificates-bundle@20261118-r0?os_name=wolfi\u0026os_version=rolling",
+      "components": [
+        {
+          "bom-ref": "File---etc-ssl-certs-ca-certificates.crt",
+          "type": "file",
+          "name": "/etc/ssl/certs/ca-certificates.crt"
+        }
+      ]
+    },
+    {
+      "bom-ref": "package-pkg-github-chainguard-dev-stereo-192945801d77f27cb12ab935859bbc68ec51d19c-busybox.yaml",
+      "type": "application",
+      "name": "stereo",
+      "version": "192945801d77f27cb12ab935859bbc68ec51d19c",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "purl": "pkg:github/chainguard-dev/stereo@192945801d77f27cb12ab935859bbc68ec51d19c#busybox.yaml"
+    },
+    {
+      "bom-ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "type": "application",
+      "supplier": {
+        "name": "wolfi"
+      },
+      "name": "glibc-2.44",
+      "version": "2.44-r39",
+      "description": "the GNU C library",
+      "licenses": [
+        {
+          "license": {
+            "id": "LGPL-2.1-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:apk/wolfi/glibc-2.44@2.44-r39?os_name=wolfi\u0026os_version=rolling",
+      "components": [
+        {
+          "bom-ref": "File---usr-lib-locale-C.utf8-LC_TIME",
+          "type": "file",
+          "name": "/usr/lib/locale/C.utf8/LC_TIME"
+        },
+        {
+          "bom-ref": "File---etc-apk-commit_hooks.d-ldconfig-commit.sh",
+          "type": "file",
+          "name": "/etc/apk/commit_hooks.d/ldconfig-commit.sh"
+        },
+        {
+          "bom-ref": "File---usr-lib-libnss_compat.so.2",
+          "type": "file",
+          "name": "/usr/lib/libnss_compat.so.2"
+        },
+        {
+          "bom-ref": "File---usr-lib-locale-C.utf8-LC_IDENTIFICATION",
+          "type": "file",
+          "name": "/usr/lib/locale/C.utf8/LC_IDENTIFICATION"
+        },
+        {
+          "bom-ref": "File---usr-lib-libc_malloc_debug.so.0",
+          "type": "file",
+          "name": "/usr/lib/libc_malloc_debug.so.0"
+        },
+        {
+          "bom-ref": "File---usr-lib-locale-C.utf8-LC_MESSAGES-SYS_LC_MESSAGES",
+          "type": "file",
+          "name": "/usr/lib/locale/C.utf8/LC_MESSAGES/SYS_LC_MESSAGES"
+        },
+        {
+          "bom-ref": "File---usr-lib-libmvec.so.1",
+          "type": "file",
+          "name": "/usr/lib/libmvec.so.1"
+        },
+        {
+          "bom-ref": "File---usr-lib-libmemusage.so",
+          "type": "file",
+          "name": "/usr/lib/libmemusage.so"
+        },
+        {
+          "bom-ref": "File---usr-lib-librt.so.1",
+          "type": "file",
+          "name": "/usr/lib/librt.so.1"
+        },
+        {
+          "bom-ref": "File---usr-lib-locale-C.utf8-LC_MEASUREMENT",
+          "type": "file",
+          "name": "/usr/lib/locale/C.utf8/LC_MEASUREMENT"
+        },
+        {
+          "bom-ref": "File---usr-lib-libc.so.6",
+          "type": "file",
+          "name": "/usr/lib/libc.so.6"
+        },
+        {
+          "bom-ref": "File---usr-lib-locale-C.utf8-LC_CTYPE",
+          "type": "file",
+          "name": "/usr/lib/locale/C.utf8/LC_CTYPE"
+        },
+        {
+          "bom-ref": "File---usr-lib-locale-C.utf8-LC_COLLATE",
+          "type": "file",
+          "name": "/usr/lib/locale/C.utf8/LC_COLLATE"
+        },
+        {
+          "bom-ref": "File---usr-lib-locale-C.utf8-LC_NAME",
+          "type": "file",
+          "name": "/usr/lib/locale/C.utf8/LC_NAME"
+        },
+        {
+          "bom-ref": "File---usr-lib-locale-C.utf8-LC_ADDRESS",
+          "type": "file",
+          "name": "/usr/lib/locale/C.utf8/LC_ADDRESS"
+        },
+        {
+          "bom-ref": "File---usr-lib-libresolv.so.2",
+          "type": "file",
+          "name": "/usr/lib/libresolv.so.2"
+        },
+        {
+          "bom-ref": "File---usr-lib-locale-C.utf8-LC_MONETARY",
+          "type": "file",
+          "name": "/usr/lib/locale/C.utf8/LC_MONETARY"
+        },
+        {
+          "bom-ref": "File---usr-lib-libnss_files.so.2",
+          "type": "file",
+          "name": "/usr/lib/libnss_files.so.2"
+        },
+        {
+          "bom-ref": "File---usr-lib-libpthread.so.0",
+          "type": "file",
+          "name": "/usr/lib/libpthread.so.0"
+        },
+        {
+          "bom-ref": "File---usr-lib-libthread_db.so.1",
+          "type": "file",
+          "name": "/usr/lib/libthread_db.so.1"
+        },
+        {
+          "bom-ref": "File---usr-lib-libdl.so.2",
+          "type": "file",
+          "name": "/usr/lib/libdl.so.2"
+        },
+        {
+          "bom-ref": "File---usr-lib-libm.so.6",
+          "type": "file",
+          "name": "/usr/lib/libm.so.6"
+        },
+        {
+          "bom-ref": "File---usr-lib-locale-C.utf8-LC_NUMERIC",
+          "type": "file",
+          "name": "/usr/lib/locale/C.utf8/LC_NUMERIC"
+        },
+        {
+          "bom-ref": "File---usr-lib-libutil.so.1",
+          "type": "file",
+          "name": "/usr/lib/libutil.so.1"
+        },
+        {
+          "bom-ref": "File---usr-lib-libBrokenLocale.so.1",
+          "type": "file",
+          "name": "/usr/lib/libBrokenLocale.so.1"
+        },
+        {
+          "bom-ref": "File---usr-lib-libnsl.so.1",
+          "type": "file",
+          "name": "/usr/lib/libnsl.so.1"
+        },
+        {
+          "bom-ref": "File---usr-lib-locale-C.utf8-LC_TELEPHONE",
+          "type": "file",
+          "name": "/usr/lib/locale/C.utf8/LC_TELEPHONE"
+        },
+        {
+          "bom-ref": "File---usr-lib-libanl.so.1",
+          "type": "file",
+          "name": "/usr/lib/libanl.so.1"
+        },
+        {
+          "bom-ref": "File---usr-lib-libnss_dns.so.2",
+          "type": "file",
+          "name": "/usr/lib/libnss_dns.so.2"
+        },
+        {
+          "bom-ref": "File---etc-rpc",
+          "type": "file",
+          "name": "/etc/rpc"
+        },
+        {
+          "bom-ref": "File---usr-bin-ldconfig",
+          "type": "file",
+          "name": "/usr/bin/ldconfig"
+        },
+        {
+          "bom-ref": "File---usr-lib-locale-C.utf8-LC_PAPER",
+          "type": "file",
+          "name": "/usr/lib/locale/C.utf8/LC_PAPER"
+        }
+      ]
+    },
+    {
+      "bom-ref": "package-pkg-github-chainguard-dev-stereo-7d2ac5521a1c2a30dc523a2fc71ae445d69f1f8c-zlib.yaml",
+      "type": "application",
+      "name": "stereo",
+      "version": "7d2ac5521a1c2a30dc523a2fc71ae445d69f1f8c",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "purl": "pkg:github/chainguard-dev/stereo@7d2ac5521a1c2a30dc523a2fc71ae445d69f1f8c#zlib.yaml"
+    },
+    {
+      "bom-ref": "package-pkg-github-chainguard-dev-stereo-8d9b2f919e5ce0efbb7932e43d96c3cf121fd484-PQC-MLKEM.yaml",
+      "type": "application",
+      "name": "stereo",
+      "version": "8d9b2f919e5ce0efbb7932e43d96c3cf121fd484",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "purl": "pkg:github/chainguard-dev/stereo@8d9b2f919e5ce0efbb7932e43d96c3cf121fd484#PQC-MLKEM.yaml",
+      "components": [
+        {
+          "bom-ref": "File---var-lib-db-sbom-PQC-MLKEM-1-r0.spdx.json",
+          "type": "file",
+          "name": "/var/lib/db/sbom/PQC-MLKEM-1-r0.spdx.json"
+        }
+      ]
+    },
+    {
+      "bom-ref": "package-pkg-github-chainguard-dev-stereo-d8c1739b8ac0376433f810660cfe5c19987e66d2-apk-tools.yaml",
+      "type": "application",
+      "name": "stereo",
+      "version": "d8c1739b8ac0376433f810660cfe5c19987e66d2",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "purl": "pkg:github/chainguard-dev/stereo@d8c1739b8ac0376433f810660cfe5c19987e66d2#apk-tools.yaml"
+    },
+    {
+      "bom-ref": "package-pkg-apk-wolfi-glibc-2.44-locale-posix-2.44-r39-os-name-wolfi-os-version-rolling",
+      "type": "application",
+      "supplier": {
+        "name": "wolfi"
+      },
+      "name": "glibc-2.44-locale-posix",
+      "version": "2.44-r39",
+      "description": "POSIX locale data for glibc",
+      "licenses": [
+        {
+          "license": {
+            "id": "LGPL-2.1-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:apk/wolfi/glibc-2.44-locale-posix@2.44-r39?os_name=wolfi\u0026os_version=rolling"
+    },
+    {
+      "bom-ref": "package-pkg-apk-wolfi-pqc-mlkem-1-r0-os-name-wolfi-os-version-rolling",
+      "type": "application",
+      "supplier": {
+        "name": "wolfi"
+      },
+      "name": "pqc-mlkem",
+      "version": "1-r0",
+      "description": "NIST ML-KEM standardized post-quantum key exchange mechanism metapackage",
+      "licenses": [
+        {
+          "license": {
+            "id": "NIST-PD"
+          }
+        }
+      ],
+      "purl": "pkg:apk/wolfi/pqc-mlkem@1-r0?os_name=wolfi\u0026os_version=rolling"
+    },
+    {
+      "bom-ref": "package-pkg-apk-wolfi-ca-certificates-20261118-r0-os-name-wolfi-os-version-rolling",
+      "type": "application",
+      "supplier": {
+        "name": "wolfi"
+      },
+      "name": "ca-certificates",
+      "version": "20261118-r0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        },
+        {
+          "license": {
+            "id": "MPL-2.0"
+          }
+        }
+      ],
+      "purl": "pkg:apk/wolfi/ca-certificates@20261118-r0?os_name=wolfi\u0026os_version=rolling"
+    },
+    {
+      "bom-ref": "package-pkg-apk-wolfi-libbrotlicommon1-1.2.1-r4-os-name-wolfi-os-version-rolling",
+      "type": "application",
+      "supplier": {
+        "name": "wolfi"
+      },
+      "name": "libbrotlicommon1",
+      "version": "1.2.1-r4",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "purl": "pkg:apk/wolfi/libbrotlicommon1@1.2.1-r4?os_name=wolfi\u0026os_version=rolling"
+    },
+    {
+      "bom-ref": "package-pkg-apk-wolfi-gcc-16.2.0-r5-os-name-wolfi-os-version-rolling",
+      "type": "application",
+      "supplier": {
+        "name": "wolfi"
+      },
+      "name": "gcc",
+      "version": "16.2.0-r5",
+      "description": "GCC runtime library",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later WITH GCC-exception-3.1"
+          }
+        }
+      ],
+      "purl": "pkg:apk/wolfi/gcc@16.2.0-r5?os_name=wolfi\u0026os_version=rolling",
+      "components": [
+        {
+          "bom-ref": "File---usr-lib-apk-db-installed",
+          "type": "file",
+          "name": "/usr/lib/apk/db/installed"
+        },
+        {
+          "bom-ref": "File---usr-lib-libgcc_s.so.1",
+          "type": "file",
+          "name": "/usr/lib/libgcc_s.so.1"
+        },
+        {
+          "bom-ref": "File---usr-lib-libgcc_s_asneeded.so",
+          "type": "file",
+          "name": "/usr/lib/libgcc_s_asneeded.so"
+        },
+        {
+          "bom-ref": "File---var-lib-db-sbom-libgcc-16.2.0-r5.spdx.json",
+          "type": "file",
+          "name": "/var/lib/db/sbom/libgcc-16.2.0-r5.spdx.json"
+        }
+      ]
+    },
+    {
+      "bom-ref": "package-pkg-github-chainguard-dev-stereo-80acf1077f43d24ba99bb8e06a972aa6a9d2d5ed-gcc.yaml",
+      "type": "application",
+      "name": "stereo",
+      "version": "80acf1077f43d24ba99bb8e06a972aa6a9d2d5ed",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "purl": "pkg:github/chainguard-dev/stereo@80acf1077f43d24ba99bb8e06a972aa6a9d2d5ed#gcc.yaml"
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-apk-wolfi-apk-tools-2.14.13-r1-os-name-wolfi-os-version-rolling"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-apk-tools-2.14.13-r1-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-apk-db-installed"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-apk-tools-2.14.13-r1-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-apk-tools-2.14.13-r1.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-apk-tools-2.14.13-r1-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-bin-apk"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-apk-tools-2.14.13-r1-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libapk.so.2.14.10"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-apk-tools-2.14.13-r1-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-share-doc-apk-README.md"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-apk-tools-2.14.13-r1-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-apk-tools-2.14.13-r1.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-apk-wolfi-brotli-1.2.1-r4-os-name-wolfi-os-version-rolling"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-brotli-1.2.1-r4-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-apk-db-installed"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-brotli-1.2.1-r4-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libbrotlicommon.so.1.2.1"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-brotli-1.2.1-r4-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libbrotlidec.so.1.2.1"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-brotli-1.2.1-r4-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libbrotlienc.so.1.2.1"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-brotli-1.2.1-r4-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-libbrotlicommon1-1.2.1-r4.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-brotli-1.2.1-r4-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-libbrotlidec1-1.2.1-r4.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-brotli-1.2.1-r4-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-libbrotlienc1-1.2.1-r4.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-apk-wolfi-busybox-1.38.0-r4-os-name-wolfi-os-version-rolling"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-busybox-1.38.0-r4-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-apk-db-installed"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-busybox-1.38.0-r4-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-busybox-1.38.0-r4.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-busybox-1.38.0-r4-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---etc-busybox-paths.d-busybox"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-busybox-1.38.0-r4-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---etc-securetty"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-busybox-1.38.0-r4-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-bin-busybox"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-busybox-1.38.0-r4-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-busybox-1.38.0-r4.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-apk-wolfi-ca-certificates-bundle-20261118-r0-os-name-wolfi-os-version-rolling"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-ca-certificates-bundle-20261118-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-apk-db-installed"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-ca-certificates-bundle-20261118-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-ca-certificates-bundle-20261118-r0.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-ca-certificates-bundle-20261118-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---etc-ssl-certs-ca-certificates.crt"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-ca-certificates-bundle-20261118-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-ca-certificates-bundle-20261118-r0.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-apk-wolfi-ca-certificates-20261118-r0-os-name-wolfi-os-version-rolling"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-ca-certificates-20261118-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-apk-db-installed"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-ca-certificates-20261118-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---etc-ssl-certs-ca-certificates.crt"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-ca-certificates-20261118-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-ca-certificates-bundle-20261118-r0.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-apk-wolfi-gcc-16.2.0-r5-os-name-wolfi-os-version-rolling"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-gcc-16.2.0-r5-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-apk-db-installed"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-gcc-16.2.0-r5-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libgcc_s.so.1"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-gcc-16.2.0-r5-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libgcc_s_asneeded.so"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-gcc-16.2.0-r5-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-libgcc-16.2.0-r5.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-apk-wolfi-glibc-2.44-locale-posix-2.44-r39-os-name-wolfi-os-version-rolling"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-locale-posix-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-apk-db-installed"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-locale-posix-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-glibc-2.44-locale-posix-2.44-r39.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-locale-posix-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-locale-C.utf8-LC_ADDRESS"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-locale-posix-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-locale-C.utf8-LC_COLLATE"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-locale-posix-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-locale-C.utf8-LC_CTYPE"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-locale-posix-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-locale-C.utf8-LC_IDENTIFICATION"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-locale-posix-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-locale-C.utf8-LC_MEASUREMENT"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-locale-posix-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-locale-C.utf8-LC_MESSAGES-SYS_LC_MESSAGES"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-locale-posix-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-locale-C.utf8-LC_MONETARY"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-locale-posix-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-locale-C.utf8-LC_NAME"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-locale-posix-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-locale-C.utf8-LC_NUMERIC"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-locale-posix-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-locale-C.utf8-LC_PAPER"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-locale-posix-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-locale-C.utf8-LC_TELEPHONE"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-locale-posix-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-locale-C.utf8-LC_TIME"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-locale-posix-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-glibc-2.44-locale-posix-2.44-r39.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-apk-db-installed"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-glibc-2.44-2.44-r39.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---etc-apk-commit_hooks.d-ldconfig-commit.sh"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---etc-ld.so.conf"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---etc-ld.so.conf.d-libc.conf"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---etc-rpc"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-bin-ldconfig"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-ld-linux-aarch64.so.1"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libBrokenLocale.so.1"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libanl.so.1"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libc.so.6"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libc_malloc_debug.so.0"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libdl.so.2"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libm.so.6"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libmemusage.so"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libmvec.so.1"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libnsl.so.1"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libnss_compat.so.2"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libnss_dns.so.2"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libnss_files.so.2"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libpthread.so.0"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libresolv.so.2"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-librt.so.1"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libthread_db.so.1"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libutil.so.1"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-locale-C.utf8-LC_ADDRESS"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-locale-C.utf8-LC_COLLATE"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-locale-C.utf8-LC_CTYPE"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-locale-C.utf8-LC_IDENTIFICATION"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-locale-C.utf8-LC_MEASUREMENT"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-locale-C.utf8-LC_MESSAGES-SYS_LC_MESSAGES"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-locale-C.utf8-LC_MONETARY"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-locale-C.utf8-LC_NAME"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-locale-C.utf8-LC_NUMERIC"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-locale-C.utf8-LC_PAPER"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-locale-C.utf8-LC_TELEPHONE"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-locale-C.utf8-LC_TIME"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-glibc-2.44-2.44-r39.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-glibc-2.44-locale-posix-2.44-r39.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-ld-linux-2.44-2.44-r39.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-glibc-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-libcrypt1-2.44-2.44-r39.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-apk-wolfi-ld-linux-2.44-2.44-r39-os-name-wolfi-os-version-rolling"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-ld-linux-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-apk-db-installed"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-ld-linux-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-ld-linux-2.44-2.44-r39.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-ld-linux-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---etc-ld.so.conf"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-ld-linux-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---etc-ld.so.conf.d-libc.conf"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-ld-linux-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-ld-linux-aarch64.so.1"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-ld-linux-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-ld-linux-2.44-2.44-r39.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-apk-wolfi-libbrotlicommon1-1.2.1-r4-os-name-wolfi-os-version-rolling"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-libbrotlicommon1-1.2.1-r4-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-apk-db-installed"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-libbrotlicommon1-1.2.1-r4-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-libbrotlicommon1-1.2.1-r4.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-libbrotlicommon1-1.2.1-r4-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libbrotlicommon.so.1.2.1"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-libbrotlicommon1-1.2.1-r4-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-libbrotlicommon1-1.2.1-r4.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-apk-wolfi-libbrotlidec1-1.2.1-r4-os-name-wolfi-os-version-rolling"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-libbrotlidec1-1.2.1-r4-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-apk-db-installed"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-libbrotlidec1-1.2.1-r4-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-libbrotlidec1-1.2.1-r4.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-libbrotlidec1-1.2.1-r4-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libbrotlidec.so.1.2.1"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-libbrotlidec1-1.2.1-r4-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-libbrotlidec1-1.2.1-r4.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-apk-wolfi-libbrotlienc1-1.2.1-r4-os-name-wolfi-os-version-rolling"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-libbrotlienc1-1.2.1-r4-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-apk-db-installed"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-libbrotlienc1-1.2.1-r4-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-libbrotlienc1-1.2.1-r4.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-libbrotlienc1-1.2.1-r4-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libbrotlienc.so.1.2.1"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-libbrotlienc1-1.2.1-r4-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-libbrotlienc1-1.2.1-r4.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-apk-wolfi-libcrypt1-2.44-2.44-r39-os-name-wolfi-os-version-rolling"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-libcrypt1-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-apk-db-installed"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-libcrypt1-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-libcrypt1-2.44-2.44-r39.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-libcrypt1-2.44-2.44-r39-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-libcrypt1-2.44-2.44-r39.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-apk-wolfi-libgcc-16.2.0-r5-os-name-wolfi-os-version-rolling"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-libgcc-16.2.0-r5-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-apk-db-installed"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-libgcc-16.2.0-r5-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-libgcc-16.2.0-r5.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-libgcc-16.2.0-r5-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libgcc_s.so.1"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-libgcc-16.2.0-r5-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libgcc_s_asneeded.so"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-libgcc-16.2.0-r5-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-libgcc-16.2.0-r5.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-apk-wolfi-libxcrypt-4.5.2-r8-os-name-wolfi-os-version-rolling"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-libxcrypt-4.5.2-r8-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-apk-db-installed"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-libxcrypt-4.5.2-r8-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-libxcrypt-4.5.2-r8.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-libxcrypt-4.5.2-r8-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libcrypt.so.1.1.0"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-libxcrypt-4.5.2-r8-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-libxcrypt-4.5.2-r8.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-apk-wolfi-openssl-4.0-libcrypto-4.0.5-git20261222-r0-os-name-wolfi-os-version-rolling"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-openssl-4.0-libcrypto-4.0.5-git20261222-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-apk-db-installed"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-openssl-4.0-libcrypto-4.0.5-git20261222-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-openssl-4.0-libcrypto-4.0.5_git20261222-r0.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-openssl-4.0-libcrypto-4.0.5-git20261222-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---etc-ssl-ca.cnf"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-openssl-4.0-libcrypto-4.0.5-git20261222-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---etc-ssl-openssl.cnf"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-openssl-4.0-libcrypto-4.0.5-git20261222-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libcrypto.so.4"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-openssl-4.0-libcrypto-4.0.5-git20261222-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-openssl-4.0-libcrypto-4.0.5_git20261222-r0.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-apk-wolfi-openssl-4.0-libssl-4.0.5-git20261222-r0-os-name-wolfi-os-version-rolling"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-openssl-4.0-libssl-4.0.5-git20261222-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-apk-db-installed"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-openssl-4.0-libssl-4.0.5-git20261222-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-openssl-4.0-libssl-4.0.5_git20261222-r0.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-openssl-4.0-libssl-4.0.5-git20261222-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libssl.so.4"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-openssl-4.0-libssl-4.0.5-git20261222-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-openssl-4.0-libssl-4.0.5_git20261222-r0.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-apk-wolfi-openssl-4.0-4.0.5-git20261222-r0-os-name-wolfi-os-version-rolling"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-openssl-4.0-4.0.5-git20261222-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-apk-db-installed"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-openssl-4.0-4.0.5-git20261222-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---etc-ssl-ca.cnf"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-openssl-4.0-4.0.5-git20261222-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---etc-ssl-openssl.cnf"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-openssl-4.0-4.0.5-git20261222-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libcrypto.so.4"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-openssl-4.0-4.0.5-git20261222-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libssl.so.4"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-openssl-4.0-4.0.5-git20261222-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-openssl-4.0-libcrypto-4.0.5_git20261222-r0.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-openssl-4.0-4.0.5-git20261222-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-openssl-4.0-libssl-4.0.5_git20261222-r0.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-apk-wolfi-openssl-provider-legacy-allowed-4.1.1-r1-os-name-wolfi-os-version-rolling"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-openssl-provider-legacy-allowed-4.1.1-r1-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-apk-db-installed"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-openssl-provider-legacy-allowed-4.1.1-r1-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-openssl-provider-legacy-allowed-4.1.1-r1.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-openssl-provider-legacy-allowed-4.1.1-r1-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-ossl-modules-3-legacy.so"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-openssl-provider-legacy-allowed-4.1.1-r1-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-ossl-modules-4-legacy.so"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-openssl-provider-legacy-allowed-4.1.1-r1-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-ossl-modules-legacy.so"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-openssl-provider-legacy-allowed-4.1.1-r1-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-openssl-provider-legacy-allowed-4.1.1-r1.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-apk-wolfi-pqc-mldsa-1-r0-os-name-wolfi-os-version-rolling"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-pqc-mldsa-1-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-apk-db-installed"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-pqc-mldsa-1-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-PQC-MLDSA-1-r0.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-pqc-mldsa-1-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-PQC-MLDSA-1-r0.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-apk-wolfi-pqc-mlkem-1-r0-os-name-wolfi-os-version-rolling"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-pqc-mlkem-1-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-apk-db-installed"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-pqc-mlkem-1-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-PQC-MLKEM-1-r0.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-pqc-mlkem-1-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-PQC-MLKEM-1-r0.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-apk-wolfi-pqc-rfc-10024-1-r0-os-name-wolfi-os-version-rolling"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-pqc-rfc-10024-1-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-apk-db-installed"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-pqc-rfc-10024-1-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-PQC-RFC-10024-1-r0.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-pqc-rfc-10024-1-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-PQC-RFC-10024-1-r0.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-apk-wolfi-pqc-slhdsa-1-r0-os-name-wolfi-os-version-rolling"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-pqc-slhdsa-1-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-apk-db-installed"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-pqc-slhdsa-1-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-PQC-SLHDSA-1-r0.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-pqc-slhdsa-1-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-PQC-SLHDSA-1-r0.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-apk-wolfi-wolfi-base-1-r8-os-name-wolfi-os-version-rolling"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-wolfi-base-1-r8-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-apk-db-installed"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-wolfi-base-1-r8-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-wolfi-base-1-r8.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-wolfi-base-1-r8-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-wolfi-base-1-r8.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-apk-wolfi-wolfi-baselayout-20230201-r31-os-name-wolfi-os-version-rolling"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-wolfi-baselayout-20230201-r31-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-apk-db-installed"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-wolfi-baselayout-20230201-r31-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-wolfi-baselayout-20230201-r31.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-wolfi-baselayout-20230201-r31-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---etc-group"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-wolfi-baselayout-20230201-r31-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---etc-host.conf"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-wolfi-baselayout-20230201-r31-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---etc-hosts"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-wolfi-baselayout-20230201-r31-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---etc-nsswitch.conf"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-wolfi-baselayout-20230201-r31-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---etc-os-release"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-wolfi-baselayout-20230201-r31-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---etc-passwd"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-wolfi-baselayout-20230201-r31-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---etc-profile"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-wolfi-baselayout-20230201-r31-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---etc-profile.d-locale.sh"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-wolfi-baselayout-20230201-r31-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---etc-protocols"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-wolfi-baselayout-20230201-r31-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---etc-secfixes.d-wolfi"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-wolfi-baselayout-20230201-r31-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---etc-services"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-wolfi-baselayout-20230201-r31-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---etc-shadow"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-wolfi-baselayout-20230201-r31-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---etc-shells"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-wolfi-baselayout-20230201-r31-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-wolfi-baselayout-20230201-r31.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-apk-wolfi-wolfi-keys-1-r15-os-name-wolfi-os-version-rolling"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-wolfi-keys-1-r15-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-apk-db-installed"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-wolfi-keys-1-r15-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-wolfi-keys-1-r15.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-wolfi-keys-1-r15-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---etc-apk-keys-wolfi-signing.rsa.pub"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-wolfi-keys-1-r15-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-share-apk-keys-aarch64-wolfi-signing.rsa.pub"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-wolfi-keys-1-r15-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-share-apk-keys-x86_64-wolfi-signing.rsa.pub"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-wolfi-keys-1-r15-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-wolfi-keys-1-r15.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-apk-wolfi-wolfi-openssl-cbom-1-r0-os-name-wolfi-os-version-rolling"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-wolfi-openssl-cbom-1-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-apk-db-installed"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-wolfi-openssl-cbom-1-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-wolfi-openssl-cbom-1-r0.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-wolfi-openssl-cbom-1-r0-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-wolfi-openssl-cbom-1-r0.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-apk-wolfi-zlib-1.4-r1-os-name-wolfi-os-version-rolling"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-zlib-1.4-r1-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-apk-db-installed"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-zlib-1.4-r1-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-zlib-1.4-r1.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-zlib-1.4-r1-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---usr-lib-libz.so.1.4"
+      ]
+    },
+    {
+      "ref": "package-pkg-apk-wolfi-zlib-1.4-r1-os-name-wolfi-os-version-rolling",
+      "dependsOn": [
+        "File---var-lib-db-sbom-zlib-1.4-r1.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-github-chainguard-dev-stereo-09f8fa2a6ee89ced3c49f2253fc16ba62cd17fdf-wolfi-base.yaml"
+      ]
+    },
+    {
+      "ref": "package-pkg-github-chainguard-dev-stereo-09f8fa2a6ee89ced3c49f2253fc16ba62cd17fdf-wolfi-base.yaml",
+      "dependsOn": [
+        "File---var-lib-db-sbom-wolfi-base-1-r8.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-github-chainguard-dev-stereo-192945801d77f27cb12ab935859bbc68ec51d19c-busybox.yaml"
+      ]
+    },
+    {
+      "ref": "package-pkg-github-chainguard-dev-stereo-192945801d77f27cb12ab935859bbc68ec51d19c-busybox.yaml",
+      "dependsOn": [
+        "File---var-lib-db-sbom-busybox-1.38.0-r4.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-github-chainguard-dev-stereo-5a1b25ef74fadbbf030c4a4ea9cd2a5c23105fba-glibc-2.44.yaml"
+      ]
+    },
+    {
+      "ref": "package-pkg-github-chainguard-dev-stereo-5a1b25ef74fadbbf030c4a4ea9cd2a5c23105fba-glibc-2.44.yaml",
+      "dependsOn": [
+        "File---var-lib-db-sbom-glibc-2.44-2.44-r39.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-github-chainguard-dev-stereo-5a1b25ef74fadbbf030c4a4ea9cd2a5c23105fba-glibc-2.44.yaml",
+      "dependsOn": [
+        "File---var-lib-db-sbom-glibc-2.44-locale-posix-2.44-r39.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-github-chainguard-dev-stereo-5a1b25ef74fadbbf030c4a4ea9cd2a5c23105fba-glibc-2.44.yaml",
+      "dependsOn": [
+        "File---var-lib-db-sbom-ld-linux-2.44-2.44-r39.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-github-chainguard-dev-stereo-5a1b25ef74fadbbf030c4a4ea9cd2a5c23105fba-glibc-2.44.yaml",
+      "dependsOn": [
+        "File---var-lib-db-sbom-libcrypt1-2.44-2.44-r39.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-github-chainguard-dev-stereo-6c098409be1a22f2a39908d5e2252683bda5dca3-ca-certificates.yaml"
+      ]
+    },
+    {
+      "ref": "package-pkg-github-chainguard-dev-stereo-6c098409be1a22f2a39908d5e2252683bda5dca3-ca-certificates.yaml",
+      "dependsOn": [
+        "File---var-lib-db-sbom-ca-certificates-bundle-20261118-r0.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-github-chainguard-dev-stereo-7d2ac5521a1c2a30dc523a2fc71ae445d69f1f8c-zlib.yaml"
+      ]
+    },
+    {
+      "ref": "package-pkg-github-chainguard-dev-stereo-7d2ac5521a1c2a30dc523a2fc71ae445d69f1f8c-zlib.yaml",
+      "dependsOn": [
+        "File---var-lib-db-sbom-zlib-1.4-r1.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-github-chainguard-dev-stereo-7f6a0a356489be5fecae127fb70986716e90b6fe-openssl-provider-legacy-allowed.yaml"
+      ]
+    },
+    {
+      "ref": "package-pkg-github-chainguard-dev-stereo-7f6a0a356489be5fecae127fb70986716e90b6fe-openssl-provider-legacy-allowed.yaml",
+      "dependsOn": [
+        "File---var-lib-db-sbom-openssl-provider-legacy-allowed-4.1.1-r1.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-github-chainguard-dev-stereo-80acf1077f43d24ba99bb8e06a972aa6a9d2d5ed-gcc.yaml"
+      ]
+    },
+    {
+      "ref": "package-pkg-github-chainguard-dev-stereo-80acf1077f43d24ba99bb8e06a972aa6a9d2d5ed-gcc.yaml",
+      "dependsOn": [
+        "File---var-lib-db-sbom-libgcc-16.2.0-r5.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-github-chainguard-dev-stereo-8d9b2f919e5ce0efbb7932e43d96c3cf121fd484-PQC-MLDSA.yaml"
+      ]
+    },
+    {
+      "ref": "package-pkg-github-chainguard-dev-stereo-8d9b2f919e5ce0efbb7932e43d96c3cf121fd484-PQC-MLDSA.yaml",
+      "dependsOn": [
+        "File---var-lib-db-sbom-PQC-MLDSA-1-r0.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-github-chainguard-dev-stereo-8d9b2f919e5ce0efbb7932e43d96c3cf121fd484-PQC-MLKEM.yaml"
+      ]
+    },
+    {
+      "ref": "package-pkg-github-chainguard-dev-stereo-8d9b2f919e5ce0efbb7932e43d96c3cf121fd484-PQC-MLKEM.yaml",
+      "dependsOn": [
+        "File---var-lib-db-sbom-PQC-MLKEM-1-r0.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-github-chainguard-dev-stereo-8d9b2f919e5ce0efbb7932e43d96c3cf121fd484-PQC-RFC-10024.yaml"
+      ]
+    },
+    {
+      "ref": "package-pkg-github-chainguard-dev-stereo-8d9b2f919e5ce0efbb7932e43d96c3cf121fd484-PQC-RFC-10024.yaml",
+      "dependsOn": [
+        "File---var-lib-db-sbom-PQC-RFC-10024-1-r0.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-github-chainguard-dev-stereo-8d9b2f919e5ce0efbb7932e43d96c3cf121fd484-PQC-SLHDSA.yaml"
+      ]
+    },
+    {
+      "ref": "package-pkg-github-chainguard-dev-stereo-8d9b2f919e5ce0efbb7932e43d96c3cf121fd484-PQC-SLHDSA.yaml",
+      "dependsOn": [
+        "File---var-lib-db-sbom-PQC-SLHDSA-1-r0.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-github-chainguard-dev-stereo-94ddcf603fd7e64ca43b69529ff83bbe7393a7c8-wolfi-openssl-cbom.yaml"
+      ]
+    },
+    {
+      "ref": "package-pkg-github-chainguard-dev-stereo-94ddcf603fd7e64ca43b69529ff83bbe7393a7c8-wolfi-openssl-cbom.yaml",
+      "dependsOn": [
+        "File---var-lib-db-sbom-wolfi-openssl-cbom-1-r0.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-github-chainguard-dev-stereo-984595522611d79e6a17f017b8179f031c3871c0-wolfi-keys.yaml"
+      ]
+    },
+    {
+      "ref": "package-pkg-github-chainguard-dev-stereo-984595522611d79e6a17f017b8179f031c3871c0-wolfi-keys.yaml",
+      "dependsOn": [
+        "File---var-lib-db-sbom-wolfi-keys-1-r15.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-github-chainguard-dev-stereo-a87f68b1eadbb7b8923802cf3a9f7efd5174d578-openssl-4.0.yaml"
+      ]
+    },
+    {
+      "ref": "package-pkg-github-chainguard-dev-stereo-a87f68b1eadbb7b8923802cf3a9f7efd5174d578-openssl-4.0.yaml",
+      "dependsOn": [
+        "File---var-lib-db-sbom-openssl-4.0-libcrypto-4.0.5_git20261222-r0.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-github-chainguard-dev-stereo-a87f68b1eadbb7b8923802cf3a9f7efd5174d578-openssl-4.0.yaml",
+      "dependsOn": [
+        "File---var-lib-db-sbom-openssl-4.0-libssl-4.0.5_git20261222-r0.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-github-chainguard-dev-stereo-aff16b716f3ab2dc7c7ea882138811528974ba2f-brotli.yaml"
+      ]
+    },
+    {
+      "ref": "package-pkg-github-chainguard-dev-stereo-aff16b716f3ab2dc7c7ea882138811528974ba2f-brotli.yaml",
+      "dependsOn": [
+        "File---var-lib-db-sbom-libbrotlicommon1-1.2.1-r4.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-github-chainguard-dev-stereo-aff16b716f3ab2dc7c7ea882138811528974ba2f-brotli.yaml",
+      "dependsOn": [
+        "File---var-lib-db-sbom-libbrotlidec1-1.2.1-r4.spdx.json"
+      ]
+    },
+    {
+      "ref": "package-pkg-github-chainguard-dev-stereo-aff16b716f3ab2dc7c7ea882138811528974ba2f-brotli.yaml",
+      "dependsOn": [
+        "File---var-lib-db-sbom-libbrotlienc1-1.2.1-r4.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-github-chainguard-dev-stereo-b9898dbb7125f3678bc8c6cd9e7a43d9d9d2c518-libxcrypt.yaml"
+      ]
+    },
+    {
+      "ref": "package-pkg-github-chainguard-dev-stereo-b9898dbb7125f3678bc8c6cd9e7a43d9d9d2c518-libxcrypt.yaml",
+      "dependsOn": [
+        "File---var-lib-db-sbom-libxcrypt-4.5.2-r8.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-github-chainguard-dev-stereo-d8c1739b8ac0376433f810660cfe5c19987e66d2-apk-tools.yaml"
+      ]
+    },
+    {
+      "ref": "package-pkg-github-chainguard-dev-stereo-d8c1739b8ac0376433f810660cfe5c19987e66d2-apk-tools.yaml",
+      "dependsOn": [
+        "File---var-lib-db-sbom-apk-tools-2.14.13-r1.spdx.json"
+      ]
+    },
+    {
+      "ref": "pkg-oci-eqproxy-eqproxy-sha256-ac2519fbe5feb1f82917ce9960dba99ad1ffeab325fde99b37f249033c631548-repository-url-ghcr.io-tag-",
+      "dependsOn": [
+        "package-pkg-github-chainguard-dev-stereo-ed415005c84750f03c4a9252137813734a224ae7-wolfi-baselayout.yaml"
+      ]
+    },
+    {
+      "ref": "package-pkg-github-chainguard-dev-stereo-ed415005c84750f03c4a9252137813734a224ae7-wolfi-baselayout.yaml",
+      "dependsOn": [
+        "File---var-lib-db-sbom-wolfi-baselayout-20230201-r31.spdx.json"
+      ]
+    }
+  ]
+}

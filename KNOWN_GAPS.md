@@ -2,12 +2,14 @@
 
 Language: **English**.
 
-**What this page answers:** what the v0.10.4 release does not do, or does not
+**What this page answers:** what the v0.10.6 release does not do, or does not
 prove yet, so a trial on a staging config starts from an honest list. It is not
 a roadmap; the reasons and the rejected alternatives are in the linked ADRs.
-Last reviewed 2026-12-18 for the v0.10.4 tree
-([release record](docs/release-0.10.4.md)); `v0.10.3` was cut from `23de643`,
-`v0.10.2` from `3fc17b5`, `v0.10.1` from `2ba60d6` and `v0.10.0` from `bdf88bb`.
+Last reviewed 2026-12-25 for the v0.10.6 tree
+([release record](docs/release-0.10.6.md)); `v0.10.5` is a preserved tag whose
+publication was blocked at the Scout gate (see its record), `v0.10.4` was cut
+from `cff9b9a`, `v0.10.3` from `23de643`, `v0.10.2` from `3fc17b5`, `v0.10.1`
+from `2ba60d6` and `v0.10.0` from `bdf88bb`.
 
 ## Out of scope by decision
 
@@ -87,9 +89,9 @@ Last reviewed 2026-12-18 for the v0.10.4 tree
 - **A request field value that is not UTF-8 is a `400`**
   (EXT-M-05): the rule engine stores text and the forwarded bytes must match
   the decision. Upstream response bytes keep their exact bytes.
-- **No users outside the author yet.** v0.10.4 is not declared production
+- **No users outside the author yet.** v0.10.6 is not declared production
   ready; the Phase 9 gate is pending.
-- **The v0.10.4 release is Linux-only:** no Darwin binary is published, so macOS
+- **The v0.10.6 release is Linux-only:** no Darwin binary is published, so macOS
   users build from source. The macOS binaries verified locally during
   preparation were never shipped.
 

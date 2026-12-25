@@ -17,7 +17,7 @@ including the exact commands, raw files and the checks that remain pending.
 > architectures (new native binaries `0e19aee2…` amd64 and `d00b7d51…`
 > arm64); raw JSON is in [`v0105-o01/candidate-final-netcup-amd64.json`](v0105-o01/candidate-final-netcup-amd64.json)
 > and [`v0105-o01/candidate-final-oracle-arm64.json`](v0105-o01/candidate-final-oracle-arm64.json).
-> The publication attempt is recorded in [`../release-0.10.5.md`](../release-0.10.5.md): the tag was pushed but the release workflow failed at the Docker Scout gate on the old pinned Wolfi base, so **v0.10.5 is not published**; see also [`v0105-release/README.md`](v0105-release/README.md).
+> The v0.10.5 tag was pushed but its release workflow failed at the Docker Scout gate on the old pinned Wolfi base, so **v0.10.5 is not published**. The prepared changes were first published as **v0.10.6** ([release record](../release-0.10.6.md)); the blocked attempt is recorded in [`release-0.10.5.md`](../release-0.10.5.md) and [`v0105-release/README.md`](v0105-release/README.md).
 
 - Base commit: `b6db4682804a094d2c14848efc98b876232c3a11`.
 - Current final source archive (after the O-09-RSS `no_thp` fix, 2026-12-23):

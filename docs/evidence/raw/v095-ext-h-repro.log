@@ -1,0 +1,90 @@
+[cert] /Volumes/Lexar/Cursor/EQProxy/.repro-ext-h/run/certs/cert.pem (SAN DNS:localhost only), CA /Volumes/Lexar/Cursor/EQProxy/.repro-ext-h/run/certs/ca.pem
+
+==============================================================================
+EXT-H-01 cache + compression
+==============================================================================
+first : 'HTTP/1.1 200 OK'
+        x-cache='MISS' content-encoding='gzip' transfer-encoding='chunked'
+        gzip decoded, matches origin: True
+second: 'HTTP/1.1 200 OK'
+        x-cache='HIT' content-encoding='gzip' content-length='2048'
+        body starts b'The quick brown fox jumps over t' (2048 bytes)
+        gzip decode of the HIT body: FAILED: BadGzipFile: Not a gzipped file (b'Th')
+origin hits: 1 (must stay 1 for a HIT)
+VERDICT H-01: REPRODUCED
+
+==============================================================================
+EXT-H-02 gRPC bypasses plugin and max_body_bytes
+==============================================================================
+listener with plugin,   grpc 5 B   -> HTTP 418 body=b'reached-h2-backend'
+listener with plugin,   h1   5 B   -> HTTP 403 body=b''
+listener with max_body, grpc 5005 B-> HTTP 418 body=b'reached-h2-backend'
+listener with max_body, h1   5005 B-> HTTP 413 body=b''
+418 is the marker backend's answer: the request crossed the gate.
+VERDICT H-02: REPRODUCED
+
+==============================================================================
+EXT-H-03 PROXY protocol after TLS to backend
+==============================================================================
+[tls:h03] first decrypted bytes: b'PROXY TCP4 127.0.0.1 127.0.0.1 58393 58390\r\n'
+TLS records captured: 1
+  decrypted payload: b'PROXY TCP4 127.0.0.1 127.0.0.1 58393 58390\r\n'
+TLS errors: []
+the backend completed TLS first and then received 'PROXY ...' as TLS application data, not before the ClientHello
+VERDICT H-03: REPRODUCED
+
+==============================================================================
+EXT-H-04 nginx https proxy_pass imported as plaintext
+==============================================================================
+import exit: 0
+import: /Volumes/Lexar/Cursor/EQProxy/.repro-ext-h/run/h04/nginx.conf (nginx) → /Volumes/Lexar/Cursor/EQProxy/.repro-ext-h/run/h04/out.toml: 3 converted, 2 with notes, 0 rejected
+
+--- generated TOML ---
+# Generado por `eqproxy config import`.
+# Revise el informe de conversión antes de usarlo en producción.
+schema_version = 1
+
+[backend.backend_backend_internal_8443]
+server = "backend.internal:8443"
+
+[listener.web_app_example]
+listen = "0.0.0.0:8080"
+mode = "http"
+backend = "backend_backend_internal_8443"
+
+[[listener.web_app_example.rules]]
+name = "server app.example location /"
+use_backend = "backend_backend_internal_8443"
+path_prefix = "/"
+
+backend TLS block present: False
+report backend row: | `backend_backend_internal_8443` | backend.internal:8443 (1) | roundrobin | — | none | no |
+VERDICT H-04: REPRODUCED
+
+==============================================================================
+EXT-H-05 backend TLS verifies the IP, not the configured hostname
+==============================================================================
+[tls:h05] handshake/read error: SSLError: [SSL: SSLV3_ALERT_BAD_CERTIFICATE] sslv3 alert bad certificate (_ssl.c:1129)
+[tls:h05] first decrypted bytes: b'GET /obj HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: gzip'
+server = "localhost:58395", no server_name -> HTTP/1.1 502 bad gateway
+  proxy log TLS error: ['ERROR [web] failed TLS handshake to [::1]:58395 (peer 127.0.0.1:58400): invalid peer certificate: certificate not valid for name "::1"; certificate is only valid for DnsName("localhost")']
+control with server_name = "localhost"            -> HTTP/1.1 200 OK
+  control log TLS error: []
+VERDICT H-05: REPRODUCED
+
+==============================================================================
+EXT-H-06 maxconn is global, not per listener
+==============================================================================
+listener B with nothing held          -> HTTP/1.1 200 OK
+listener A holds one idle connection  -> <connection closed with no response>
+listener B after A's connection closed-> HTTP/1.1 200 OK
+origin hits: 2
+VERDICT H-06: REPRODUCED
+
+=== SUMMARY ===
+h01: REPRODUCED
+h02: REPRODUCED
+h03: REPRODUCED
+h04: REPRODUCED
+h05: REPRODUCED
+h06: REPRODUCED

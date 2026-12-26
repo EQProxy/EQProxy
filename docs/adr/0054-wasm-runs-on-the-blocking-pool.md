@@ -3,7 +3,7 @@
 Language: **English**.
 
 - State: **Accepted** (2026-11-28). Supersedes the execution-model half of
-  [ADR-0031](0031-wasm-plugin-abi.md) §4; the ABI, the budgets, the imports
+  [ADR-0031](0031-wasm-plugin-host.md) §4; the ABI, the budgets, the imports
   and the failure policy stay exactly as decided there.
 - Date: 2026-11-28
 - Related: EXT-M-06 (external audit of 2026-11-10), `P1-7`, ADR-0031,

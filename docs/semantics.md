@@ -1,14 +1,15 @@
 # Semantics, limits and what EQProxy does NOT do
 
-**Status:** public behaviour reference. Last reviewed against v0.9.5 on
-2026-11-11; the v0.10.x changes — SNI/`Host` agreement, hop-by-hop
-sanitisation, the stream and rate-limit ceilings and the cache entry budget —
-are recorded in the [v0.10.1 release record](release-0.10.1.md) and the ADRs it
-cites. Every claim on
-this page comes from [SPEC.md](../SPEC.md), an accepted ADR or a repository
-test; when a figure is a design target rather than a measurement, the page says
-so. It does not announce compatibility: the SPEC sentence still stands —
-*compatibility not announced until demonstrated*.
+**Status:** public behaviour reference. Last reviewed against v0.10.6 on
+2026-12-26; the v0.10.x changes — SNI/`Host` agreement, hop-by-hop
+sanitisation, the stream and rate-limit ceilings, the cache entry budget,
+Caddy/Traefik/ingress-nginx import and ACME, the diagnostic commands and
+error contract, and operation without restart — are recorded in their release
+records and the ADRs they cite. Every claim on this page comes from
+[SPEC.md](../SPEC.md), an accepted ADR or a repository test; when a figure is
+a design target rather than a measurement, the page says so. It does not
+announce compatibility: the SPEC sentence still stands — *compatibility not
+announced until demonstrated*.
 
 The goal is for every feature to answer three questions explicitly: **what
 semantics it preserves**, **what limits it applies** and **what it does not
@@ -317,27 +318,29 @@ nor validation changes
 ## 14. WASM plugins
 
 - **Semantics.** Opt-in **request** filter per HTTP listener; one module per
-  listener, executed inline in the dataplane worker for every request. It
-  exports `memory`, `eqproxy_alloc` and `eqproxy_on_request`; it may import only
-  `eqproxy.set_request_header` and `eqproxy.remove_request_header`. It can add,
-  replace or remove request headers or reject with 400..599; framing/connection
-  headers are reserved. `on_error = "closed"` answers 503 on trap/timeout;
-  `"open"` forwards unchanged.
+  listener, executed on Tokio's blocking pool (`spawn_blocking`) and awaited
+  before the request proceeds, so a slow guest does not block the async
+  worker (ADR-0054). It exports `memory`, `eqproxy_alloc` and
+  `eqproxy_on_request`; it may import only `eqproxy.set_request_header` and
+  `eqproxy.remove_request_header`. It can add, replace or remove request
+  headers or reject with 400..599; framing/connection headers are reserved.
+  `on_error = "closed"` answers 503 on trap/timeout; `"open"` forwards
+  unchanged.
 - **Limits.** 10 M fuel instructions by default, 50 ms deadline, 16 MiB memory
   cap and a per-call mutation budget; a fresh store per request (no state). No
   WASI, network or filesystem: any other import rejects the configuration at
   load time.
 - **What it does NOT do.** There are no response filters, body access,
-  background tasks or extensions that block the worker. WASM is not presented
-  as perfect isolation (ADR-0031).
+  persistent guest state or background tasks; WASM is not presented as
+  perfect isolation (ADR-0031, ADR-0054).
 
 ## 15. Configuration import
 
 - **Semantics.** `eqproxy config import` converts a subset of HAProxy, nginx,
-  ingress-nginx and Envoy to `eqproxy.toml` and emits a per-directive report:
-  equivalent, review or gap with a cause. It never silently discards a
-  directive; a clean conversion does not promise functional migration
-  equivalence.
+  ingress-nginx, Envoy, Caddy and Traefik to `eqproxy.toml` and emits a
+  per-directive report: equivalent, review or gap with a cause. It never
+  silently discards a directive; a clean conversion does not promise
+  functional migration equivalence.
 - **Limits.** The report classifies every directive in the corpus. NGINX
   snippets in ingress-nginx annotations are rejected with their real source
   line and a redacted fragment, and the affected host is fail-closed with a

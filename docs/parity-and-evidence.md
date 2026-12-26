@@ -221,9 +221,12 @@ the published image re-pulled and replayed
 administration guarantees: the route×role authorization matrix with the
 dataplane serving when the admin task dies, a backend applied under traffic
 in under a second, and the metrics budget refusing what exceeds it.
-The latest 24-hour soak is the v0.9.2 HTTP/1.1 run **PASS** (2026-11-05:
-86 400 s, 17 280 000 requests, 0 errors, steady RSS 25.96 MiB / peak 27.02
-MiB, 138 FDs, clean shutdown;
+The latest 24-hour soak is the v0.10.5 O-09 run **PASS** for the final tree
+(`e316346d…`, 2026-12-23/24: 86 400.066 s, 1 440 samples, 288/288 applies,
+432 001 requests, 0 errors, RSS +2.014%;
+[evidence](evidence/v0105-operate-without-restart.md)). The previous v0.9.2
+HTTP/1.1 run was also **PASS** (2026-11-05: 86 400 s, 17 280 000 requests,
+0 errors, steady RSS 25.96 MiB / peak 27.02 MiB, 138 FDs, clean shutdown;
 [evidence](evidence/v092-soak-24h/README.md)). The v0.9.2 static-Envoy
 three-product benchmark (2026-11-05: S-H1-01/02/03, 48 raw files, checksums
 48/48; only S-H1-02 passes the predeclared calibration gate, where EQProxy is

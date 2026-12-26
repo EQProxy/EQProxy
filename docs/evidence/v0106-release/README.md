@@ -6,7 +6,7 @@ Language: **English**.
 preflight executed before the tag on both Linux architectures, the failed
 v0.10.5 background, the dependency review pointer, and the final O-01
 re-measurement. Publication details are in the
-[v0.10.6 release record](../release-0.10.6.md).
+[v0.10.6 release record](../../release-0.10.6.md).
 
 ## Candidate frozen before the tag
 

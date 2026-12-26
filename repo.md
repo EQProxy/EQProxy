@@ -5,22 +5,24 @@ Language: **English**.
 Minimal-observability TCP/HTTP reverse proxy, written in safe Rust
 (`#![forbid(unsafe_code)]`).
 
-## Status — v0.10.4 «diagnóstico de decisiones y errores accionables»
+## Status — v0.10.6
 
-Current version: **v0.10.4** (2026-12-18), published from signed tag
-`v0.10.4` over commit `cff9b9a`; release run
-[50373367466](https://github.com/EQProxy/EQProxy/actions/runs/50373367466)
-attempt 1 green, image index `sha256:4d312a57…` on GHCR and Docker Hub behind
-`:0.10.4` and `:latest`, Scout **0C 0H 0M 0L** on both architectures, ten
+Current version: **v0.10.6** (2026-12-25), published from signed tag
+`v0.10.6` over commit `02aab23`; release run
+[51852955552](https://github.com/EQProxy/EQProxy/actions/runs/51852955552)
+attempt 1 green, image index `sha256:b721dab0…` on GHCR and Docker Hub behind
+`:0.10.6` and `:latest`, Scout **0C 0H 0M 0L** on both architectures, ten
 assets and `SHA256SUMS.txt` 9/9 verified
-([release record](docs/release-0.10.4.md)). The cut adds `config explain`,
-`config diff --journey` and `config import --explain`, the error contract with
-`archivo:línea:columna`, versioned JSON output, observable apply failures for
-the admin API, the static gate before listener sockets and the Wasmtime 50.0.5
-security update in the root lockfile. It is compiled natively per architecture
-(amd64 on `netcup-bench`, arm64 on `oracle-quasar`, no QEMU). It follows
-v0.10.3 (ingress-nginx migration and ACME), v0.10.2 (Caddy and Traefik
-importers and hybrid TLS), v0.10.1, v0.10.0, v0.9.5 and v0.9.4.
+([release record](docs/release-0.10.6.md)). This is the first stable
+publication carrying the prepared v0.10.5 work (the v0.10.5 tag remains
+unpublished after its Docker Scout gate): bounded `--scale`, operation
+without restarting, state and metric continuity across applies, the apply
+audit trail and hot certificate rotation. It also fixes the Wolfi base,
+reviews dependencies and keeps the TLS stack at its tested versions. It is
+compiled natively per architecture (amd64 on `netcup-bench`, arm64 on
+`oracle-quasar`, no QEMU). It follows v0.10.4 (diagnostics, error contract and
+versioned JSON), v0.10.3 (ingress-nginx migration and ACME), v0.10.2 (Caddy
+and Traefik importers and hybrid TLS), v0.10.1, v0.10.0, v0.9.5 and v0.9.4.
 
 On top of v0.8.5 it is a TCP/HTTP proxy — HTTP/1.1, HTTP/2 and HTTP/3 — with
 TLS termination and verified backend TLS, typed routing rules per listener,
@@ -67,7 +69,7 @@ Multi-architecture (linux/amd64, linux/arm64) at `ghcr.io/eqproxy/eqproxy` and
 `exyonq/eqproxy`, with the same index digest in both:
 
 ```bash
-docker run --rm ghcr.io/eqproxy/eqproxy:0.10.4 --help
+docker run --rm ghcr.io/eqproxy/eqproxy:0.10.6 --help
 ```
 
 ## Audit limitations (v0.5 audit; applicability policy in ADR-0030)

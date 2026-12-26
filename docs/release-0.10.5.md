@@ -151,9 +151,9 @@ Both runs validated the literal shape: 800 listeners, 2 000 backends,
 limits 4 096 sections / 1 MiB / 256 rules per listener, effective topology
 revision `v1`, 0 apply errors, `exit_code = 0`, version `eqproxy 0.10.5`.
 Raw JSON:
-[`v0105-o01/candidate-final-netcup-amd64.json`](v0105-o01/candidate-final-netcup-amd64.json)
+[`v0105-o01/candidate-final-netcup-amd64.json`](evidence/v0105-o01/candidate-final-netcup-amd64.json)
 and
-[`v0105-o01/candidate-final-oracle-arm64.json`](v0105-o01/candidate-final-oracle-arm64.json).
+[`v0105-o01/candidate-final-oracle-arm64.json`](evidence/v0105-o01/candidate-final-oracle-arm64.json).
 These are observed latencies (no numeric O-01 budget exists); they are not a
 claim of improving on the reference. The test scripts remain local-only under
 `scripts/evidence/0105-o01/` and are not shipped.

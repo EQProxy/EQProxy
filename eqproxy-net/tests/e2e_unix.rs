@@ -223,6 +223,29 @@ async fn http_get_keepalive(proxy: SocketAddr, path: &str) -> (u16, String) {
     (status, body)
 }
 
+/// Wait until the proxy has finished the client connection it accepted.
+///
+/// `http_get_keepalive` returns as soon as it has read the response body, but
+/// the proxy runs `finish_exchange` (and therefore `pool.checkin`) afterwards.
+/// A following request that starts before `connections_active` returns to zero
+/// can miss the parked connection and dial a second backend socket. The
+/// `ConnectionGuard` that owns this slot is dropped after the keep-alive loop
+/// ends, so zero means the first exchange, including its check-in, is over.
+async fn wait_for_connections_to_drain(metrics: &Metrics) {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let snap = metrics.snapshot();
+        if snap.connections_active == 0 {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the proxy did not finish the first accepted connection; snapshot: {snap:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
 async fn http_get(proxy: SocketAddr, path: &str) -> (u16, String) {
     let mut client = tokio::time::timeout(WAIT, TcpStream::connect(proxy))
         .await
@@ -316,6 +339,7 @@ async fn http_listener_proxies_to_a_unix_backend_and_pools_the_connection() {
         "the Unix origin answered through the proxy: {body:?}"
     );
     assert_eq!(body, "unix\n", "body forwarded");
+    wait_for_connections_to_drain(&metrics).await;
 
     // A second exchange on a fresh client connection must reuse the parked
     // backend connection: the pool keys on the Unix endpoint (ADR-0043), not
@@ -324,16 +348,16 @@ async fn http_listener_proxies_to_a_unix_backend_and_pools_the_connection() {
     assert_eq!(status, 200);
     assert_eq!(body, "unix\n");
 
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    wait_for_connections_to_drain(&metrics).await;
     let snap = metrics.snapshot();
-    assert_eq!(snap.connect_failures, 0);
+    assert_eq!(snap.connect_failures, 0, "no connect failures: {snap:?}");
     assert_eq!(
         snap.backend_connections_opened, 1,
-        "one dial to the socket for both exchanges"
+        "one dial to the socket for both exchanges; snapshot: {snap:?}"
     );
     assert_eq!(
         snap.backend_connections_reused, 1,
-        "the second exchange came from the keep-alive pool"
+        "the second exchange came from the keep-alive pool; snapshot: {snap:?}"
     );
 
     origin.abort();

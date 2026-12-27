@@ -198,6 +198,12 @@ jobs:
                 exit 1
               fi
               printf "root suite fd limit: %s\n" "$got"
+              # bind_keepalive_origin requests listen(4096); Linux clamps that
+              # to net.core.somaxconn. The 400-stream wave needs at least 512
+              # queue slots (400 connections plus headroom), so a runner
+              # change fails here with a named message, not as a random 502.
+              python3 .github/scripts/check-root-backlog.py --self-test
+              python3 .github/scripts/check-root-backlog.py
               exec cargo test --workspace -- --nocapture
             ' 2>&1 | tee /tmp/suite-root.log
 

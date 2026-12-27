@@ -904,7 +904,9 @@ async fn tls_h1_rejects_a_host_mismatch_with_421_and_keeps_clients_without_sni()
 /// slow runner the std backlog can overflow and one connection dies before its
 /// response — a 502 with no dial error in the log, which is what this fixture
 /// was hitting intermittently in CI. The backlog belongs to the fixture, not to
-/// the proxy, so it is raised here instead of widening any assertion.
+/// the proxy, so it is raised here instead of widening any assertion. The
+/// root CI job also checks that `net.core.somaxconn` leaves an effective
+/// backlog of at least 512 (`check-root-backlog.py`) before running this.
 fn bind_keepalive_origin() -> std::io::Result<TcpListener> {
     let socket = socket2::Socket::new(
         socket2::Domain::IPV4,

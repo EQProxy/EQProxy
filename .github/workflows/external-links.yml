@@ -1,0 +1,115 @@
+name: External links
+
+# External targets are other people's websites: a timeout or a transient 5xx
+# must never block a pull request. This workflow is therefore separate from
+# ci.yml and has no pull_request trigger. It runs weekly and after main
+# changes that touch Markdown docs or the checker; it can also be started by
+# hand from the Actions tab or with:
+#
+#     gh workflow run external-links.yml --ref main
+#
+# A failing run opens or updates one [external-links] issue with the error
+# lines and a link to the run; a passing run closes that issue again.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  push:
+    branches: [main]
+    paths:
+      - "**/*.md"
+      - ".github/scripts/check-markdown-links.py"
+      - ".github/workflows/external-links.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: external-links
+  cancel-in-progress: false
+
+jobs:
+  external-links:
+    name: Check external Markdown links
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Check external links
+        id: check
+        shell: bash
+        run: |
+          set +e
+          python3 .github/scripts/check-markdown-links.py --check-external --timeout 15 --jobs 12 > external-links.log 2>&1
+          code=$?
+          set -e
+          cat external-links.log
+          {
+            echo '### External Markdown link check'
+            echo
+            echo '```text'
+            cat external-links.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "exit_code=${code}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload external link report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: external-links-report
+          path: external-links.log
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Open or update the external-links issue
+        if: steps.check.outputs.exit_code != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          date=$(date -u +%F)
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          {
+            echo "The scheduled external-link check failed on ${date} for commit ${GITHUB_SHA}."
+            echo
+            echo "Workflow run: ${run_url}"
+            echo
+            echo '```text'
+            tail -n 200 external-links.log
+            echo '```'
+          } > external-links-issue.md
+          issue=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 100 \
+            --json number,title \
+            --jq '[.[] | select(.title | startswith("[external-links]"))][0].number // empty')
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --repo "$GITHUB_REPOSITORY" --body-file external-links-issue.md
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" \
+              --title "[external-links] Broken external links ${date}" \
+              --body-file external-links-issue.md
+          fi
+
+      - name: Close the external-links issue when the check passes
+        if: steps.check.outputs.exit_code == '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          issue=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 100 \
+            --json number,title \
+            --jq '[.[] | select(.title | startswith("[external-links]"))][0].number // empty')
+          if [ -n "$issue" ]; then
+            run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            gh issue comment "$issue" --repo "$GITHUB_REPOSITORY" \
+              --body "The external-link check passed again in [run ${GITHUB_RUN_ID}](${run_url}). Closing."
+            gh issue close "$issue" --repo "$GITHUB_REPOSITORY" --reason completed
+          fi
+
+      - name: Fail on broken external links
+        if: steps.check.outputs.exit_code != '0'
+        run: exit 1

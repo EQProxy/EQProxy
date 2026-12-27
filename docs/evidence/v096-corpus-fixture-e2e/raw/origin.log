@@ -1,0 +1,15 @@
+origin-64007 listening on 127.0.0.1:64007
+origin-64008 listening on 127.0.0.1:64008
+origin-64009 listening on 127.0.0.1:64009
+origin-64010 listening on 127.0.0.1:64010
+origin-64011 listening on 127.0.0.1:64011
+origin-64012 listening on 127.0.0.1:64012
+origin-64007 127.0.0.1:64033 "GET / HTTP/1.1" 200 -
+origin-64008 127.0.0.1:64034 "GET / HTTP/1.1" 200 -
+origin-64009 127.0.0.1:64035 "GET / HTTP/1.1" 200 -
+origin-64010 127.0.0.1:64036 "GET / HTTP/1.1" 200 -
+origin-64011 127.0.0.1:64037 "GET / HTTP/1.1" 200 -
+origin-64012 127.0.0.1:64038 "GET / HTTP/1.1" 200 -
+origin-64007 127.0.0.1:64041 "GET / HTTP/1.1" 200 -
+origin-64010 127.0.0.1:64043 "GET /api/ HTTP/1.1" 200 -
+origin-64012 127.0.0.1:64046 "GET / HTTP/1.1" 200 -

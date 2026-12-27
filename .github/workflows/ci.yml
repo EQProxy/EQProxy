@@ -226,6 +226,23 @@ jobs:
       - name: Check docs/evidence test citations
         run: python3 .github/scripts/check-evidence-test-citations.py
 
+  # A link to a renamed ADR or a shifted heading is a dead evidence pointer.
+  # The self-test runs first so a rotted detector cannot pass by finding
+  # nothing; the check itself only reads tracked Markdown and makes no network
+  # request.
+  markdown-links:
+    name: Markdown links and anchors
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Self-test the Markdown link checker
+        run: python3 .github/scripts/check-markdown-links.py --self-test
+
+      - name: Markdown links and anchors resolve
+        run: python3 .github/scripts/check-markdown-links.py
+
   # Rust Audit is an independent static gate, not a substitute for tests or
   # Veyra. The reviewed baseline is versioned, so a clean clone and CI apply
   # the same six reviewed high false positives. The wheel is pinned by version

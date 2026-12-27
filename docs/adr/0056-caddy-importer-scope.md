@@ -4,7 +4,7 @@ Language: **English**.
 
 - **Status:** accepted (2026-11-28, roadmap v0.10.2 batch `0.10.2-a`)
 - **Deciders:** project owner (roadmap v0.10.2, C-01) + implementation.
-- **Related:** [ADR-0044](0044-import-scope-and-limits.md) (what the importer is
+- **Related:** [ADR-0044](0044-no-native-service-discovery.md) (what the importer is
   not), [ADR-0013](0013-http3-quic.md), `docs/release-0.10.1.md`,
   roadmap v0.10.2 §1 (local-only).
 

@@ -121,7 +121,7 @@ cargo test --locked -p eqproxy-cli --test acme_http01_local_ca_e2e -- --nocaptur
 ```
 
 The full workspace run `cargo test --workspace --locked` (final tree: see the
-[release record](../release-0.10.5.md)) also passed the existing mTLS,
+[release record](../../release-0.10.5.md)) also passed the existing mTLS,
 HTTP/2/HTTP/3, ACME and rotation tests; those tests run over real TCP/UDP
 sockets and TLS/QUIC handshakes (the names are cited in the surface map above).
 The input tests verify observable effects, not starts:

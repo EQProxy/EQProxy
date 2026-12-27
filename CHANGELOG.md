@@ -6,7 +6,7 @@ Fixed); versions are `vMAJOR.MINOR.PATCH` git tags.
 ## [v0.10.6] — 2026-12-25
 
 **v0.10.6 is the first stable release carrying the prepared v0.10.5 content.**
-The signed \`v0.10.5\` tag (commit \`dd088c3…\`) remains in history, but its
+The signed `v0.10.5` tag (commit `dd088c3…`) remains in history, but its
 release workflow failed at the Docker Scout gate on the old Wolfi base and no
 v0.10.5 GitHub Release, stable image tag or Docker Hub update was published;
 see [docs/release-0.10.5.md](docs/release-0.10.5.md). This cut fixes that base
@@ -14,24 +14,24 @@ pin and completes the release preflight.
 
 ### Added
 
-- **Pre-tag full-image release preflight.** A manual \`release.yml\`
-  \`workflow_dispatch\` now runs the same guard, native Linux builds, multi-arch
+- **Pre-tag full-image release preflight.** A manual `release.yml`
+  `workflow_dispatch` now runs the same guard, native Linux builds, multi-arch
   candidate image build on netcup-bench/oracle-quasar, per-architecture Docker
   Scout gate, native image E2E and Admin ACL E2E as a tag run, but pushes only
-  commit-scoped candidate tags (\`VERSION-candidate-SHA12\`) and never creates a
-  release, promotes \`:VERSION\`/\`:latest\` or mirrors to Docker Hub. Docker
+  commit-scoped candidate tags (`VERSION-candidate-SHA12`) and never creates a
+  release, promotes `:VERSION`/`:latest` or mirrors to Docker Hub. Docker
   Scout scans each architecture's complete image manifest digest (not only the
   index) and the artifact keeps Scout version, build info, raw Markdown/CVEs
   and a CycloneDX SBOM per architecture. Stable promotion stays tag-only and a
   tag run rebuilds, re-scans and verifies its own digests before promoting.
 - **Dependency-update evidence** in
-  [docs/evidence/v0106-deps.md](docs/evidence/v0106-deps.md).
+  [docs/evidence/v0106-deps/README.md](docs/evidence/v0106-deps/README.md).
 
 ### Changed
 
-- **Workspace and crates at 0.10.6.** \`Cargo.toml\`, all four workspace members,
-  \`Cargo.lock\`, \`fuzz/Cargo.lock\` and \`eqproxy.toml.example\` aligned; internal
-  requirements are \`^0.10.6\` through \`[workspace.dependencies]\`.
+- **Workspace and crates at 0.10.6.** `Cargo.toml`, all four workspace members,
+  `Cargo.lock`, `fuzz/Cargo.lock` and `eqproxy.toml.example` aligned; internal
+  requirements are `^0.10.6` through `[workspace.dependencies]`.
 - **Reviewed dependency updates.** Compatible updates were applied for the CLI
   (clap 4.6.10 and styling crates), compression (brotli 9.1.6, flate2 1.1.11,
   crc32fast 1.5.6, zlib-rs 0.6.10), build/proc-macro support and other
@@ -43,43 +43,43 @@ pin and completes the release preflight.
   24 h soak evidence keeps its measured-path attribution.
 - **TLS stack kept at its tested versions.** rustls 0.23.49/aws-lc-rs 1.20
   changed key-exchange group selection to module-internal server ranking
-  (\`NamedGroup::rank\`), breaking the documented \`prefer\` client-order
+  (`NamedGroup::rank`), breaking the documented `prefer` client-order
   semantics and the classical fallback tests. The update was reverted to
   rustls 0.23.46 / aws-lc-rs 1.18.2 (with hyper-rustls 0.27.10, h2 0.4.20,
   hyper 1.13.0 and their matching support crates) and the tests keep proving
   the old behaviour; no TLS policy regression ships.
 - **Docker Scout CLI pinned to v1.30.0** (install script commit
-  \`871b9c1…\`) for both preflight and tag gates; Rust toolchain stays pinned
+  `871b9c1…`) for both preflight and tag gates; Rust toolchain stays pinned
   at 1.100.0 (the available 1.100.1/1.101.0 would change the built artifact and
   require revalidating the soak binary; no RustSec advisory requires it).
 - **Supply-chain exemptions** regenerated for the updated lockfile
-  (\`cargo vet --locked\`: 317 exempted); no new crate dependency was added to
+  (`cargo vet --locked`: 317 exempted); no new crate dependency was added to
   the shipped crates.
 
 ### Fixed
 
 - **Docker Scout failure on the runtime base.** The old Wolfi pin
-  \`sha256:2e22ccbd…\` (glibc 2.44-r31) had 33 HIGH findings; the runtime base
-  and OCI \`base.digest\` label are
-  \`sha256:0832f44406b8c9adac5783a829e2cae1daa7a7f32f56e61135f13151995385fc\`
+  `sha256:2e22ccbd…` (glibc 2.44-r31) had 33 HIGH findings; the runtime base
+  and OCI `base.digest` label are
+  `sha256:0832f44406b8c9adac5783a829e2cae1daa7a7f32f56e61135f13151995385fc`
   (glibc 2.44-r39). The full candidate images are built natively on amd64 and
   arm64 and scanned on their manifest digests before tag; see the release record.
-- **HTTP/3 input test race.** \`e2e_http3_input\` waits for the server-side
-  \`tls_handshake_failures_total\` counter instead of racing the client-observed
+- **HTTP/3 input test race.** `e2e_http3_input` waits for the server-side
+  `tls_handshake_failures_total` counter instead of racing the client-observed
   TLS alert; the Linux CI flake is fixed.
 - **v0.10.5 content is included** (first stable publication): O-01…O-10,
   importer alignment, correction fuzzing and real Admin/HTTP2/HTTP3/TLS/ACME
-  tests, \`parse_auth_url\` control-byte rejection, HTTPS-only ACME directory
+  tests, `parse_auth_url` control-byte rejection, HTTPS-only ACME directory
   gate, rejected-only report paths and Unix target canonicalisation. External
   ACME staging remains **NOT EXECUTED** (no authorized public name/CA access).
 
 ### Verification
 
-- Local candidate gates: \`cargo fmt --all -- --check\`, \`cargo metadata
-  --locked\`, \`cargo clippy --workspace --all-targets --locked -- -D warnings\`,
-  \`cargo test --workspace --locked\`, \`cargo build --workspace --release
-  --locked\`, \`cargo deny check\`, \`cargo vet --locked\`, \`cargo audit\`,
-  \`cargo semver-checks --baseline-rev v0.10.1 --release-type major\`, doc gates,
+- Local candidate gates: `cargo fmt --all -- --check`, `cargo metadata
+  --locked`, `cargo clippy --workspace --all-targets --locked -- -D warnings`,
+  `cargo test --workspace --locked`, `cargo build --workspace --release
+  --locked`, `cargo deny check`, `cargo vet --locked`, `cargo audit`,
+  `cargo semver-checks --baseline-rev v0.10.1 --release-type major`, doc gates,
   Veyra Proof and Rust Audit gate. Detailed counts and the preflight/tag run
   results are in [docs/release-0.10.6.md](docs/release-0.10.6.md).
 

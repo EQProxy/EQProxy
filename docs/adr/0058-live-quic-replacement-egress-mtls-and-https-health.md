@@ -8,8 +8,8 @@ Language: **English**.
   exchange policy this ADR hardens for production), [ADR-0059](0059-vendored-quinn-proto-negotiated-group.md)
   (the patch that makes the QUIC group observable), [ADR-0025](0025-certificate-renewal-without-restart.md)
   (live certificate renewal; this ADR extends the replaceable material),
-  [ADR-0013](0013-tls-single-rustls-config.md) (TCP and QUIC share one
-  `rustls::ServerConfig`), [ADR-0043](0043-unix-domain-backends.md) (Unix
+  [ADR-0013](0013-http3-quic.md) (TCP and QUIC share one
+  `rustls::ServerConfig`), [ADR-0043](0043-unix-sockets-and-source-bind.md) (Unix
   backends cannot use TLS).
 
 ## Context

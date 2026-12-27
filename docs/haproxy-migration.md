@@ -83,7 +83,7 @@ against a latency threshold; PP-04's ≤ 5 % p99 latency-delta criterion under
 S-CFG-01 load is a separate experiment that is **NOT EXECUTED** here. EQProxy
 does not claim an “instantaneous” apply: the measured table is the claim.
 Full detail and entry points are in §O-01 of the
-[evidence page](evidence/v0105-operate-without-restart.md#o-01--apply-latency-at-scale-cerrado-por-modo-de-escala-explicito).
+[evidence page](evidence/v0105-operate-without-restart.md#o-01--apply-latency-at-scale-cerrado-por-modo-de-escala-explícito).
 
 ### Metrics continuity ({O-02})
 

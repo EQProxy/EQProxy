@@ -64,6 +64,8 @@ Run the build gates CI runs on every push, with the same flags:
 python3 .github/scripts/check-secrets.py --self-test
 python3 .github/scripts/check-secrets.py
 python3 .github/scripts/check-secrets.py --range origin/main..HEAD
+python3 .github/scripts/check-markdown-links.py --self-test
+python3 .github/scripts/check-markdown-links.py
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
@@ -397,6 +399,14 @@ assistant or bot as co-author is refused.
   history is declared with its reason in
   `.github/scripts/evidence-test-citations-allow.txt` (run the script locally
   to see the verdict).
+- Relative links and heading anchors in tracked Markdown are checked by
+  `.github/scripts/check-markdown-links.py` (CI job
+  `markdown-links`). It resolves inline, reference-style (full/collapsed/
+  shortcut) and HTML `href` links, plus `<https://…>` autolinks, and compares
+  Markdown `#fragment`s with GitHub's heading slugs. External URLs are not
+  requested by default; `--check-external` (with `--timeout` and `--jobs`)
+  opts into a network check of each unique HTTP(S) target and is not part of
+  CI. Run it with `--self-test` first, as CI does.
 - Two blocks of the Linux suite only hold for an **unprivileged** uid: each
   asserts that a `chown(2)` to a foreign group is refused. Run as root they
   print `SKIP (running as root): <reason>` and carry on. CI runs the suite

@@ -103,4 +103,4 @@ publish order" is checked as follows:
 - The release workflow derives the binary version, source tarball version,
   SBOM component version and image label from the same `Cargo.toml` 0.10.5
   workspace version; published-artifact checks are recorded in the
-  [v0.10.5 release record](../release-0.10.5.md).
+  [v0.10.5 release record](../../release-0.10.5.md).

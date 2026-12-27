@@ -48,7 +48,7 @@ script CI runs with `python3`):
 
 ## The CI gate
 
-Run [40611071975](https://github.com/ExonQ/EQProxy/actions/runs/40611071975)
+Run [40611071975](https://github.com/EQProxy/EQProxy/actions/runs/40611071975)
 at `7c5eb92`, workflow `CI`, runners `ubuntu-latest`, toolchain 1.99.1 from
 `rust-toolchain.toml`:
 
@@ -75,7 +75,7 @@ ok: the unprivileged run printed no uid-gated skip
 ```
 
 The head that carries the detector's `--self-test` step repeats it:
-[run 40612009126](https://github.com/ExonQ/EQProxy/actions/runs/40612009126)
+[run 40612009126](https://github.com/EQProxy/EQProxy/actions/runs/40612009126)
 at `20ee440`, five jobs success, tier-1 printing
 `self-test ok: undeclared, missing, duplicated and malformed input all rejected`
 before the two checks above print the same verdicts

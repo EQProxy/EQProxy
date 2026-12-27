@@ -9,9 +9,9 @@ This directory contains the three-product benchmark half of casilla 14:
 EQProxy, **static Envoy v1.34.2** and **HAProxy 3.4.6**, on the three
 HTTP/1.1 scenarios S-H1-01, S-H1-02 and S-H1-03 of
 [`BENCHMARK_PLAN.md`](../../../BENCHMARK_PLAN.md) §3. The complete casilla,
-including the operator study, was moved to
-[`Roadmap 0.9.4`](../../../ROADMAP%20EQPROXY/ROADMAP/Roadmap%200.9.4.md) on
-2026-11-05. This directory is a benchmark, not an operator study, and it does
+including the operator study, was moved to the maintainer-local
+`ROADMAP EQPROXY/ROADMAP/Roadmap 0.9.4.md` (not published) on 2026-11-05.
+This directory is a benchmark, not an operator study, and it does
 not certify the product goal on its own. Envoy is a static bootstrap here: no
 Istio, no xDS control plane and no service mesh.
 

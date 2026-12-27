@@ -379,7 +379,11 @@ fn apply_audit_records_origin_hash_result_and_survives_reload() {
     let config_a = base_config(a);
     let run = start("audit", &config_a);
 
-    let records = run.audit();
+    let mut records = Vec::new();
+    run.wait_until("startup audit record", Duration::from_secs(5), || {
+        records = run.audit();
+        !records.is_empty()
+    });
     assert_eq!(records.len(), 1, "startup audit: {records:?}");
     assert_eq!(records[0]["origin"], "startup");
     assert_eq!(records[0]["operation"], "startup");
@@ -1273,7 +1277,11 @@ fn hot_rotation_of_server_client_and_ca_keeps_zero_handshake_failures() {
     let stop = Arc::new(AtomicBool::new(false));
     let failures = Arc::new(AtomicUsize::new(0));
     let successes = Arc::new(AtomicUsize::new(0));
+    let client_pair = Arc::new(Mutex::new(()));
+    let last_failure = Arc::new(Mutex::new(String::new()));
     let loop_handle = {
+        let client_pair = Arc::clone(&client_pair);
+        let last_failure = Arc::clone(&last_failure);
         let stop = Arc::clone(&stop);
         let failures = Arc::clone(&failures);
         let successes = Arc::clone(&successes);
@@ -1281,7 +1289,9 @@ fn hot_rotation_of_server_client_and_ca_keeps_zero_handshake_failures() {
         let dir = dir.clone();
         std::thread::spawn(move || {
             while !stop.load(Ordering::SeqCst) {
-                let (ok, _out, _err) = openssl_request(
+                // OpenSSL opens the certificate and key separately.
+                let _pair_guard = client_pair.lock().expect("client certificate pair");
+                let (ok, _out, err) = openssl_request(
                     &proxy,
                     &dir,
                     "client.pem",
@@ -1292,18 +1302,21 @@ fn hot_rotation_of_server_client_and_ca_keeps_zero_handshake_failures() {
                 if ok {
                     successes.fetch_add(1, Ordering::SeqCst);
                 } else {
+                    *last_failure.lock().expect("handshake diagnostic") = err;
                     failures.fetch_add(1, Ordering::SeqCst);
                 }
             }
         })
     };
+    let diagnostic = || last_failure.lock().expect("handshake diagnostic").clone();
     run.wait_until("baseline handshakes", Duration::from_secs(20), || {
         successes.load(Ordering::SeqCst) >= 3 || failures.load(Ordering::SeqCst) > 0
     });
     assert_eq!(
         failures.load(Ordering::SeqCst),
         0,
-        "baseline loop must complete handshakes without failures"
+        "baseline loop must complete handshakes without failures: {}",
+        diagnostic()
     );
     let status = run.status();
     let before_fp = status["listeners"][0]["tls_fingerprint"]
@@ -1347,14 +1360,18 @@ fn hot_rotation_of_server_client_and_ca_keeps_zero_handshake_failures() {
     assert_eq!(
         failures.load(Ordering::SeqCst),
         0,
-        "server cert rotation failed handshakes"
+        "server cert rotation failed handshakes: {}",
+        diagnostic()
     );
 
     // 2) Rotate the client certificate (CA-A leaf -> CA-B leaf) while the
     //    listener trusts the CA-A + CA-B overlap bundle.
-    let before = successes.load(Ordering::SeqCst);
-    atomic_write(&dir.join("client.pem"), ROT_CLIENT_B);
-    atomic_write(&dir.join("client.key"), ROT_CLIENT_B_KEY);
+    let before = {
+        let _pair_guard = client_pair.lock().expect("client certificate pair");
+        atomic_write(&dir.join("client.pem"), ROT_CLIENT_B);
+        atomic_write(&dir.join("client.key"), ROT_CLIENT_B_KEY);
+        successes.load(Ordering::SeqCst)
+    };
     run.wait_until(
         "handshakes with rotated client cert",
         Duration::from_secs(15),
@@ -1363,14 +1380,15 @@ fn hot_rotation_of_server_client_and_ca_keeps_zero_handshake_failures() {
     assert_eq!(
         failures.load(Ordering::SeqCst),
         0,
-        "client cert rotation failed handshakes"
+        "client cert rotation failed handshakes: {}",
+        diagnostic()
     );
 
     // 3) Rotate the trusted client CA: bundle -> CA-B only, then reload.
-    let before = successes.load(Ordering::SeqCst);
     atomic_write(&dir.join("client-ca.pem"), ROT_CA_B);
     let (status, reply) = run.reload(WRITE);
     assert_eq!(status, 200, "CA rotation reload: {reply}");
+    let before = successes.load(Ordering::SeqCst);
     run.wait_until(
         "handshakes after CA rotation",
         Duration::from_secs(15),
@@ -1379,12 +1397,18 @@ fn hot_rotation_of_server_client_and_ca_keeps_zero_handshake_failures() {
     assert_eq!(
         failures.load(Ordering::SeqCst),
         0,
-        "CA rotation failed handshakes"
+        "CA rotation failed handshakes: {}",
+        diagnostic()
     );
 
     stop.store(true, Ordering::SeqCst);
     loop_handle.join().expect("openssl loop thread");
-    assert_eq!(failures.load(Ordering::SeqCst), 0, "rotation loop failures");
+    assert_eq!(
+        failures.load(Ordering::SeqCst),
+        0,
+        "rotation loop failures: {}",
+        diagnostic()
+    );
     assert!(
         successes.load(Ordering::SeqCst) >= 9,
         "rotation loop must have kept serving"

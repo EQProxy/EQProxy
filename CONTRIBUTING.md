@@ -405,8 +405,13 @@ assistant or bot as co-author is refused.
   shortcut) and HTML `href` links, plus `<https://…>` autolinks, and compares
   Markdown `#fragment`s with GitHub's heading slugs. External URLs are not
   requested by default; `--check-external` (with `--timeout` and `--jobs`)
-  opts into a network check of each unique HTTP(S) target and is not part of
-  CI. Run it with `--self-test` first, as CI does.
+  opts into a network check of each unique HTTP(S) target. The
+  `external-links.yml` workflow runs that check weekly, after main changes
+  that touch Markdown docs or the checker, and on manual dispatch
+  (`gh workflow run external-links.yml --ref main`); a failing run opens or
+  updates one `[external-links]` issue and a passing run closes it. It is
+  deliberately not triggered by pull requests, so an external site cannot
+  block a normal PR. Run the checker with `--self-test` first, as CI does.
 - Two blocks of the Linux suite only hold for an **unprivileged** uid: each
   asserts that a `chown(2)` to a foreign group is refused. Run as root they
   print `SKIP (running as root): <reason>` and carry on. CI runs the suite

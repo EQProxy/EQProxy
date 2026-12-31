@@ -478,6 +478,8 @@ struct Defaults {
     errorfiles: BTreeMap<u16, String>,
     /// `errorloc <code> <url>` from `defaults`: (target, 3xx status).
     errorlocs: BTreeMap<u16, (String, u16)>,
+    /// `http-response set-header Date %[date,http_date]` in defaults.
+    force_proxy_date: bool,
 }
 
 /// Replaces any page covering one of `page`'s codes, so a later `errorfile`
@@ -486,6 +488,32 @@ struct Defaults {
 fn upsert_error_page(pages: &mut Vec<super::ErrorPageIr>, page: super::ErrorPageIr) {
     pages.retain(|existing| !existing.codes.iter().any(|code| page.codes.contains(code)));
     pages.push(page);
+}
+
+/// Parses `errorfile <code> <file>` with a status `EQProxy` can serve as an
+/// error page. The file is a complete HTTP response (`format = "raw"`).
+fn parse_errorfile(args: &[String]) -> Option<(u16, String)> {
+    if args.len() != 3 {
+        return None;
+    }
+    let code = args[1]
+        .parse::<u16>()
+        .ok()
+        .filter(|code| (400..=599).contains(code))?;
+    let file = args[2].trim();
+    (!file.is_empty()).then(|| (code, file.to_owned()))
+}
+
+/// The exact unconditional `HAProxy` idiom that means "replace every Date with
+/// the current HTTP date": `http-response set-header Date %[date,http_date]`.
+/// Conditional or arbitrary-value Date rules are not equivalent to
+/// `force_proxy_date` and stay reviewed.
+fn is_current_date_response_rule(args: &[String]) -> bool {
+    args.len() == 4
+        && args[0].eq_ignore_ascii_case("http-response")
+        && args[1].eq_ignore_ascii_case("set-header")
+        && args[2].eq_ignore_ascii_case("date")
+        && args[3] == "%[date,http_date]"
 }
 
 #[allow(clippy::too_many_lines)]
@@ -538,12 +566,26 @@ pub(super) fn convert(conv: &mut Conv, text: &str) -> Result<(), ImportError> {
             let text = args.join(" ");
             let keyword = args[0].to_ascii_lowercase();
             match keyword.as_str() {
-                "errorfile" => conv.gap(
-                    1,
-                    &text,
-                    context,
-                    "[[listener.*.error_pages]] con format = \"raw\": el conversor no copia el fichero; cópielo junto al TOML y declare la página a mano",
-                ),
+                "errorfile" => match parse_errorfile(args) {
+                    Some((code, file)) => {
+                        defaults.errorfiles.insert(code, file.clone());
+                        conv.done(
+                            1,
+                            &text,
+                            context,
+                            format!(
+                                "[[listener.*.error_pages]] codes = [{code}], file = {file:?}, \
+                                 format = \"raw\" en cada listener"
+                            ),
+                        );
+                    }
+                    None => conv.review(
+                        1,
+                        &text,
+                        context,
+                        "errorfile espera un código 400–599 y un fichero de respuesta HTTP completa",
+                    ),
+                },
                                 "errorloc" | "errorloc302" | "errorloc303" => match (
                     args.get(1).and_then(|code| code.parse::<u16>().ok()),
                     args.get(2),
@@ -576,6 +618,25 @@ pub(super) fn convert(conv: &mut Conv, text: &str) -> Result<(), ImportError> {
                         context,
                         format!("modo por defecto «{mode}»: el modo real lo fija cada listener"),
                     );
+                }
+                "http-response" => {
+                    if is_current_date_response_rule(args) {
+                        defaults.force_proxy_date = true;
+                        conv.done(
+                            1,
+                            &text,
+                            context,
+                            "listener.*.force_proxy_date = true en cada listener HTTP (fecha actual del proxy)",
+                        );
+                    } else {
+                        conv.review(
+                            1,
+                            &text,
+                            context,
+                            "EQProxy sí lo cubre en [[listener.*.rules]].response_headers: \
+                             transcríbalo a mano",
+                        );
+                    }
                 }
                 "balance" => {
                     let algorithm = args
@@ -1647,6 +1708,7 @@ fn frontend(
     let mut timeouts: BTreeMap<String, String> = BTreeMap::new();
     let mut maxconn = defaults.maxconn.unwrap_or(1024);
     let mut forwarded = defaults.forwardfor;
+    let mut force_proxy_date = defaults.force_proxy_date;
     let mut set_headers: Vec<HeaderOp> = Vec::new();
     let mut deny_rules: Vec<Rule> = Vec::new();
     let mut path_rules: Vec<Rule> = Vec::new();
@@ -1709,13 +1771,38 @@ fn frontend(
                 }
                 None => conv.review(1, &text, &context, "maxconn no numérico: se usa 1024"),
             },
-            "errorfile" => conv.gap(
-                1,
-                &text,
-                &context,
-                "[[listener.*.error_pages]] con format = \"raw\": el conversor no copia el fichero; cópielo junto al TOML y declare la página a mano",
-            ),
-                        "errorloc" | "errorloc302" | "errorloc303" => {
+            "errorfile" => match parse_errorfile(args) {
+                Some((code, file)) => {
+                    upsert_error_page(
+                        &mut error_pages,
+                        super::ErrorPageIr {
+                            codes: vec![code],
+                            file: Some(file.clone()),
+                            body: None,
+                            location: None,
+                            raw: true,
+                            status: None,
+                            intercept: false,
+                        },
+                    );
+                    conv.done(
+                        1,
+                        &text,
+                        &context,
+                        format!(
+                            "[[listener.*.error_pages]] codes = [{code}], file = {file:?}, \
+                             format = \"raw\""
+                        ),
+                    );
+                }
+                None => conv.review(
+                    1,
+                    &text,
+                    &context,
+                    "errorfile espera un código 400–599 y un fichero de respuesta HTTP completa",
+                ),
+            },
+            "errorloc" | "errorloc302" | "errorloc303" => {
                 match (
                     args.get(1).and_then(|code| code.parse::<u16>().ok()),
                     args.get(2),
@@ -1891,6 +1978,32 @@ fn frontend(
                     &mut pending_rewrites,
                     &mut forwarded,
                 );
+            }
+            "http-response" => {
+                if is_current_date_response_rule(args) && mode == "http" {
+                    force_proxy_date = true;
+                    conv.done(
+                        1,
+                        &text,
+                        &context,
+                        "force_proxy_date = true (fecha actual del proxy, política equivalente a date,http_date)",
+                    );
+                } else if is_current_date_response_rule(args) {
+                    conv.review(
+                        1,
+                        &text,
+                        &context,
+                        "force_proxy_date solo aplica a listeners HTTP; el modo de este listener no lo es",
+                    );
+                } else {
+                    conv.review(
+                        1,
+                        &text,
+                        &context,
+                        "EQProxy sí lo cubre en [[listener.*.rules]].response_headers: \
+                         transcríbalo a mano",
+                    );
+                }
             }
             keyword => match supported_manually(keyword) {
                 Some(place) => conv.review(
@@ -2231,6 +2344,7 @@ fn frontend(
             );
         }
         listener.rules = rules;
+        listener.force_proxy_date = force_proxy_date && listener.mode == "http";
 
         conv.done(
             1,
@@ -2879,16 +2993,19 @@ mod tests {
     }
 
     #[test]
-    fn errorfile_is_reported_not_emitted() {
-        // The importer cannot copy the page: emitting the path would produce a
-        // TOML `config validate` rejects when the file is not there. The page
-        // stays a review with its directive and path in the report.
+    fn errorfile_becomes_a_raw_page_without_copying_the_asset() {
+        // ADR-0045: the file is a complete HTTP response, and the raw
+        // format now keeps its end-to-end headers. Preserve the operator's
+        // path like TLS material; existence is validated when the config is
+        // loaded, not copied by the importer.
         let source = "global\n\ndefaults\n    mode http\n    errorfile 502 /etc/haproxy/errors/502.http\n\nfrontend fe\n    bind :80\n    default_backend app\n    errorfile 503 /etc/haproxy/errors/503.http\n\nbackend app\n    server s1 10.0.0.1:8080\n";
         let outcome = super::super::convert(super::super::Source::Haproxy, source)
             .expect("errorfile must be classified");
         assert!(
-            !outcome.toml.contains("error_pages"),
-            "no file page may be emitted:\n{}",
+            outcome.toml.contains("codes = [502]")
+                && outcome.toml.contains("codes = [503]")
+                && outcome.toml.contains("format = \"raw\""),
+            "both raw pages must be emitted:\n{}",
             outcome.toml
         );
         for directive in [
@@ -2901,15 +3018,93 @@ mod tests {
                 .find(|line| line.contains(directive))
                 .unwrap_or_else(|| panic!("{directive} is missing from the report"));
             assert!(
-                line.contains("no copia el fichero"),
-                "{directive} must name the missing asset: {line}"
+                line.contains("format = \"raw\""),
+                "{directive} must name its raw destination: {line}"
             );
         }
+        assert!(
+            !outcome.report.contains("no copia el fichero"),
+            "the file-path contract is no longer a review:\n{}",
+            outcome.report
+        );
         let parsed = crate::parse_str(&outcome.toml, std::path::Path::new("haproxy.cfg"))
             .expect("generated TOML parses");
         let check =
             crate::validate::check(&parsed, &outcome.toml, std::path::Path::new("haproxy.cfg"));
         assert!(check.is_valid(), "{check:?}");
+    }
+
+    #[test]
+    fn current_date_response_rule_becomes_force_proxy_date() {
+        let source = "global\n\ndefaults\n    mode http\n\nfrontend fe\n    bind :80\n    default_backend app\n    http-response set-header Date %[date,http_date]\n\nbackend app\n    server s1 10.0.0.1:8080\n";
+        let outcome = super::super::convert(super::super::Source::Haproxy, source)
+            .expect("current Date policy must convert");
+        assert!(
+            outcome.toml.contains("force_proxy_date = true"),
+            "current-date substitution must become the listener policy:\n{}",
+            outcome.toml
+        );
+        assert!(
+            outcome.report.contains("force_proxy_date = true"),
+            "the report must name the emitted policy:\n{}",
+            outcome.report
+        );
+        let parsed = crate::parse_str(&outcome.toml, std::path::Path::new("haproxy.cfg"))
+            .expect("generated TOML parses");
+        let check =
+            crate::validate::check(&parsed, &outcome.toml, std::path::Path::new("haproxy.cfg"));
+        assert!(check.is_valid(), "{check:?}");
+    }
+
+    #[test]
+    fn conditional_or_static_date_rule_stays_reviewed() {
+        for rule in [
+            "http-response set-header Date %[date,http_date] if { path /x }",
+            "http-response set-header Date \"Sun, 06 Nov 1994 08:49:37 GMT\"",
+        ] {
+            let source = format!(
+                "global\n\ndefaults\n    mode http\n\nfrontend fe\n    bind :80\n    default_backend app\n    {rule}\n\nbackend app\n    server s1 10.0.0.1:8080\n"
+            );
+            let outcome = super::super::convert(super::super::Source::Haproxy, &source)
+                .expect("unsupported Date form must be classified");
+            assert!(
+                !outcome.toml.contains("force_proxy_date"),
+                "{rule} is not the unconditional current-date rule:\n{}",
+                outcome.toml
+            );
+            assert!(
+                outcome.report.lines().any(|line| {
+                    line.contains("http-response set-header Date")
+                        && line.contains("response_headers")
+                }),
+                "{rule} must stay reviewed:\n{}",
+                outcome.report
+            );
+        }
+    }
+
+    #[test]
+    fn generic_response_header_is_not_inferred_as_continue_header() {
+        // HAProxy's `http-response set-header` does not transform the 100
+        // Continue interim (probed with HAProxy 3.4.6). Mapping it to
+        // `continue_headers` would add a field the source does not send.
+        let source = "global\n\ndefaults\n    mode http\n\nfrontend fe\n    bind :80\n    default_backend app\n    http-response set-header X-Final yes\n\nbackend app\n    server s1 10.0.0.1:8080\n";
+        let outcome = super::super::convert(super::super::Source::Haproxy, source)
+            .expect("generic response header must be classified");
+        assert!(
+            !outcome.toml.contains("continue_headers"),
+            "a generic response rule is not a 100 Continue header:\n{}",
+            outcome.toml
+        );
+        assert!(
+            outcome
+                .report
+                .lines()
+                .any(|line| line.contains("http-response set-header X-Final yes")
+                    && line.contains("response_headers")),
+            "the generic rule must remain a review:\n{}",
+            outcome.report
+        );
     }
 
     #[test]

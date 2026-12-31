@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 use eqproxy_core::expectation::RegexMatcher;
+use eqproxy_core::maps::{validate_hostname_key, validate_key, validate_value};
 use eqproxy_core::rules::validate_location;
 
 use super::{
@@ -1584,6 +1585,164 @@ fn server_label(node: &Node) -> String {
         .unwrap_or_else(|| "(sin server_name)".to_owned())
 }
 
+/// Converts a supported nginx `map` table into a native `[maps.*]` section.
+///
+/// The runtime map is a key table, not a variable engine: `EQProxy` keeps the
+/// table, its `hostnames`/`volatile` switches and its default, but nginx
+/// variables still have to reach it through a rule `map` condition. The
+/// declaration itself is preserved, not dropped merely because the generated
+/// configuration does not reference it yet.
+#[allow(clippy::too_many_lines)]
+fn convert_nginx_map(conv: &mut Conv, node: &Node) {
+    let text = directive(node);
+    let review = |conv: &mut Conv, reason: String| {
+        conv.review(1, &text, "http", format!("map no traducido: {reason}"));
+    };
+    if node.args.len() != 2 {
+        review(
+            conv,
+            "la forma soportada es `map <fuente> $<nombre> { … }`".to_owned(),
+        );
+        return;
+    }
+    let source = &node.args[0];
+    let Some(name) = node.args[1].strip_prefix('$') else {
+        review(
+            conv,
+            "el destino debe ser una variable `$nombre`".to_owned(),
+        );
+        return;
+    };
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '_')
+    {
+        review(
+            conv,
+            "el nombre de la variable destino no es un identificador válido".to_owned(),
+        );
+        return;
+    }
+    if !nginx_map_source_supported(source) {
+        review(
+            conv,
+            format!(
+                "la fuente «{source}» no es una de las claves de petición que EQProxy consulta \
+                 (host, path, method, ip o header)"
+            ),
+        );
+        return;
+    }
+    let mut entries = BTreeMap::new();
+    let mut default = None;
+    let mut hostnames = false;
+    let mut volatile = false;
+    let mut invalid = None;
+    let mut seen_hostnames = std::collections::BTreeSet::new();
+    for child in &node.children {
+        match child.name.as_str() {
+            "hostnames" if child.args.is_empty() => hostnames = true,
+            "volatile" if child.args.is_empty() => volatile = true,
+            "hostnames" | "volatile" => {
+                invalid = Some(format!("«{}» no lleva argumentos", child.name));
+                break;
+            }
+            "default" => {
+                if child.args.len() != 1 {
+                    invalid = Some("`default` necesita un único valor".to_owned());
+                    break;
+                }
+                if let Err(why) = validate_value(&child.args[0]) {
+                    invalid = Some(format!("valor por defecto inválido: {why}"));
+                    break;
+                }
+                default = Some(child.args[0].clone());
+            }
+            "include" => {
+                invalid = Some("`include` dentro de map no se expande".to_owned());
+                break;
+            }
+            key => {
+                if !child.children.is_empty() || child.args.len() != 1 {
+                    invalid = Some(format!("entrada «{key}» sin un único valor"));
+                    break;
+                }
+                let key_check = if hostnames {
+                    validate_hostname_key(key)
+                } else {
+                    validate_key(key)
+                };
+                if let Err(why) = key_check {
+                    invalid = Some(format!("clave «{key}» inválida: {why}"));
+                    break;
+                }
+                if hostnames {
+                    let normalized = key.to_ascii_lowercase();
+                    if !seen_hostnames.insert(normalized) {
+                        invalid = Some(format!(
+                            "clave de hostname duplicada sin distinguir mayúsculas: «{key}»"
+                        ));
+                        break;
+                    }
+                }
+                if let Err(why) = validate_value(&child.args[0]) {
+                    invalid = Some(format!("valor de «{key}» inválido: {why}"));
+                    break;
+                }
+                entries.insert(key.to_owned(), child.args[0].clone());
+            }
+        }
+    }
+    if let Some(reason) = invalid {
+        review(conv, reason);
+        return;
+    }
+    if entries.is_empty() && default.is_none() {
+        review(
+            conv,
+            "el map no tiene entradas ni default y nunca podría responder".to_owned(),
+        );
+        return;
+    }
+    let map_name = super::sanitize_name(name);
+    conv.maps.insert(
+        map_name.clone(),
+        super::MapIr {
+            entries,
+            hostnames,
+            volatile,
+            default,
+        },
+    );
+    conv.keep_maps.insert(map_name.clone());
+    conv.done(
+        1,
+        &text,
+        "http",
+        format!(
+            "[maps.{map_name}] (fuente {source}; hostnames = {hostnames}, volatile = {volatile})"
+        ),
+    );
+}
+
+/// nginx map sources that correspond to a key `EQProxy`'s map condition can
+/// evaluate. A composite nginx expression is not one of them.
+fn nginx_map_source_supported(raw: &str) -> bool {
+    if matches!(
+        raw,
+        "$host" | "$http_host" | "$uri" | "$request_uri" | "$request_method" | "$remote_addr"
+    ) {
+        return true;
+    }
+    raw.strip_prefix("$http_").is_some_and(|header| {
+        !header.is_empty()
+            && header
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+    })
+}
+
 fn http_directive(
     conv: &mut Conv,
     node: &Node,
@@ -1749,7 +1908,8 @@ fn http_directive(
             }
             Err(reason) => conv.review(1, &text, "http", reason),
         },
-        "map" | "geo" => conv.review(
+        "map" => convert_nginx_map(conv, node),
+        "geo" => conv.review(
             1,
             &text,
             "http",
@@ -4911,6 +5071,51 @@ mod tests {
             children(server, "add_header")[0].args,
             vec!["X".to_owned(), "a;b".to_owned()],
             "a «;» inside quotes does not end the directive"
+        );
+    }
+
+    #[test]
+    fn map_hostnames_and_volatile_become_a_native_map() {
+        let source = "http {\n  map $http_host $backend_name {\n    hostnames;\n    volatile;\n    default api;\n    example.com api;\n    *.example.com api;\n    .example.net api;\n    api.* api;\n  }\n  server {\n    listen 127.0.0.1:8080;\n    server_name example.com;\n    location / { proxy_pass http://127.0.0.1:9000; }\n  }\n}\n";
+        let outcome = super::super::convert(super::super::Source::Nginx, source).expect("convert");
+        let parsed = crate::parse_str(&outcome.toml, std::path::Path::new("nginx.conf"))
+            .expect("generated TOML parses");
+        let map = parsed.maps.get("backend_name").expect("native map");
+        assert!(map.hostnames, "hostnames must survive:\n{}", outcome.toml);
+        assert!(map.volatile, "volatile must survive:\n{}", outcome.toml);
+        assert_eq!(map.default.as_deref(), Some("api"));
+        let entries = map.entries.as_ref().expect("inline map entries");
+        assert_eq!(entries.len(), 4, "all four map entries:\n{}", outcome.toml);
+        for key in [".example.net", "*.example.com", "api.*", "example.com"] {
+            assert!(
+                entries.contains_key(key),
+                "{key} must be emitted:\n{}",
+                outcome.toml
+            );
+        }
+        assert!(
+            !outcome.report.contains("map no traducido"),
+            "the supported map must not remain a review:\n{}",
+            outcome.report
+        );
+        let check =
+            crate::validate::check(&parsed, &outcome.toml, std::path::Path::new("nginx.conf"));
+        assert!(check.is_valid(), "{check:?}");
+    }
+
+    #[test]
+    fn composite_map_source_stays_reviewed() {
+        let source = "http {\n  map \"$cookie_canary:$http_x_canary\" $shop_target {\n    \"on:\" canary;\n    default web;\n  }\n  server {\n    listen 127.0.0.1:8080;\n    server_name example.com;\n    location / { proxy_pass http://127.0.0.1:9000; }\n  }\n}\n";
+        let outcome = super::super::convert(super::super::Source::Nginx, source).expect("convert");
+        assert!(
+            !outcome.toml.contains("[maps.shop_target]"),
+            "a composite nginx source is not a single EQProxy map key:\n{}",
+            outcome.toml
+        );
+        assert!(
+            outcome.report.contains("map no traducido"),
+            "the unsupported source must stay visible:\n{}",
+            outcome.report
         );
     }
 

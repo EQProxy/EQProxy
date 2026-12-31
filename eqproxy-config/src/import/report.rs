@@ -122,6 +122,12 @@ pub fn emit_toml(conv: &Conv) -> String {
                 .collect();
             let _ = writeln!(out, "entries = {{ {} }}", entries.join(", "));
         }
+        if map.hostnames {
+            out.push_str("hostnames = true\n");
+        }
+        if map.volatile {
+            out.push_str("volatile = true\n");
+        }
         if let Some(default) = &map.default {
             let _ = writeln!(out, "default = {}", toml_string(default));
         }
@@ -181,6 +187,9 @@ pub fn emit_toml(conv: &Conv) -> String {
         }
         if listener.quic {
             out.push_str("quic = true\n");
+        }
+        if listener.force_proxy_date {
+            out.push_str("force_proxy_date = true\n");
         }
 
         if let Some((status, location)) = &listener.redirect {

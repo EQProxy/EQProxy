@@ -1524,6 +1524,7 @@ fn collect_maps(
                 super::MapIr {
                     entries: entries[index].clone(),
                     default: defaults[index].clone(),
+                    ..super::MapIr::default()
                 },
             );
             sources.insert(

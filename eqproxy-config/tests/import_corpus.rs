@@ -905,3 +905,84 @@ fn the_migration_reference_configs_import_and_validate() {
         assert!(!outcome.report.is_empty(), "{name}: empty report");
     }
 }
+
+/// v0.10.7 importer corpus: the native features added in S-01..S-05 now have
+/// exact source-level equivalents. The map is emitted with `hostnames` and
+/// `volatile`, `HAProxy` `errorfile` becomes a raw page whose headers survive,
+/// and the current-date `HAProxy` idiom becomes `force_proxy_date`. A generic
+/// response-header rule is deliberately not reinterpreted as a 100 Continue
+/// header: no supported source format exposes that interim directly.
+#[test]
+fn v0107_corpus_converts_map_raw_headers_and_current_date() {
+    let nginx_path = fixture("v0107-import/nginx-map-hostnames.conf");
+    let nginx = std::fs::read_to_string(&nginx_path).expect("read nginx corpus");
+    let outcome = import::convert(Source::Nginx, &nginx).expect("nginx map corpus imports");
+    let parsed = eqproxy_config::parse_str(&outcome.toml, &nginx_path).expect("nginx TOML parses");
+    let map = parsed
+        .maps
+        .get("backend_name")
+        .expect("the native map is emitted even before a rule references it");
+    assert!(map.hostnames && map.volatile, "{}", outcome.toml);
+    assert_eq!(map.default.as_deref(), Some("api"));
+    assert_eq!(
+        map.entries
+            .as_ref()
+            .map_or(0, std::collections::BTreeMap::len),
+        4,
+        "{}",
+        outcome.toml
+    );
+    assert!(
+        !outcome.report.contains("map no traducido"),
+        "{}",
+        outcome.report
+    );
+    let nginx_check = eqproxy_config::validate::check(&parsed, &outcome.toml, &nginx_path);
+    assert!(nginx_check.is_valid(), "{nginx_check:?}");
+
+    let haproxy_path = fixture("v0107-import/haproxy-errorfile-date.cfg");
+    let haproxy = std::fs::read_to_string(&haproxy_path).expect("read HAProxy corpus");
+    let outcome = import::convert(Source::Haproxy, &haproxy).expect("HAProxy corpus imports");
+    assert!(
+        outcome.toml.contains("force_proxy_date = true")
+            && outcome.toml.contains("format = \"raw\"")
+            && outcome.toml.contains("codes = [502]"),
+        "{}",
+        outcome.toml
+    );
+    assert!(
+        !outcome.report.contains("no copia el fichero")
+            && outcome.report.contains("force_proxy_date = true"),
+        "{}",
+        outcome.report
+    );
+    assert!(
+        outcome.report.lines().all(|line| {
+            !(line.contains("http-response set-header Date") && line.contains("response_headers"))
+        }),
+        "the current-date rule must not stay a generic response-header review:\n{}",
+        outcome.report
+    );
+    assert_eq!(outcome.counts.rejected, 0, "{}", outcome.report);
+    let parsed =
+        eqproxy_config::parse_str(&outcome.toml, &haproxy_path).expect("HAProxy TOML parses");
+    let check = eqproxy_config::validate::check(&parsed, &outcome.toml, &haproxy_path);
+    assert!(check.is_valid(), "{check:?}");
+
+    let boundary_path = fixture("v0107-import/haproxy-response-header-boundary.cfg");
+    let boundary = std::fs::read_to_string(&boundary_path).expect("read boundary corpus");
+    let outcome = import::convert(Source::Haproxy, &boundary).expect("boundary corpus imports");
+    assert!(
+        !outcome.toml.contains("continue_headers"),
+        "generic response headers are not 100 Continue fields:\n{}",
+        outcome.toml
+    );
+    assert!(
+        outcome
+            .report
+            .contains("http-response set-header X-Final yes")
+            && outcome.report.contains("response_headers"),
+        "the non-equivalent rule stays visible as a review:\n{}",
+        outcome.report
+    );
+}

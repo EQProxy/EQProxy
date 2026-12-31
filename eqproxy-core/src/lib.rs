@@ -15,7 +15,7 @@ pub mod tls_policy;
 
 pub use auth::{AuthUrl, BasicUsers, apr1_verify, basic_credentials, parse_auth_url};
 pub use expectation::{IpAllowlist, IpBlock, StatusExpectation};
-pub use maps::{HotMap, MapData, MapError, MapKey, MapRegistry};
+pub use maps::{HotMap, MapCache, MapData, MapError, MapKey, MapRegistry};
 pub use metrics::{
     Metrics, MetricsSnapshot, TlsDirection, TlsKxGroupSeen, TlsNegotiationRow,
     TlsNegotiationSnapshot, TlsTransport, TlsVersionSeen,

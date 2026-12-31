@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use eqproxy_core::expectation::{IpAllowlist, IpBlock, RegexMatcher, StatusExpectation};
 use eqproxy_core::maps;
-use eqproxy_core::rules::{Rule, validate_header_value, validate_location};
+use eqproxy_core::rules::{
+    Rule, validate_header_value, validate_header_value_with_map, validate_location,
+};
 use eqproxy_core::tls_policy::{KxGroupName, PqMode, validate_groups};
 
 use crate::error::{ConfigError, Location, codes};
@@ -633,14 +635,38 @@ fn check_maps(config: &Config, source: &str, file: &Path, result: &mut CheckResu
                         &section,
                     );
                 }
+                let mut hostname_keys = std::collections::HashSet::new();
                 for (key, value) in entries {
-                    if let Err(why) = maps::validate_key(key) {
+                    let key_check = if map.hostnames {
+                        maps::validate_hostname_key(key)
+                    } else {
+                        maps::validate_key(key)
+                    };
+                    if let Err(why) = key_check {
                         err!(
                             field("entries"),
                             why,
-                            "acme = \"vip\" (keys are single tokens)".to_owned(),
+                            if map.hostnames {
+                                "*.example.com = \"vip\" (hostnames use literal, *.suffix, .suffix or suffix.* keys)"
+                                    .to_owned()
+                            } else {
+                                "acme = \"vip\" (keys are single tokens)".to_owned()
+                            },
                             &section,
                         );
+                    }
+                    if map.hostnames {
+                        let normalized = key.to_ascii_lowercase();
+                        if !hostname_keys.insert(normalized.clone()) {
+                            err!(
+                                field("entries"),
+                                format!(
+                                    "duplicate hostname key {normalized:?}: hostnames match ASCII case-insensitively"
+                                ),
+                                "keep only one spelling of each hostname key".to_owned(),
+                                &section,
+                            );
+                        }
                     }
                     if let Err(why) = maps::validate_value(value) {
                         err!(
@@ -701,6 +727,8 @@ fn check_listeners(
         check_listener_forwarded(name, listener, source, file, result);
         check_listener_local_response(name, listener, source, file, result);
         check_listener_error_pages(name, listener, source, file, result);
+        check_listener_date(name, listener, source, file, result);
+        check_listener_continue_headers(name, listener, source, file, result);
         check_listener_compression(name, listener, source, file, result);
         check_listener_rules(name, listener, config, source, file, result);
         check_listener_warnings(name, listener, result);
@@ -1277,6 +1305,108 @@ fn check_listener_cache(
                 "disk_path is empty".to_owned(),
                 "disk_path = \"cache/web\" (omit for memory only)".to_owned(),
                 &section,
+            );
+        }
+    }
+}
+
+/// Origin/forced `Date` policy (ADR-0062).
+fn check_listener_date(
+    name: &str,
+    listener: &ListenerConfig,
+    source: &str,
+    file: &Path,
+    result: &mut CheckResult,
+) {
+    if listener.force_proxy_date && listener.mode != ListenerMode::Http {
+        push_semantic_error(
+            result,
+            file,
+            source,
+            format!("listener.{name}.force_proxy_date"),
+            "force_proxy_date is only meaningful in mode = \"http\"".to_owned(),
+            "mode = \"http\" or remove force_proxy_date".to_owned(),
+            "force_proxy_date",
+            codes::E_LISTENER,
+        );
+    }
+}
+
+/// Fields of the proxy-generated HTTP/1.1 `100 Continue` interim (S-05).
+fn check_listener_continue_headers(
+    name: &str,
+    listener: &ListenerConfig,
+    source: &str,
+    file: &Path,
+    result: &mut CheckResult,
+) {
+    const FORBIDDEN: &[&str] = &[
+        "content-length",
+        "transfer-encoding",
+        "connection",
+        "keep-alive",
+        "proxy-connection",
+        "proxy-authenticate",
+        "proxy-authorization",
+        "te",
+        "trailer",
+        "upgrade",
+    ];
+    if listener.continue_headers.is_empty() {
+        return;
+    }
+    let mut err = |field: String, cause: String, example: String, needle: &str| {
+        push_semantic_error(
+            result,
+            file,
+            source,
+            field,
+            cause,
+            example,
+            needle,
+            codes::E_LISTENER,
+        );
+    };
+    let field = |suffix: &str| format!("listener.{name}.{suffix}");
+    if listener.mode != ListenerMode::Http {
+        err(
+            field("continue_headers"),
+            "continue_headers is only meaningful in mode = \"http\"".to_owned(),
+            "mode = \"http\" or remove continue_headers".to_owned(),
+            "continue_headers",
+        );
+    }
+    for (index, op) in listener.continue_headers.iter().enumerate() {
+        let lower = op.name.to_ascii_lowercase();
+        if op.name.is_empty()
+            || op
+                .name
+                .bytes()
+                .any(|byte| byte <= 0x20 || byte == 0x7f || byte == b':')
+        {
+            err(
+                field(&format!("continue_headers[{index}].name")),
+                "not a valid header name".to_owned(),
+                "name = \"x-request-id\" (no spaces, control characters or :)".to_owned(),
+                "continue_headers",
+            );
+        }
+        if FORBIDDEN.contains(&lower.as_str()) {
+            err(
+                field(&format!("continue_headers[{index}].name")),
+                format!(
+                    "{lower} is a framing or connection field and cannot appear in the proxy-generated 100 Continue"
+                ),
+                "name = \"x-request-id\"".to_owned(),
+                "continue_headers",
+            );
+        }
+        if let Err(cause) = validate_header_value(&op.value) {
+            err(
+                field(&format!("continue_headers[{index}].value")),
+                cause.to_string(),
+                "value = \"$host\" (literal text or $remote_addr, $host, $scheme)".to_owned(),
+                "continue_headers",
             );
         }
     }
@@ -2266,11 +2396,18 @@ fn check_rule_headers(
                     &section,
                 );
             }
-            if let Err(cause) = validate_header_value(&op.value) {
+            let allow_map = op_field == "response_headers" && rule.map.is_some();
+            if let Err(cause) = validate_header_value_with_map(&op.value, allow_map) {
                 err(
                     rule_field(&format!("{op_field}[{j}].value")),
                     cause.to_string(),
-                    "value = \"$scheme\" (literal text or $remote_addr, $host, $scheme)".to_owned(),
+                    if allow_map {
+                        "value = \"$map\" (literal text or $remote_addr, $host, $scheme, $map)"
+                            .to_owned()
+                    } else {
+                        "value = \"$scheme\" (literal text or $remote_addr, $host, $scheme)"
+                            .to_owned()
+                    },
                     &section,
                 );
             }
@@ -4004,6 +4141,8 @@ mod tests {
                     cache: None,
                     rules: Vec::new(),
                     error_pages: Vec::new(),
+                    force_proxy_date: false,
+                    continue_headers: Vec::new(),
                 },
             );
         }
@@ -4731,6 +4870,303 @@ server = "127.0.0.1:9000"
 "#,
         );
         assert!(result.is_valid(), "errors: {:?}", result.errors);
+    }
+
+    #[test]
+    fn force_proxy_date_defaults_false_and_is_http_only() {
+        let file = PathBuf::from("eqproxy.toml");
+        let omitted = parse_str(
+            r#"
+schema_version = 1
+
+[listener.web]
+listen = "127.0.0.1:8080"
+mode = "http"
+backend = "api"
+
+[backend.api]
+server = "127.0.0.1:9000"
+"#,
+            &file,
+        )
+        .expect("valid TOML");
+        assert!(!omitted.listener["web"].force_proxy_date);
+
+        let tcp = check_source(
+            r#"
+schema_version = 1
+
+[listener.web]
+listen = "127.0.0.1:8080"
+mode = "tcp"
+backend = "api"
+force_proxy_date = true
+
+[backend.api]
+server = "127.0.0.1:9000"
+"#,
+        );
+        assert!(
+            tcp.errors.iter().any(|err| {
+                err.field
+                    .as_deref()
+                    .is_some_and(|field| field.ends_with(".force_proxy_date"))
+                    && err.cause.contains("mode = \"http\"")
+            }),
+            "TCP mode must reject force_proxy_date: {:?}",
+            tcp.errors
+        );
+
+        let http = check_source(
+            r#"
+schema_version = 1
+
+[listener.web]
+listen = "127.0.0.1:8080"
+mode = "http"
+backend = "api"
+force_proxy_date = true
+
+[backend.api]
+server = "127.0.0.1:9000"
+"#,
+        );
+        assert!(http.is_valid(), "errors: {:?}", http.errors);
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn continue_headers_validate_fields_and_are_http_only() {
+        let valid = check_source(
+            r#"
+schema_version = 1
+
+[listener.web]
+listen = "127.0.0.1:8080"
+mode = "http"
+backend = "api"
+continue_headers = [{ name = "X-Request-Id", value = "req-$host" }]
+
+[backend.api]
+server = "127.0.0.1:9000"
+"#,
+        );
+        assert!(valid.is_valid(), "errors: {:?}", valid.errors);
+
+        for forbidden in [
+            "Content-Length",
+            "Transfer-Encoding",
+            "Connection",
+            "Keep-Alive",
+            "TE",
+            "Upgrade",
+        ] {
+            let result = check_source(&format!(
+                r#"
+schema_version = 1
+
+[listener.web]
+listen = "127.0.0.1:8080"
+mode = "http"
+backend = "api"
+continue_headers = [{{ name = "{forbidden}", value = "x" }}]
+
+[backend.api]
+server = "127.0.0.1:9000"
+"#
+            ));
+            assert!(
+                result.errors.iter().any(|err| {
+                    err.field
+                        .as_deref()
+                        .is_some_and(|field| field.ends_with(".continue_headers[0].name"))
+                        && err.cause.contains(&forbidden.to_ascii_lowercase())
+                        && err.cause.contains("framing or connection")
+                        && err.cause.contains("100 Continue")
+                }),
+                "{forbidden} must be rejected with a clear diagnostic: {:?}",
+                result.errors
+            );
+        }
+
+        let bad_name = check_source(
+            r#"
+schema_version = 1
+
+[listener.web]
+listen = "127.0.0.1:8080"
+mode = "http"
+backend = "api"
+continue_headers = [{ name = "Bad Name", value = "x" }]
+
+[backend.api]
+server = "127.0.0.1:9000"
+"#,
+        );
+        assert!(
+            bad_name
+                .errors
+                .iter()
+                .any(|err| err.cause.contains("not a valid header name")),
+            "invalid name must be rejected: {:?}",
+            bad_name.errors
+        );
+
+        let bad_value = check_source(
+            r#"
+schema_version = 1
+
+[listener.web]
+listen = "127.0.0.1:8080"
+mode = "http"
+backend = "api"
+continue_headers = [{ name = "X-Request-Id", value = "$request_uri" }]
+
+[backend.api]
+server = "127.0.0.1:9000"
+"#,
+        );
+        assert!(
+            bad_value
+                .errors
+                .iter()
+                .any(|err| err.cause.contains("unknown placeholder")),
+            "invalid value template must be rejected: {:?}",
+            bad_value.errors
+        );
+
+        let tcp = check_source(
+            r#"
+schema_version = 1
+
+[listener.web]
+listen = "127.0.0.1:8080"
+mode = "tcp"
+backend = "api"
+continue_headers = [{ name = "X-Request-Id", value = "req" }]
+
+[backend.api]
+server = "127.0.0.1:9000"
+"#,
+        );
+        assert!(
+            tcp.errors.iter().any(|err| {
+                err.field
+                    .as_deref()
+                    .is_some_and(|field| field.ends_with(".continue_headers"))
+                    && err.cause.contains("mode = \"http\"")
+            }),
+            "TCP mode must reject continue_headers: {:?}",
+            tcp.errors
+        );
+    }
+
+    #[test]
+    fn map_response_placeholder_is_limited_to_rules_with_a_map_condition() {
+        let without_map = check_source(
+            r#"
+schema_version = 1
+
+[listener.web]
+listen = "127.0.0.1:8080"
+mode = "http"
+backend = "api"
+
+[[listener.web.rules]]
+host = "example.com"
+use_backend = "api"
+response_headers = [{ name = "x-map", value = "$map" }]
+
+[backend.api]
+server = "127.0.0.1:9000"
+"#,
+        );
+        assert!(
+            without_map.errors.iter().any(|err| {
+                err.field
+                    .as_deref()
+                    .is_some_and(|field| field.ends_with(".response_headers[0].value"))
+                    && err.cause.contains("unknown placeholder in value: \"map\"")
+            }),
+            "a rule without a map condition must not render $map: {:?}",
+            without_map.errors
+        );
+
+        let request_side = check_source(
+            r#"
+schema_version = 1
+
+[maps.hosts]
+entries = { "example.com" = "apex" }
+
+[listener.web]
+listen = "127.0.0.1:8080"
+mode = "http"
+backend = "api"
+
+[[listener.web.rules]]
+host = "example.com"
+map = { name = "hosts", key = "host" }
+use_backend = "api"
+set_headers = [{ name = "x-map", value = "$map" }]
+
+[backend.api]
+server = "127.0.0.1:9000"
+"#,
+        );
+        assert!(
+            request_side
+                .errors
+                .iter()
+                .any(|err| err.cause.contains("unknown placeholder in value: \"map\"")),
+            "$map is only available in response_headers: {:?}",
+            request_side.errors
+        );
+
+        let valid = check_source(
+            r#"
+schema_version = 1
+
+[maps.hosts]
+entries = { "example.com" = "apex" }
+
+[listener.web]
+listen = "127.0.0.1:8080"
+mode = "http"
+backend = "api"
+
+[[listener.web.rules]]
+host = "example.com"
+map = { name = "hosts", key = "host" }
+use_backend = "api"
+response_headers = [{ name = "x-map", value = "$map" }]
+
+[backend.api]
+server = "127.0.0.1:9000"
+"#,
+        );
+        assert!(valid.is_valid(), "errors: {:?}", valid.errors);
+    }
+
+    #[test]
+    fn map_volatile_is_optional_and_round_trips() {
+        let file = PathBuf::from("eqproxy.toml");
+        let default = parse_str(
+            "schema_version = 1\n[maps.hosts]\nentries = { \"example.com\" = \"apex\" }\n",
+            &file,
+        )
+        .expect("map without volatile parses");
+        assert!(
+            !default.maps["hosts"].volatile,
+            "volatile defaults to false"
+        );
+
+        let enabled = parse_str(
+            "schema_version = 1\n[maps.hosts]\nvolatile = true\nentries = { \"example.com\" = \"apex\" }\n",
+            &file,
+        )
+        .expect("map with volatile parses");
+        assert!(enabled.maps["hosts"].volatile);
     }
 
     #[test]
@@ -5813,6 +6249,58 @@ server = "127.0.0.1:9000"
             orphan.warnings.iter().any(|w| w.contains("[maps.t]")),
             "warnings: {:?}",
             orphan.warnings
+        );
+    }
+
+    #[test]
+    fn map_hostnames_validate_masks_and_case_insensitive_duplicates() {
+        let good = check_source(
+            "schema_version = 1\n\
+             [maps.hostnames]\n\
+             hostnames = true\n\
+             entries = { \"example.com\" = \"apex\", \"*.example.com\" = \"sub\", \".example.net\" = \"dot\", \"example.*\" = \"suffix\" }\n\
+             default = \"free\"\n",
+        );
+        assert!(good.is_valid(), "errors: {:?}", good.errors);
+
+        let bad_mask = check_source(
+            "schema_version = 1\n\
+             [maps.hostnames]\n\
+             hostnames = true\n\
+             entries = { \"foo*bar.example\" = \"x\" }\n",
+        );
+        assert!(
+            bad_mask.errors.iter().any(|e| {
+                e.field.as_deref() == Some("maps.hostnames.entries") && e.cause.contains("wildcard")
+            }),
+            "errors: {:?}",
+            bad_mask.errors
+        );
+
+        let duplicate = check_source(
+            "schema_version = 1\n\
+             [maps.hostnames]\n\
+             hostnames = true\n\
+             entries = { \"Example.com\" = \"1\", \"example.com\" = \"2\" }\n",
+        );
+        assert!(
+            duplicate.errors.iter().any(|e| {
+                e.field.as_deref() == Some("maps.hostnames.entries")
+                    && e.cause.contains("duplicate hostname key")
+            }),
+            "errors: {:?}",
+            duplicate.errors
+        );
+
+        let literal = check_source(
+            "schema_version = 1\n\
+             [maps.literal]\n\
+             entries = { \"foo*bar.example\" = \"x\" }\n",
+        );
+        assert!(
+            literal.is_valid(),
+            "without hostnames the wildcard-looking key stays literal: {:?}",
+            literal.errors
         );
     }
 

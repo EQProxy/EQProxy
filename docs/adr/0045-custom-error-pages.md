@@ -47,11 +47,35 @@ are already organised.
    request, rate limit). `intercept = true` additionally replaces a matching
    **upstream** response. An intercepted upstream connection is closed, never
    pooled: its body was not read.
-3. **`format = "raw"` keeps HAProxy files working.** The file is parsed at load
-   (status line, `Content-Type`, `Content-Length` consistency, no
-   `Transfer-Encoding`); a page whose status line is not in `codes`, or whose
-   length disagrees with its body, rejects the configuration. `status` and
-   `intercept` are refused on a raw page because its status line is fixed.
+3. **`format = "raw"` keeps HAProxy files working and preserves end-to-end
+   fields.** The file is a complete HTTP response. At load EQProxy validates
+   the status line, header syntax (token field names, no control characters),
+   a declared `Content-Length` against the body, and rejects
+   `Transfer-Encoding`: the raw page is served identity, chunked input is not
+   decoded and is therefore an unsupported input format. A page whose status
+   line is not in `codes`, or whose declared length disagrees with its body,
+   rejects the configuration. The file's `Content-Type` (the last one if
+   repeated, preserving the previous behaviour) overrides the configured
+   fallback; `status` and `intercept` are refused on a raw page because its
+   status line is fixed.
+
+   All other syntactically valid fields are kept in file order, including
+   repeated fields (for example `Set-Cookie` or `X-Trace`). At emission the
+   proxy owns `Server`, `Date`, `Connection`, `Content-Type`, `Content-Length`
+   and `Transfer-Encoding`; it filters those fields, the hop-by-hop list
+   (`Connection`, `Keep-Alive`, `Proxy-Connection`, `Proxy-Authenticate`,
+   `Proxy-Authorization`, `TE`, `Trailer`, `Upgrade`) and every field named by
+   any `Connection` value. `Content-Length` is always recomputed from the body
+   actually emitted (for `HEAD` the body is omitted while the length still
+   describes the payload) and `Transfer-Encoding` is never emitted: the page
+   is identity-framed. The error exchange is terminal and the HTTP/1 writer
+   closes the connection.
+
+   The real scope is the HTTP/1 response writer: direct HTTP/1.1 and the
+   HTTP/2 and HTTP/3 requests that share that engine through translation. The
+   HTTP/2/3 translators preserve the non-hop-by-hop fields and frame the body
+   themselves. gRPC's separate local-answer path and protocol-switch/tunnel
+   responses do not apply configured error-page headers.
 4. **Resolve once, serve from memory.** Files are read, bounded
    (`MAX_ERROR_PAGE_BYTES`, 64 KiB) and parsed when the snapshot is resolved,
    like certificates. A missing or malformed file fails startup/reload with
@@ -88,8 +112,9 @@ are already organised.
 
 ## Consequences
 
-- The schema, validation, CLI loader, HTTP/1.1 path (shared with h2 streams),
-  metrics, the four converters and `eqproxy.toml.example` learn the feature.
+- The schema, validation, CLI loader, HTTP/1.1 response writer (also used by
+  the HTTP/2 and HTTP/3 translation paths), metrics, the four converters and
+  `eqproxy.toml.example` learn the feature.
 - Validation can only check structure; file existence and raw syntax are
   checked at snapshot resolution, exactly like TLS material.
 - An intercepted response loses the origin's status-specific body; the status
@@ -111,6 +136,20 @@ are already organised.
   socket is served.
 - HAProxy, nginx and Envoy sources convert to pages that pass
   `eqproxy config validate`.
+
+## Importer outcome after v0.10.7 (S-08)
+
+- HAProxy `errorfile <code> <file>` is now converted to an
+  `[[listener.*.error_pages]]` entry with `format = "raw"`, the code list and
+  the operator's path. The importer still does not copy the file; raw pages
+  preserve their end-to-end fields at emission (S-03), and file existence and
+  raw syntax are checked when the configuration is loaded, like TLS material.
+- nginx `error_page` remains a review: its argument is a URI that nginx
+  resolves against `root`/`alias`, not a file path the importer can safely
+  preserve.
+- Envoy `local_reply_config.mappers[].headers_to_add` remains a review when
+  the body is inline: the schema can carry extra headers on a raw file, not on
+  an inline `body`. It is not silently dropped or approximated.
 
 ## Revisit triggers
 

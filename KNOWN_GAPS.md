@@ -5,8 +5,8 @@ Language: **English**.
 **What this page answers:** what the v0.10.6 release does not do, or does not
 prove yet, so a trial on a staging config starts from an honest list. It is not
 a roadmap; the reasons and the rejected alternatives are in the linked ADRs.
-Last reviewed 2026-12-25 for the v0.10.6 tree
-([release record](docs/release-0.10.6.md)); `v0.10.5` is a preserved tag whose
+Last reviewed 2026-12-31 for the v0.10.7 worktree; the current published
+release remains v0.10.6 ([release record](docs/release-0.10.6.md)); `v0.10.5` is a preserved tag whose
 publication was blocked at the Scout gate (see its record), `v0.10.4` was cut
 from `cff9b9a`, `v0.10.3` from `23de643`, `v0.10.2` from `3fc17b5`, `v0.10.1`
 from `2ba60d6` and `v0.10.0` from `bdf88bb`.
@@ -29,13 +29,6 @@ from `2ba60d6` and `v0.10.0` from `bdf88bb`.
 
 ## Implemented with narrower semantics
 
-- `map` conditions support `equals` matching only.
-- `error_pages` with `format = "raw"` keeps only the status, `Content-Type` and
-  body of the file; the generated `Date` replaces any written in it.
-- An origin that omits `Date` is relayed as-is: the proxy stamps only the
-  responses it generates itself.
-- The `100 Continue` interim response carries no header fields.
-
 - **Hybrid key exchange ships one group.** The only hybrid group exposed is
   `X25519MLKEM768`; `SecP256r1MLKEM768`, `SecP384r1MLKEM1024` and pure
   `MLKEM768` are rejected by the gate rather than accepted and ignored.
@@ -56,6 +49,28 @@ from `2ba60d6` and `v0.10.0` from `bdf88bb`.
 
 ## Experimental or unproven
 
+- **v0.10.7 residual protocol and scope limits.** The four narrow-semantics
+  entries were closed and removed by S-09; exact behavior, the row→test map
+  and the protocol matrix remain in
+  [docs/v0107-semantics-matrix.md](docs/v0107-semantics-matrix.md). Remaining
+  limits are: `map` is a key table for rule conditions and the `$map` response
+  placeholder, not a general variable/expression engine (`geo`, `set`,
+  `split_clients` and regex keys remain out of scope); raw error pages are
+  not templates or a byte-for-byte passthrough and `Transfer-Encoding` input
+  is refused; `force_proxy_date` is an HTTP-only ordinary/cache-response
+  policy and a missing origin `Date` is still not synthesized by default; and
+  configured `continue_headers` are delivered only in EQProxy's own HTTP/1.1
+  `100 Continue`. HTTP/2 informational responses remain status-only, HTTP/3
+  skips them, and gRPC/protocol-switch/tunnel paths do not use that emitter.
+  H2 and H3 now have dedicated real-binary E2E wire coverage in
+  `e2e_continue_headers.rs`; dedicated gRPC/tunnel field-delivery evidence
+  remains missing. The
+  permanent test targets are
+  [e2e_rules.rs](eqproxy-net/tests/e2e_rules.rs),
+  [e2e_map_volatile.rs](eqproxy-cli/tests/e2e_map_volatile.rs),
+  [e2e_error_page_raw_headers.rs](eqproxy-cli/tests/e2e_error_page_raw_headers.rs),
+  [e2e_date_cache.rs](eqproxy-cli/tests/e2e_date_cache.rs) and
+  [e2e_continue_headers.rs](eqproxy-cli/tests/e2e_continue_headers.rs).
 - **HTTP/3** is experimental but **maintained**: browsers and `curl` over h3
   are unverified, and the QUIC adversarial tests of
   [THREAT_MODEL](THREAT_MODEL.md) T19 are not executed

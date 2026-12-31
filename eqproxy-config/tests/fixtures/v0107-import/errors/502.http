@@ -1,0 +1,10 @@
+HTTP/1.1 502 Bad Gateway
+Content-Type: text/plain; charset=utf-8
+Content-Length: 4
+X-Page: preserved
+Cache-Control: no-store
+Server: page-owned
+Date: Sun, 06 Nov 1994 08:49:37 GMT
+Connection: close
+
+busy

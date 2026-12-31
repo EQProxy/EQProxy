@@ -3,12 +3,16 @@
 //! `HAProxy`'s `errorfile <code> <file>` does not store a payload: the file is
 //! a **complete HTTP response** (status line, headers, body). `EQProxy` keeps
 //! that spelling working by parsing the file at load time and serving its
-//! status, content type and body, so an operator can move an `errorfile`
-//! without rewriting it.
+//! status, content type, body and valid extra response headers, so an
+//! operator can move an `errorfile` without rewriting it.
 //!
 //! The parser is strict on purpose: a file whose declared `Content-Length`
 //! disagrees with the bytes it carries is rejected instead of served short,
 //! and a chunked response is refused because the page is served as identity.
+//! `Transfer-Encoding` is therefore an unsupported input encoding, not a field
+//! silently forwarded. Header names and values are validated here; proxy-owned
+//! output fields, hop-by-hop fields and fields nominated by `Connection` are
+//! filtered by the runtime at emission (ADR-0045 decision 3).
 
 /// A parsed raw error page.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,6 +21,11 @@ pub struct RawErrorPage {
     pub status: u16,
     /// `Content-Type` header, when the file declares one.
     pub content_type: Option<String>,
+    /// Remaining syntactically valid response fields in file order, with
+    /// repeated fields preserved. `Content-Type`, `Content-Length` and
+    /// `Transfer-Encoding` are handled separately: the first two are
+    /// output-owned/validated and the last is rejected at load.
+    pub headers: Vec<(String, String)>,
     /// Payload (everything after the head terminator).
     pub body: Vec<u8>,
 }
@@ -65,6 +74,7 @@ pub fn parse_raw_error_page(bytes: &[u8]) -> Result<RawErrorPage, String> {
 
     let mut content_type = None;
     let mut declared_length: Option<usize> = None;
+    let mut headers = Vec::new();
     for line in lines {
         let line =
             std::str::from_utf8(line).map_err(|_| "a header line is not valid UTF-8".to_owned())?;
@@ -78,6 +88,15 @@ pub fn parse_raw_error_page(bytes: &[u8]) -> Result<RawErrorPage, String> {
         };
         let name = name.trim();
         let value = value.trim();
+        if name.is_empty() || !name.bytes().all(is_token_char) {
+            return Err(format!("\"{name}\" is not a valid header name"));
+        }
+        if value
+            .bytes()
+            .any(|byte| (byte < 0x20 && byte != b'\t') || byte == 0x7f)
+        {
+            return Err(format!("header \"{name}\" contains a control character"));
+        }
         if name.eq_ignore_ascii_case("content-type") {
             content_type = Some(value.to_owned());
         } else if name.eq_ignore_ascii_case("content-length") {
@@ -92,6 +111,8 @@ pub fn parse_raw_error_page(bytes: &[u8]) -> Result<RawErrorPage, String> {
                  sets the length)"
                     .to_owned(),
             );
+        } else {
+            headers.push((name.to_owned(), value.to_owned()));
         }
     }
     if let Some(declared) = declared_length
@@ -105,8 +126,14 @@ pub fn parse_raw_error_page(bytes: &[u8]) -> Result<RawErrorPage, String> {
     Ok(RawErrorPage {
         status,
         content_type,
+        headers,
         body,
     })
+}
+
+/// RFC 9110 token character used for response field names.
+fn is_token_char(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte)
 }
 
 #[cfg(test)]
@@ -115,14 +142,37 @@ mod tests {
 
     #[test]
     fn a_complete_response_is_parsed_into_status_type_and_body() {
-        let raw = b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: 6\r\n\r\n<p>no\n";
+        let raw = b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: 6\r\nX-Request-Id: req-1\r\nCache-Control: no-store\r\nX-Trace: one\r\nX-Trace: two\r\n\r\n<p>no\n";
         let page = parse_raw_error_page(raw).expect("valid raw page");
         assert_eq!(page.status, 503);
         assert_eq!(
             page.content_type.as_deref(),
             Some("text/html; charset=utf-8")
         );
+        assert_eq!(
+            page.headers,
+            vec![
+                ("X-Request-Id".to_owned(), "req-1".to_owned()),
+                ("Cache-Control".to_owned(), "no-store".to_owned()),
+                ("X-Trace".to_owned(), "one".to_owned()),
+                ("X-Trace".to_owned(), "two".to_owned()),
+            ],
+            "extra fields keep order and repeated values; framing/type are separate"
+        );
         assert_eq!(page.body, b"<p>no\n");
+    }
+
+    #[test]
+    fn invalid_header_names_and_values_are_rejected() {
+        let err = parse_raw_error_page(b"HTTP/1.1 502 Bad Gateway\r\nBad Header: x\r\n\r\n")
+            .expect_err("space is not a token");
+        assert!(err.contains("not a valid header name"), "{err}");
+        let err = parse_raw_error_page(b"HTTP/1.1 502 Bad Gateway\r\nX-Test: a\x00b\r\n\r\n")
+            .expect_err("control in value");
+        assert!(err.contains("control character"), "{err}");
+        let err = parse_raw_error_page(b"HTTP/1.1 502 Bad Gateway\r\nX-Test: a\rb\r\n\r\n")
+            .expect_err("carriage return in value");
+        assert!(err.contains("control character"), "{err}");
     }
 
     #[test]

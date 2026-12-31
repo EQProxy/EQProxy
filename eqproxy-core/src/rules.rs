@@ -40,7 +40,7 @@
 use std::net::IpAddr;
 
 use crate::expectation::{IpAllowlist, RegexMatcher};
-use crate::maps::{MapKey, MapRegistry};
+use crate::maps::{MapCache, MapKey, MapRegistry};
 
 /// Facts of the request being routed. `host` is the parsed Host (normalized
 /// by the request parser: lowercased, one trailing DNS dot removed; may
@@ -621,7 +621,18 @@ impl Rule {
     /// allocated unless an explanation was requested.
     #[must_use]
     pub fn matches(&self, facts: &RequestFacts<'_>) -> bool {
-        self.evaluate(facts, None)
+        let mut cache = MapCache::new();
+        self.matches_with_cache(facts, &mut cache)
+    }
+
+    /// [`Self::matches`] using a caller-owned per-request map cache.
+    ///
+    /// The request engine shares one [`MapCache`] across the route decision
+    /// and later response-header rendering. A non-volatile map keeps its first
+    /// result for that exchange; a volatile map re-evaluates on each use.
+    #[must_use]
+    pub fn matches_with_cache(&self, facts: &RequestFacts<'_>, cache: &mut MapCache) -> bool {
+        self.evaluate(facts, None, cache)
     }
 
     /// `Ok(())` when the rule matches; `Err(reason)` names the first
@@ -636,8 +647,23 @@ impl Rule {
     /// traffic decision and the diagnostic text cannot diverge.
     #[allow(clippy::too_many_lines)]
     pub fn explain(&self, facts: &RequestFacts<'_>) -> Result<(), String> {
+        let mut cache = MapCache::new();
+        self.explain_with_cache(facts, &mut cache)
+    }
+
+    /// [`Self::explain`] using a caller-owned per-request map cache.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` with the first failing condition's reason, exactly like
+    /// [`Self::explain`].
+    pub fn explain_with_cache(
+        &self,
+        facts: &RequestFacts<'_>,
+        cache: &mut MapCache,
+    ) -> Result<(), String> {
         let mut reason = String::new();
-        if self.evaluate(facts, Some(&mut reason)) {
+        if self.evaluate(facts, Some(&mut reason), cache) {
             Ok(())
         } else {
             Err(reason)
@@ -649,7 +675,12 @@ impl Rule {
     /// rendered into it (the exact `config explain` text); when it is `None`
     /// no message is built (the proxy's per-request hot path).
     #[allow(clippy::too_many_lines)]
-    fn evaluate(&self, facts: &RequestFacts<'_>, mut reason: Option<&mut String>) -> bool {
+    fn evaluate(
+        &self,
+        facts: &RequestFacts<'_>,
+        mut reason: Option<&mut String>,
+        cache: &mut MapCache,
+    ) -> bool {
         if let Some(host) = &self.host
             && !host_matches(host, facts.host)
         {
@@ -739,24 +770,22 @@ impl Rule {
             return false;
         }
         if let Some(map) = &self.map {
-            let key = map.key.select(facts);
-            let Some(hot) = facts.maps.get(&map.name) else {
+            let Some(value) = cache.resolve(facts, &map.name, &map.key) else {
                 if let Some(out) = reason.as_deref_mut() {
-                    *out = format!("map {:?}: not loaded", map.name);
-                }
-                return false;
-            };
-            let data = hot.get();
-            let Some(value) = data.lookup(&key) else {
-                if let Some(out) = reason.as_deref_mut() {
-                    *out = format!("map {:?}: key {:?} has no entry", map.name, key);
+                    if facts.maps.get(&map.name).is_none() {
+                        *out = format!("map {:?}: not loaded", map.name);
+                    } else {
+                        let key = map.key.select(facts);
+                        *out = format!("map {:?}: key {:?} has no entry", map.name, key);
+                    }
                 }
                 return false;
             };
             if let Some(want) = &map.equals
-                && value != want
+                && value.as_str() != want.as_str()
             {
                 if let Some(out) = reason {
+                    let key = map.key.select(facts);
                     *out = format!(
                         "map {:?}: key {:?} -> {value:?}, expected {want:?}",
                         map.name, key
@@ -766,6 +795,13 @@ impl Rule {
             }
         }
         true
+    }
+
+    /// The rule's map condition, when it has one: the map name and the key
+    /// selector whose result a later response-header `$map` consumes.
+    #[must_use]
+    pub fn map_condition(&self) -> Option<(&str, &MapKey)> {
+        self.map.as_ref().map(|map| (map.name.as_str(), &map.key))
     }
 }
 
@@ -973,19 +1009,40 @@ pub fn render_location(template: &str, host: &str, target: &str) -> Result<Strin
 /// Returns `RenderError` when the template carries control characters or a
 /// `$` that starts no supported placeholder.
 pub fn validate_header_value(template: &str) -> Result<(), RenderError> {
+    validate_header_value_with_map(template, false)
+}
+
+/// Validates a header value template with optional `$map`.
+///
+/// `$map` is admitted only when `allow_map` is true (the config gate sets it
+/// for `response_headers` of a rule that has a `map` condition). The map value
+/// is the matched rule's map result at the point the response headers are
+/// rendered; with `map.volatile = true` that is a fresh evaluation.
+///
+/// # Errors
+///
+/// Returns `RenderError` when the template carries control characters or a
+/// `$` that starts no supported placeholder.
+pub fn validate_header_value_with_map(template: &str, allow_map: bool) -> Result<(), RenderError> {
     if template.bytes().any(|b| b < 0x20 || b == 0x7f) {
         return Err(RenderError::ControlCharacters { field: "value" });
     }
+    let allowed = if allow_map {
+        "$remote_addr, $host, $scheme and $map"
+    } else {
+        "$remote_addr, $host and $scheme"
+    };
     for after in template.split('$').skip(1) {
-        if !["remote_addr", "scheme", "host"]
+        let known = ["remote_addr", "scheme", "host"]
             .into_iter()
             .any(|placeholder| after.starts_with(placeholder))
-        {
+            || (allow_map && after.starts_with("map"));
+        if !known {
             let shown: String = after.chars().take(12).collect();
             return Err(RenderError::UnknownPlaceholder {
                 field: "value",
                 shown,
-                allowed: "$remote_addr, $host and $scheme",
+                allowed,
             });
         }
     }
@@ -1009,11 +1066,35 @@ pub fn render_header_value(
     host: &str,
     scheme: &str,
 ) -> Result<String, RenderError> {
-    validate_header_value(template)?;
+    render_header_value_with_map(template, remote_addr, host, scheme, None)
+}
+
+/// Renders a validated header value template with the matched rule's map
+/// result available to `$map`. `None` keeps the original three placeholders.
+///
+/// # Errors
+///
+/// Returns `RenderError` only when `template` fails
+/// [`validate_header_value_with_map`] (defense in depth: the config gate
+/// already checked it).
+pub fn render_header_value_with_map(
+    template: &str,
+    remote_addr: &str,
+    host: &str,
+    scheme: &str,
+    map_value: Option<&str>,
+) -> Result<String, RenderError> {
+    validate_header_value_with_map(template, map_value.is_some())?;
+    let allowed = if map_value.is_some() {
+        "$remote_addr, $host, $scheme and $map"
+    } else {
+        "$remote_addr, $host and $scheme"
+    };
     let values = [
         ("remote_addr", remote_addr),
         ("scheme", scheme),
         ("host", host),
+        ("map", map_value.unwrap_or("")),
     ];
     let mut out = String::with_capacity(template.len() + 16);
     let mut rest = template;
@@ -1027,7 +1108,7 @@ pub fn render_header_value(
             .ok_or_else(|| RenderError::UnknownPlaceholder {
                 field: "value",
                 shown: after.chars().take(12).collect(),
-                allowed: "$remote_addr, $host and $scheme",
+                allowed,
             })?;
         out.push_str(value);
         rest = tail;
@@ -1066,6 +1147,28 @@ mod tests {
         assert_eq!(
             render_header_value("on", "1.1.1.1", "x", "http").unwrap(),
             "on"
+        );
+    }
+
+    #[test]
+    fn map_placeholder_renders_only_when_a_map_value_is_available() {
+        assert!(validate_header_value("$map").is_err());
+        assert!(validate_header_value_with_map("$map", false).is_err());
+        assert!(validate_header_value_with_map("$map", true).is_ok());
+        assert_eq!(
+            render_header_value_with_map(
+                "host=$host map=$map",
+                "10.0.0.9",
+                "ex.com:8443",
+                "https",
+                Some("apex"),
+            )
+            .expect("renders when allowed"),
+            "host=ex.com:8443 map=apex"
+        );
+        assert!(
+            render_header_value_with_map("$map", "10.0.0.9", "ex.com", "http", None).is_err(),
+            "a rule without a map value cannot render $map"
         );
     }
 
@@ -1552,6 +1655,53 @@ mod tests {
         assert_eq!(
             rule.explain(&miss),
             Err("map \"tenants\": key \"\" has no entry".to_owned())
+        );
+    }
+
+    #[test]
+    fn hostname_map_matches_apex_and_subdomain_through_the_host_key() {
+        let mut registry = MapRegistry::new();
+        registry.insert(crate::maps::HotMap::new(
+            "hosts",
+            crate::maps::MapData::parse_with_hostnames(
+                "example.com apex\n*.example.com sub\n",
+                Some("free".to_owned()),
+                true,
+            )
+            .expect("hostnames map parses"),
+            None,
+            std::time::Duration::ZERO,
+        ));
+        let rule = compile(&RuleSpec {
+            name: "apex".to_owned(),
+            map: Some(MapConditionSpec {
+                name: "hosts".to_owned(),
+                key: Some("host".to_owned()),
+                header: None,
+                equals: Some("apex".to_owned()),
+            }),
+            ..RuleSpec::default()
+        });
+
+        let mut apex = facts("GET", "EXAMPLE.COM:8443", "/");
+        apex.maps = &registry;
+        assert!(
+            rule.matches(&apex),
+            "the normalized Host key matches the case-insensitive apex"
+        );
+
+        let mut subdomain = facts("GET", "a.example.com", "/");
+        subdomain.maps = &registry;
+        assert_eq!(
+            rule.explain(&subdomain),
+            Err("map \"hosts\": key \"a.example.com\" -> \"sub\", expected \"apex\"".to_owned())
+        );
+
+        let mut absent = facts("GET", "other.test", "/");
+        absent.maps = &registry;
+        assert_eq!(
+            rule.explain(&absent),
+            Err("map \"hosts\": key \"other.test\" -> \"free\", expected \"apex\"".to_owned())
         );
     }
 

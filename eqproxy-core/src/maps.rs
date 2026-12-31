@@ -8,9 +8,18 @@
 //!   normalization, no CIDR, no wildcards). The key is selected from the
 //!   request with [`MapKey`]; a missing request header produces the
 //!   empty key, which never matches an entry (keys are never empty).
+//! - With `hostnames = true`, string keys match ASCII case-insensitively as
+//!   hostnames: a literal key first, then a leading-dot name (`.example.com`,
+//!   matching both `example.com` and its subdomains), the longest `*.suffix`
+//!   mask, the longest `suffix.*` mask, and finally `default`. With the flag
+//!   off, all keys remain literal and case-sensitive.
 //! - Lookup returns the mapped value, or the map's `default` when the
 //!   key has no entry (like nginx `map`'s `default`). A map without a
 //!   `default` has no value for absent keys.
+//! - Within one request the first lookup is remembered for later uses
+//!   unless the map is `volatile`; a volatile map re-reads the current
+//!   snapshot and the current request facts on every use. The cache is
+//!   local to one exchange and is never shared across requests.
 //! - The file format is line oriented: `key value` separated by
 //!   whitespace (the value is the rest of the line, trimmed — it may
 //!   contain spaces), a bare `key` maps to `""`, blank lines are
@@ -27,7 +36,7 @@
 //! [`MAX_MAP_VALUE_BYTES`] per value and [`MAX_MAP_FILE_BYTES`] per
 //! file.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
@@ -104,6 +113,56 @@ pub fn validate_key(key: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Validates a key used by a map with `hostnames = true`.
+///
+/// The exact key is still literal (but matched ASCII case-insensitively); the
+/// only wildcard forms are nginx-style hostname masks: a leading `*.` suffix
+/// mask (`*.example.com`), a trailing `.*` prefix mask (`example.*`), or a
+/// leading-dot shorthand (`.example.com`) that matches the apex and all
+/// subdomains.
+///
+/// # Errors
+///
+/// Returns `Err` naming the malformed wildcard, mask or root dot.
+pub fn validate_hostname_key(key: &str) -> Result<(), String> {
+    validate_key(key)?;
+    if key.ends_with('.') {
+        return Err(format!(
+            "hostname key {key:?} ends with a dot (hostnames are matched without the root dot)"
+        ));
+    }
+    if key.starts_with("*.") {
+        if key[1..].len() <= 1 || key[1..].contains('*') {
+            return Err(format!(
+                "hostname key {key:?} is not a valid `*.suffix` mask (example: \"*.example.com\")"
+            ));
+        }
+        return Ok(());
+    }
+    if key.starts_with('.') {
+        if key.len() <= 1 || key.contains('*') {
+            return Err(format!(
+                "hostname key {key:?} is not a valid `.suffix` name (example: \".example.com\")"
+            ));
+        }
+        return Ok(());
+    }
+    if key.ends_with(".*") {
+        if key.len() <= 2 || key[..key.len() - 1].contains('*') {
+            return Err(format!(
+                "hostname key {key:?} is not a valid `suffix.*` mask (example: \"example.*\")"
+            ));
+        }
+        return Ok(());
+    }
+    if key.contains('*') {
+        return Err(format!(
+            "hostname key {key:?} has a wildcard outside a leading `*.` or trailing `.*` mask"
+        ));
+    }
+    Ok(())
+}
+
 /// Validates one map value (shared by the file parser and the config
 /// gate). Values may be empty (presence-style maps).
 ///
@@ -124,6 +183,98 @@ pub fn validate_value(value: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Precomputed hostname matching tables for `hostnames = true`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct HostnameRules {
+    /// Lowercased literal keys.
+    exact: HashSet<String>,
+    /// Longest-first `(*.suffix or .suffix, stored key)` masks.
+    prefix: Vec<(String, String)>,
+    /// Longest-first `(suffix.*, stored key)` masks.
+    suffix: Vec<(String, String)>,
+}
+
+impl HostnameRules {
+    fn lookup<'a>(&self, entries: &'a HashMap<String, String>, key: &str) -> Option<&'a str> {
+        let key = key.to_ascii_lowercase();
+        if self.exact.contains(&key) {
+            return entries.get(&key).map(String::as_str);
+        }
+        let dotted = format!(".{key}");
+        if let Some(value) = entries.get(&dotted) {
+            return Some(value.as_str());
+        }
+        for (suffix, pattern) in &self.prefix {
+            if key.len() > suffix.len()
+                && key.ends_with(suffix)
+                && let Some(value) = entries.get(pattern)
+            {
+                return Some(value.as_str());
+            }
+        }
+        for (prefix, pattern) in &self.suffix {
+            if key.len() > prefix.len()
+                && key.starts_with(prefix)
+                && let Some(value) = entries.get(pattern)
+            {
+                return Some(value.as_str());
+            }
+        }
+        None
+    }
+}
+
+/// Turns validated raw entries into the lowercased table plus its mask lists.
+fn normalize_hostnames(
+    entries: HashMap<String, String>,
+) -> Result<(HashMap<String, String>, HostnameRules), MapError> {
+    let mut normalized = HashMap::with_capacity(entries.len());
+    let mut rules = HostnameRules::default();
+    for (raw_key, value) in entries {
+        validate_hostname_key(&raw_key).map_err(|why| {
+            map_err(
+                None,
+                why,
+                "example.com = \"vip\" (or *.example.com, .example.com, example.*)",
+            )
+        })?;
+        let key = raw_key.to_ascii_lowercase();
+        if normalized.contains_key(&key) {
+            return Err(map_err(
+                None,
+                format!("duplicate hostname key {key:?}: hostnames match ASCII case-insensitively"),
+                "keep only one spelling of each hostname key",
+            ));
+        }
+        if key.starts_with("*.") {
+            rules.prefix.push((key[1..].to_owned(), key.clone()));
+        } else if key.starts_with('.') {
+            rules.prefix.push((key.clone(), key.clone()));
+        } else if key.ends_with(".*") {
+            rules
+                .suffix
+                .push((key[..key.len() - 1].to_owned(), key.clone()));
+        } else {
+            rules.exact.insert(key.clone());
+        }
+        normalized.insert(key, value);
+    }
+    // Longest suffix wins. For the same suffix, an explicit `*.name` beats
+    // the leading-dot shorthand `.name`.
+    rules.prefix.sort_by(|a, b| {
+        b.0.len()
+            .cmp(&a.0.len())
+            .then_with(|| b.1.starts_with('*').cmp(&a.1.starts_with('*')))
+            .then_with(|| a.1.cmp(&b.1))
+    });
+    // Longest prefix wins for `name.*`; the same-length tie is arbitrary but
+    // deterministic (the keys are distinct, so it cannot change a result).
+    rules
+        .suffix
+        .sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.1.cmp(&b.1)));
+    Ok((normalized, rules))
+}
+
 /// One immutable snapshot of a map's data ([`HotMap`] swaps these in
 /// hot). `hash` fingerprints the source bytes so the file watcher can
 /// detect changes without re-parsing.
@@ -132,6 +283,9 @@ pub struct MapData {
     entries: HashMap<String, String>,
     default: Option<String>,
     hash: u64,
+    hostnames: bool,
+    volatile: bool,
+    hostname_rules: Option<HostnameRules>,
 }
 
 impl MapData {
@@ -143,6 +297,39 @@ impl MapData {
     /// an invalid key or value, a duplicate key, or more than
     /// [`MAX_MAP_ENTRIES`] entries.
     pub fn parse(text: &str, default: Option<String>) -> Result<Self, MapError> {
+        Self::parse_with_hostnames(text, default, false)
+    }
+
+    /// Parses map text with an explicit hostname-matching mode.
+    ///
+    /// # Errors
+    ///
+    /// Returns `MapError` with line, cause and example on a malformed line,
+    /// invalid key/value, duplicate key, invalid hostname mask, or more than
+    /// [`MAX_MAP_ENTRIES`] entries.
+    pub fn parse_with_hostnames(
+        text: &str,
+        default: Option<String>,
+        hostnames: bool,
+    ) -> Result<Self, MapError> {
+        Self::parse_with_options(text, default, hostnames, false)
+    }
+
+    /// Parses map text with explicit hostname-matching and volatility modes.
+    ///
+    /// `volatile` only changes when the map is evaluated at runtime; parsing
+    /// and lookup precedence are identical with either value.
+    ///
+    /// # Errors
+    ///
+    /// Returns `MapError` for every reason
+    /// [`MapData::parse_with_hostnames`] reports.
+    pub fn parse_with_options(
+        text: &str,
+        default: Option<String>,
+        hostnames: bool,
+        volatile: bool,
+    ) -> Result<Self, MapError> {
         if let Some(value) = &default {
             validate_value(value).map_err(|why| map_err(None, why, "default = \"deny\""))?;
         }
@@ -160,16 +347,33 @@ impl MapData {
                 None => (trimmed, ""),
             };
             validate_key(key).map_err(|why| map_err(Some(line_no), why, "acme premium"))?;
+            if hostnames {
+                validate_hostname_key(key).map_err(|why| {
+                    map_err(
+                        Some(line_no),
+                        why,
+                        "*.example.com = \"vip\" (or example.com, .example.com, example.*)",
+                    )
+                })?;
+            }
             validate_value(value)
                 .map_err(|why| map_err(Some(line_no), why, "acme premium (value = one line)"))?;
-            if let Some(prev) = first_line.get(key) {
+            let unique_key = if hostnames {
+                key.to_ascii_lowercase()
+            } else {
+                key.to_owned()
+            };
+            if let Some(prev) = first_line.get(&unique_key) {
                 return Err(map_err(
                     Some(line_no),
-                    format!("duplicate key {key:?} (first defined at line {prev})"),
+                    format!(
+                        "duplicate {} {unique_key:?} (first defined at line {prev})",
+                        if hostnames { "hostname key" } else { "key" }
+                    ),
                     "each key appears exactly once in the file",
                 ));
             }
-            first_line.insert(key.to_owned(), line_no);
+            first_line.insert(unique_key, line_no);
             if entries.len() >= MAX_MAP_ENTRIES {
                 return Err(map_err(
                     Some(line_no),
@@ -179,10 +383,19 @@ impl MapData {
             }
             entries.insert(key.to_owned(), value.to_owned());
         }
+        let (entries, hostname_rules) = if hostnames {
+            let (entries, rules) = normalize_hostnames(entries)?;
+            (entries, Some(rules))
+        } else {
+            (entries, None)
+        };
         Ok(Self {
             entries,
             default,
             hash: fingerprint(text.as_bytes()),
+            hostnames,
+            volatile,
+            hostname_rules,
         })
     }
 
@@ -193,6 +406,36 @@ impl MapData {
     /// Returns `MapError` when the bytes are not UTF-8, or for every reason
     /// [`MapData::parse`] reports.
     pub fn parse_bytes(bytes: &[u8], default: Option<String>) -> Result<Self, MapError> {
+        Self::parse_bytes_with_hostnames(bytes, default, false)
+    }
+
+    /// Parses raw file bytes with an explicit hostname-matching mode.
+    ///
+    /// # Errors
+    ///
+    /// Returns `MapError` when the bytes are not UTF-8, or for every reason
+    /// [`MapData::parse_with_hostnames`] reports.
+    pub fn parse_bytes_with_hostnames(
+        bytes: &[u8],
+        default: Option<String>,
+        hostnames: bool,
+    ) -> Result<Self, MapError> {
+        Self::parse_bytes_with_options(bytes, default, hostnames, false)
+    }
+
+    /// Parses raw file bytes with explicit hostname-matching and volatility
+    /// modes.
+    ///
+    /// # Errors
+    ///
+    /// Returns `MapError` when the bytes are not UTF-8, or for every reason
+    /// [`MapData::parse_with_options`] reports.
+    pub fn parse_bytes_with_options(
+        bytes: &[u8],
+        default: Option<String>,
+        hostnames: bool,
+        volatile: bool,
+    ) -> Result<Self, MapError> {
         let text = std::str::from_utf8(bytes).map_err(|_| {
             map_err(
                 None,
@@ -200,7 +443,7 @@ impl MapData {
                 "save the map file as UTF-8 text",
             )
         })?;
-        let mut data = Self::parse(text, default)?;
+        let mut data = Self::parse_with_options(text, default, hostnames, volatile)?;
         data.hash = fingerprint(bytes);
         Ok(data)
     }
@@ -214,6 +457,37 @@ impl MapData {
     pub fn from_entries(
         entries: &BTreeMap<String, String>,
         default: Option<String>,
+    ) -> Result<Self, MapError> {
+        Self::from_entries_with_hostnames(entries, default, false)
+    }
+
+    /// Builds a map from inline entries with an explicit hostname mode.
+    ///
+    /// # Errors
+    ///
+    /// Returns `MapError` naming the entry when a key or value is invalid, a
+    /// hostname key is malformed/duplicated case-insensitively, or the entry
+    /// budget is exceeded.
+    pub fn from_entries_with_hostnames(
+        entries: &BTreeMap<String, String>,
+        default: Option<String>,
+        hostnames: bool,
+    ) -> Result<Self, MapError> {
+        Self::from_entries_with_options(entries, default, hostnames, false)
+    }
+
+    /// Builds a map from inline entries with explicit hostname-matching and
+    /// volatility modes.
+    ///
+    /// # Errors
+    ///
+    /// Returns `MapError` for every reason
+    /// [`MapData::from_entries_with_hostnames`] reports.
+    pub fn from_entries_with_options(
+        entries: &BTreeMap<String, String>,
+        default: Option<String>,
+        hostnames: bool,
+        volatile: bool,
     ) -> Result<Self, MapError> {
         if entries.len() > MAX_MAP_ENTRIES {
             return Err(map_err(
@@ -230,21 +504,43 @@ impl MapData {
         }
         for (key, value) in entries {
             validate_key(key).map_err(|why| map_err(None, why, "acme = \"premium\""))?;
+            if hostnames {
+                validate_hostname_key(key).map_err(|why| {
+                    map_err(
+                        None,
+                        why,
+                        "*.example.com = \"vip\" (or example.com, .example.com, example.*)",
+                    )
+                })?;
+            }
             validate_value(value).map_err(|why| map_err(None, why, "acme = \"premium\""))?;
         }
+        let raw: HashMap<String, String> = entries
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        let (entries, hostname_rules) = if hostnames {
+            let (entries, rules) = normalize_hostnames(raw)?;
+            (entries, Some(rules))
+        } else {
+            (raw, None)
+        };
         Ok(Self {
-            entries: entries
-                .iter()
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect(),
+            entries,
             default,
             hash: 0,
+            hostnames,
+            volatile,
+            hostname_rules,
         })
     }
 
     /// The mapped value, or `default` when the key has no entry.
     #[must_use]
     pub fn lookup(&self, key: &str) -> Option<&str> {
+        if let Some(rules) = &self.hostname_rules {
+            return rules.lookup(&self.entries, key).or(self.default.as_deref());
+        }
         self.entries
             .get(key)
             .map(String::as_str)
@@ -273,6 +569,18 @@ impl MapData {
     #[must_use]
     pub fn hash(&self) -> u64 {
         self.hash
+    }
+
+    /// Whether keys use hostname matching (`hostnames = true`).
+    #[must_use]
+    pub fn hostnames(&self) -> bool {
+        self.hostnames
+    }
+
+    /// Whether the map is re-evaluated on every use (`volatile = true`).
+    #[must_use]
+    pub fn volatile(&self) -> bool {
+        self.volatile
     }
 }
 
@@ -347,8 +655,15 @@ impl HotMap {
     /// Returns `MapError` when the new bytes do not parse; the map keeps
     /// serving the previous data.
     pub fn update_bytes(&self, bytes: &[u8]) -> Result<(), MapError> {
-        let default = self.get().default_value().cloned();
-        let data = MapData::parse_bytes(bytes, default)?;
+        let (default, hostnames, volatile) = {
+            let current = self.get();
+            (
+                current.default_value().cloned(),
+                current.hostnames(),
+                current.volatile(),
+            )
+        };
+        let data = MapData::parse_bytes_with_options(bytes, default, hostnames, volatile)?;
         self.replace(data);
         Ok(())
     }
@@ -383,7 +698,9 @@ impl HotMap {
             ),
             None => "inline entries, static".to_owned(),
         };
-        format!("{} entries ({source})", data.len())
+        let hostnames = if data.hostnames() { ", hostnames" } else { "" };
+        let volatile = if data.volatile() { ", volatile" } else { "" };
+        format!("{} entries ({source}{hostnames}{volatile})", data.len())
     }
 }
 
@@ -442,7 +759,7 @@ impl MapRegistry {
 /// Where a rule's map condition takes its key from (B-I11 canary and
 /// C10 lookups alike; the selectors are the request facts the engine
 /// already exposes).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum MapKey {
     /// Effective client address (the PROXY v1 claim when reception is on).
     Ip,
@@ -490,6 +807,63 @@ impl MapKey {
                 .find(|(header, _)| header.eq_ignore_ascii_case(name))
                 .map_or_else(Default::default, |(_, value)| value.clone()),
         }
+    }
+}
+
+/// Identity of one cached request-local map result: the named map plus the
+/// selector it was evaluated with. The selected key itself is recomputed when
+/// a volatile map is used again, so a changed request fact is observable.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct MapCacheKey {
+    map: String,
+    selector: MapKey,
+}
+
+/// Per-request map-result cache.
+///
+/// The request engine creates one cache per exchange and passes it to each
+/// rule evaluation and each response-header render. A non-volatile map stores
+/// its first result here for the rest of that exchange; a volatile map skips
+/// the cache and reads [`HotMap::get`] again on every use. The cache is never
+/// shared between exchanges, so an ordinary map result lasts only for its own
+/// request.
+#[derive(Debug, Default)]
+pub struct MapCache {
+    values: HashMap<MapCacheKey, Option<String>>,
+}
+
+impl MapCache {
+    /// An empty cache for one exchange.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Resolves the named map for the current request facts, applying S-01
+    /// lookup precedence. Non-volatile results are remembered in this cache;
+    /// volatile maps are always re-evaluated against the current snapshot.
+    #[must_use]
+    pub fn resolve(
+        &mut self,
+        facts: &RequestFacts<'_>,
+        map_name: &str,
+        selector: &MapKey,
+    ) -> Option<String> {
+        let cache_key = MapCacheKey {
+            map: map_name.to_owned(),
+            selector: selector.clone(),
+        };
+        if let Some(value) = self.values.get(&cache_key) {
+            return value.clone();
+        }
+        let hot = facts.maps.get(map_name)?;
+        let data = hot.get();
+        let key = selector.select(facts);
+        let value = data.lookup(&key).map(str::to_owned);
+        if !data.volatile() {
+            self.values.insert(cache_key, value.clone());
+        }
+        value
     }
 }
 
@@ -645,5 +1019,231 @@ mod tests {
         }
         let err = MapKey::parse("uri").expect_err("no uri selector");
         assert!(err.contains("\"ip\""), "{err}");
+    }
+
+    #[test]
+    fn hostname_matching_orders_exact_dot_and_masks() {
+        let data = MapData::parse_with_hostnames(
+            "example.com exact\n\
+             *.example.com wild\n\
+             .example.com dot\n\
+             *.foo.example.com deep\n\
+             example.* suffix\n\
+             api.* api-suffix\n\
+             .example.net dot-net\n",
+            Some("default".to_owned()),
+            true,
+        )
+        .expect("hostnames map parses");
+        assert_eq!(data.lookup("example.com"), Some("exact"));
+        assert_eq!(data.lookup("EXAMPLE.COM"), Some("exact"));
+        assert_eq!(
+            data.lookup("a.example.com"),
+            Some("wild"),
+            "an explicit `*.name` beats the leading-dot shorthand"
+        );
+        assert_eq!(
+            data.lookup("a.foo.example.com"),
+            Some("deep"),
+            "the longest prefix mask wins"
+        );
+        assert_eq!(
+            data.lookup("example.org"),
+            Some("suffix"),
+            "`example.*` matches the literal suffix mask"
+        );
+        assert_eq!(
+            data.lookup("api.example.org"),
+            Some("api-suffix"),
+            "the longest suffix mask wins"
+        );
+        assert_eq!(data.lookup("example.net"), Some("dot-net"));
+        assert_eq!(data.lookup("deep.example.net"), Some("dot-net"));
+        assert_eq!(
+            data.lookup("badexample.net"),
+            Some("default"),
+            "the leading-dot shorthand needs a label boundary"
+        );
+        assert_eq!(data.lookup("other.test"), Some("default"));
+    }
+
+    #[test]
+    fn hostnames_off_keeps_literal_case_sensitive_keys() {
+        let data = MapData::parse(
+            "example.com exact\n*.example.com wild\n.example.net dot\n",
+            Some("free".to_owned()),
+        )
+        .expect("literal map parses");
+        assert_eq!(data.lookup("example.com"), Some("exact"));
+        assert_eq!(
+            data.lookup("EXAMPLE.COM"),
+            Some("free"),
+            "without hostnames the match stays case-sensitive"
+        );
+        assert_eq!(
+            data.lookup("api.example.com"),
+            Some("free"),
+            "a `*.name` key is literal unless hostnames is on"
+        );
+        assert_eq!(data.lookup("*.example.com"), Some("wild"));
+        assert_eq!(data.lookup("example.net"), Some("free"));
+        assert!(!data.hostnames());
+    }
+
+    #[test]
+    fn hostname_keys_reject_bad_masks_and_case_only_duplicates() {
+        for bad in [
+            "*",
+            "*example.com",
+            "foo*bar.example",
+            "*.",
+            "example.com.",
+            ".example.*",
+        ] {
+            assert!(
+                validate_hostname_key(bad).is_err(),
+                "{bad:?} must not be accepted as a hostname key"
+            );
+        }
+        for good in [
+            "example.com",
+            "EXAMPLE.COM",
+            "*.example.com",
+            ".example.com",
+            "example.*",
+            "api.example.*",
+        ] {
+            assert!(validate_hostname_key(good).is_ok(), "{good:?}");
+        }
+
+        let err = MapData::parse_with_hostnames("Example.com 1\nexample.com 2\n", None, true)
+            .expect_err("hostnames match case-insensitively");
+        assert_eq!(err.line, Some(2));
+        assert!(err.cause.contains("duplicate hostname key"), "{err}");
+
+        let mut entries = BTreeMap::new();
+        entries.insert("Example.com".to_owned(), "1".to_owned());
+        entries.insert("example.com".to_owned(), "2".to_owned());
+        let err = MapData::from_entries_with_hostnames(&entries, None, true)
+            .expect_err("inline case-only duplicates are rejected");
+        assert!(err.cause.contains("duplicate hostname key"), "{err}");
+    }
+
+    #[test]
+    fn hot_update_preserves_hostname_matching() {
+        let map = HotMap::new(
+            "hosts",
+            MapData::parse_with_hostnames("example.com one\n", None, true).expect("parse"),
+            Some(PathBuf::from("hosts.map")),
+            Duration::from_secs(5),
+        );
+        assert_eq!(map.get().lookup("EXAMPLE.COM"), Some("one"));
+        map.update_bytes(b"example.com two\n*.example.com sub\n")
+            .expect("hostnames survive a hot update");
+        assert_eq!(map.get().lookup("EXAMPLE.COM"), Some("two"));
+        assert_eq!(map.get().lookup("a.example.com"), Some("sub"));
+        assert!(map.describe().contains("hostnames"), "{}", map.describe());
+    }
+
+    fn cache_facts<'a>(
+        host: &'a str,
+        headers: &'a [(String, String)],
+        maps: &'a MapRegistry,
+    ) -> RequestFacts<'a> {
+        RequestFacts {
+            method: "GET",
+            host,
+            path: "/",
+            headers,
+            peer: "127.0.0.1".parse().expect("ip"),
+            maps,
+        }
+    }
+
+    #[test]
+    fn map_cache_keeps_nonvolatile_first_result_and_volatile_re_evaluates() {
+        let headers: Vec<(String, String)> = Vec::new();
+
+        let mut registry = MapRegistry::new();
+        registry.insert(HotMap::new(
+            "hosts",
+            MapData::parse_with_options(
+                "example.com apex\ninternal.example rewritten\n",
+                Some("fallback".to_owned()),
+                true,
+                false,
+            )
+            .expect("non-volatile map parses"),
+            None,
+            Duration::ZERO,
+        ));
+        let first = cache_facts("example.com", &headers, &registry);
+        let second = cache_facts("internal.example", &headers, &registry);
+        let mut cache = MapCache::new();
+        assert_eq!(
+            cache.resolve(&first, "hosts", &MapKey::Host).as_deref(),
+            Some("apex"),
+            "the route lookup populates the request cache"
+        );
+        assert_eq!(
+            cache.resolve(&second, "hosts", &MapKey::Host).as_deref(),
+            Some("apex"),
+            "a non-volatile map reuses its first result even after Host changes"
+        );
+        let mut next_request = MapCache::new();
+        assert_eq!(
+            next_request
+                .resolve(&second, "hosts", &MapKey::Host)
+                .as_deref(),
+            Some("rewritten"),
+            "a different request has its own cache and lookup"
+        );
+
+        let mut volatile_registry = MapRegistry::new();
+        volatile_registry.insert(HotMap::new(
+            "hosts",
+            MapData::parse_with_options(
+                "example.com apex\ninternal.example rewritten\n",
+                Some("fallback".to_owned()),
+                true,
+                true,
+            )
+            .expect("volatile map parses"),
+            None,
+            Duration::ZERO,
+        ));
+        let volatile_first = cache_facts("example.com", &headers, &volatile_registry);
+        let volatile_second = cache_facts("internal.example", &headers, &volatile_registry);
+        let mut volatile_cache = MapCache::new();
+        assert_eq!(
+            volatile_cache
+                .resolve(&volatile_first, "hosts", &MapKey::Host)
+                .as_deref(),
+            Some("apex")
+        );
+        assert_eq!(
+            volatile_cache
+                .resolve(&volatile_second, "hosts", &MapKey::Host)
+                .as_deref(),
+            Some("rewritten"),
+            "a volatile map re-evaluates against the current Host"
+        );
+    }
+
+    #[test]
+    fn hot_update_preserves_volatile_mode() {
+        let map = HotMap::new(
+            "hosts",
+            MapData::parse_with_options("example.com one\n", None, true, true)
+                .expect("volatile map parses"),
+            Some(PathBuf::from("hosts.map")),
+            Duration::from_secs(5),
+        );
+        assert!(map.get().volatile());
+        map.update_bytes(b"example.com two\n")
+            .expect("volatile mode survives a hot update");
+        assert!(map.get().volatile());
+        assert_eq!(map.get().lookup("EXAMPLE.COM"), Some("two"));
+        assert!(map.describe().contains("volatile"), "{}", map.describe());
     }
 }

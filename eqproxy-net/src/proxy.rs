@@ -575,6 +575,16 @@ impl RouteDecision<'_> {
             }
         }
     }
+
+    /// The matched rule's header actions, whatever its action.
+    #[must_use]
+    pub fn headers(&self) -> Option<&ResolvedHeaders> {
+        match self {
+            RouteDecision::Proxy { headers, .. }
+            | RouteDecision::Redirect { headers, .. }
+            | RouteDecision::Direct { headers, .. } => headers.as_ref().copied(),
+        }
+    }
 }
 
 /// Request key of a hash policy (B-H3; Envoy `hash_policy` keys).
@@ -1055,6 +1065,12 @@ pub struct ResolvedListener {
     /// Custom error pages (B-H15/B-E18/B-N14, ADR-0045). Empty = built-in
     /// minimal errors, the previous behaviour.
     pub error_pages: crate::error_pages::ErrorPages,
+    /// Force a current proxy `Date` on proxied/cached HTTP responses instead
+    /// of relaying the origin's value (ADR-0062). Cache age/TTL are unchanged.
+    pub force_proxy_date: bool,
+    /// Configured fields for the proxy-generated HTTP/1.1 `100 Continue`
+    /// interim (S-05). Empty = the previous bare interim.
+    pub continue_headers: Vec<(String, String)>,
     /// Response compression (B-N6/H6). `None` = identity only.
     pub compression: Option<crate::compression::ResolvedCompression>,
     /// Message limits and per-stream buffer sizing (B-N19/B-I17/B-E19).
@@ -1255,6 +1271,8 @@ impl ResolvedListener {
             real_ip: None,
             local_response: None,
             error_pages: crate::error_pages::ErrorPages::default(),
+            force_proxy_date: false,
+            continue_headers: Vec::new(),
             compression: None,
             limits: ResolvedLimits::default(),
             plugin: None,
@@ -1309,6 +1327,22 @@ impl ResolvedListener {
         self
     }
 
+    /// Forces one current proxy `Date` on proxied/cached HTTP responses
+    /// (ADR-0062); the cache entry and its age/TTL are never rewritten.
+    #[must_use]
+    pub fn with_force_proxy_date(mut self, force: bool) -> Self {
+        self.force_proxy_date = force;
+        self
+    }
+
+    /// Configures fields for the proxy-generated HTTP/1.1 `100 Continue`
+    /// interim (S-05). Empty keeps the previous bare interim.
+    #[must_use]
+    pub fn with_continue_headers(mut self, headers: Vec<(String, String)>) -> Self {
+        self.continue_headers = headers;
+        self
+    }
+
     /// Replaces the backend with a full one (multi-server, TLS, PROXY, …).
     #[must_use]
     pub fn with_backend(mut self, backend: Arc<ResolvedBackend>) -> Self {
@@ -1335,6 +1369,17 @@ impl ResolvedListener {
             .any(|route| route.rule.has_host_condition())
     }
 
+    /// The map condition of route `route_index`, when it has one. The request
+    /// engine uses this to evaluate a `$map` response-header placeholder after
+    /// the route was selected by the same map condition.
+    #[must_use]
+    pub fn route_map_condition(
+        &self,
+        route_index: usize,
+    ) -> Option<(&str, &eqproxy_core::maps::MapKey)> {
+        self.routes.get(route_index)?.rule.map_condition()
+    }
+
     /// Index of the first route whose rule matches (`first match wins`).
     ///
     /// This is the single first-match decision: the dataplane's
@@ -1347,9 +1392,22 @@ impl ResolvedListener {
         &self,
         facts: &eqproxy_core::rules::RequestFacts<'_>,
     ) -> Option<usize> {
+        let mut cache = eqproxy_core::maps::MapCache::new();
+        self.first_matching_route_with_cache(facts, &mut cache)
+    }
+
+    /// [`Self::first_matching_route`] using a caller-owned per-request map
+    /// cache, so every rule in the decision shares the first map result for
+    /// non-volatile maps.
+    #[must_use]
+    pub fn first_matching_route_with_cache(
+        &self,
+        facts: &eqproxy_core::rules::RequestFacts<'_>,
+        cache: &mut eqproxy_core::maps::MapCache,
+    ) -> Option<usize> {
         self.routes
             .iter()
-            .position(|route| route.rule.matches(facts))
+            .position(|route| route.rule.matches_with_cache(facts, cache))
     }
 
     /// Decision for one request: first matching rule wins; the listener's
@@ -1369,7 +1427,22 @@ impl ResolvedListener {
         &self,
         facts: &eqproxy_core::rules::RequestFacts<'_>,
     ) -> (RouteDecision<'_>, Option<&str>) {
-        let Some(route_index) = self.first_matching_route(facts) else {
+        let mut cache = eqproxy_core::maps::MapCache::new();
+        let (decision, name, _) = self.decide_routed_with_cache(facts, &mut cache);
+        (decision, name)
+    }
+
+    /// [`Self::decide_routed`] using a caller-owned per-request map cache and
+    /// also returning the selected route index (for a later `$map` response
+    /// header). The index is `None` when the listener fallback answered.
+    #[must_use]
+    #[allow(clippy::too_many_lines)]
+    pub fn decide_routed_with_cache(
+        &self,
+        facts: &eqproxy_core::rules::RequestFacts<'_>,
+        cache: &mut eqproxy_core::maps::MapCache,
+    ) -> (RouteDecision<'_>, Option<&str>, Option<usize>) {
+        let Some(route_index) = self.first_matching_route_with_cache(facts, cache) else {
             if let Some(default) = &self.default_response {
                 return (
                     RouteDecision::Direct {
@@ -1378,6 +1451,7 @@ impl ResolvedListener {
                         body: &default.body,
                         headers: None,
                     },
+                    None,
                     None,
                 );
             }
@@ -1390,6 +1464,7 @@ impl ResolvedListener {
                         content_type: "text/plain",
                         headers: None,
                     },
+                    None,
                     None,
                 );
             }
@@ -1405,6 +1480,7 @@ impl ResolvedListener {
                         headers: None,
                     },
                     None,
+                    None,
                 );
             };
             return (
@@ -1414,6 +1490,7 @@ impl ResolvedListener {
                     headers: None,
                     overrides: RouteOverrides::default(),
                 },
+                None,
                 None,
             );
         };
@@ -1471,7 +1548,7 @@ impl ResolvedListener {
                 },
             }
         };
-        (decision, Some(route.rule.name.as_str()))
+        (decision, Some(route.rule.name.as_str()), Some(route_index))
     }
 
     /// Every distinct backend this listener can route to (default +

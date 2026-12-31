@@ -5332,15 +5332,23 @@ fn load_maps(
                 }
                 let bytes = std::fs::read(&path)
                     .map_err(|e| format!("maps.{name}.file cannot be read: {e}"))?;
-                let data = eqproxy_core::maps::MapData::parse_bytes(&bytes, map.default.clone())
-                    .map_err(|why| format!("maps.{name}.file: {why} (example: {})", why.example))?;
+                let data = eqproxy_core::maps::MapData::parse_bytes_with_options(
+                    &bytes,
+                    map.default.clone(),
+                    map.hostnames,
+                    map.volatile,
+                )
+                .map_err(|why| format!("maps.{name}.file: {why} (example: {})", why.example))?;
                 (data, Some(path))
             }
             (None, Some(entries)) => {
-                let data = eqproxy_core::maps::MapData::from_entries(entries, map.default.clone())
-                    .map_err(|why| {
-                        format!("maps.{name}.entries: {why} (example: {})", why.example)
-                    })?;
+                let data = eqproxy_core::maps::MapData::from_entries_with_options(
+                    entries,
+                    map.default.clone(),
+                    map.hostnames,
+                    map.volatile,
+                )
+                .map_err(|why| format!("maps.{name}.entries: {why} (example: {})", why.example))?;
                 (data, None)
             }
             _ => {
@@ -6561,6 +6569,14 @@ fn resolve_with(
                     body: default.body.clone().unwrap_or_default(),
                 });
             }
+            resolved = resolved.with_force_proxy_date(listener.force_proxy_date);
+            resolved = resolved.with_continue_headers(
+                listener
+                    .continue_headers
+                    .iter()
+                    .map(|op| (op.name.clone(), op.value.clone()))
+                    .collect(),
+            );
             // Routing rules (B-H3/B-H4): compiled once here (the gate and
             // the runtime share the matcher grammar), order preserved.
             let mut routes = Vec::with_capacity(listener.rules.len());
@@ -7104,8 +7120,11 @@ fn load_error_pages(
     let mut resolved = Vec::with_capacity(pages.len());
     for (index, page) in pages.iter().enumerate() {
         let at = format!("listener.{listener}.error_pages[{index}]");
-        let (status, content_type, body, location) = match (&page.file, &page.body, &page.location)
-        {
+        let (status, content_type, body, location, headers) = match (
+            &page.file,
+            &page.body,
+            &page.location,
+        ) {
             (None, None, Some(location)) => {
                 if page.format == ErrorPageFormat::Raw {
                     return Err(format!(
@@ -7117,6 +7136,7 @@ fn load_error_pages(
                     page.content_type.clone(),
                     Vec::new(),
                     Some(location.clone()),
+                    Vec::new(),
                 )
             }
             (Some(file), None, None) => {
@@ -7156,9 +7176,16 @@ fn load_error_pages(
                             .unwrap_or_else(|| page.content_type.clone()),
                         raw.body,
                         None,
+                        raw.headers,
                     )
                 } else {
-                    (page.status, page.content_type.clone(), bytes, None)
+                    (
+                        page.status,
+                        page.content_type.clone(),
+                        bytes,
+                        None,
+                        Vec::new(),
+                    )
                 }
             }
             (None, Some(body), None) => (
@@ -7166,6 +7193,7 @@ fn load_error_pages(
                 page.content_type.clone(),
                 body.clone().into_bytes(),
                 None,
+                Vec::new(),
             ),
             (None, None, None) => {
                 return Err(format!(
@@ -7182,6 +7210,7 @@ fn load_error_pages(
             codes: page.codes.clone(),
             status,
             content_type,
+            headers,
             body: body.into(),
             location,
             intercept: page.intercept,

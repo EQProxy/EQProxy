@@ -1833,6 +1833,89 @@ async fn map_condition_consults_hot_data_and_swaps_in_hot() {
     serve.await.expect("serve ends");
 }
 
+/// S-01: a hostnames map routes the apex and a subdomain through the real H1
+/// listener, while an unrelated host falls through to the default backend.
+/// S-07 permanent regression for the `map` row of
+/// [docs/v0107-semantics-matrix.md](../../docs/v0107-semantics-matrix.md) and
+/// the [`KNOWN_GAPS.md`](../../KNOWN_GAPS.md) residual protocol limits (the
+/// former row was retired by S-09).
+#[tokio::test]
+async fn map_hostnames_routes_apex_and_subdomain_by_host() {
+    use eqproxy_core::maps::{HotMap, MapData, MapRegistry};
+    use eqproxy_core::rules::MapConditionSpec;
+
+    let stable = start_identity_backend("stable").await;
+    let apex = start_identity_backend("apex").await;
+    let subdomain = start_identity_backend("sub").await;
+    let hosts = HotMap::new(
+        "hosts",
+        MapData::parse_with_hostnames(
+            "example.com apex\n*.example.com sub\n",
+            Some("free".to_owned()),
+            true,
+        )
+        .expect("hostnames map parses"),
+        None,
+        Duration::ZERO,
+    );
+    let mut registry = MapRegistry::new();
+    registry.insert(hosts);
+
+    let routes = vec![
+        rule(
+            RuleSpec {
+                name: "apex".to_owned(),
+                map: Some(MapConditionSpec {
+                    name: "hosts".to_owned(),
+                    key: Some("host".to_owned()),
+                    header: None,
+                    equals: Some("apex".to_owned()),
+                }),
+                ..RuleSpec::default()
+            },
+            "apex",
+            apex,
+        ),
+        rule(
+            RuleSpec {
+                name: "subdomain".to_owned(),
+                map: Some(MapConditionSpec {
+                    name: "hosts".to_owned(),
+                    key: Some("host".to_owned()),
+                    header: None,
+                    equals: Some("sub".to_owned()),
+                }),
+                ..RuleSpec::default()
+            },
+            "sub",
+            subdomain,
+        ),
+    ];
+    let cfg = routing_listener("127.0.0.1:0".parse().expect("addr"), stable, routes)
+        .with_maps(Arc::new(registry));
+    let (proxy, handle, serve) = start_proxy(cfg, Arc::new(Metrics::default())).await;
+    let request = |head: &'static str| request_body(proxy, head);
+
+    assert_eq!(
+        request("GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n").await,
+        "apex",
+        "the apex literal must be selected"
+    );
+    assert_eq!(
+        request("GET / HTTP/1.1\r\nHost: A.Example.COM:8443\r\nConnection: close\r\n\r\n").await,
+        "sub",
+        "a subdomain matches case-insensitively after Host normalization"
+    );
+    assert_eq!(
+        request("GET / HTTP/1.1\r\nHost: elsewhere.test\r\nConnection: close\r\n\r\n").await,
+        "stable",
+        "a non-matching host must not match a hostname mask"
+    );
+
+    handle.trigger();
+    serve.await.expect("serve ends");
+}
+
 // --- B-H3 (hash_policy y request_mirror) ---
 
 /// Backend that records every request head it receives and answers with

@@ -637,6 +637,8 @@ struct MapConditionIr {
 #[derive(Debug, Clone, Default)]
 struct MapIr {
     entries: BTreeMap<String, String>,
+    hostnames: bool,
+    volatile: bool,
     default: Option<String>,
 }
 
@@ -740,6 +742,7 @@ struct Listener {
     compression_min_size: Option<u64>,
     max_body_bytes: Option<u64>,
     cache: bool,
+    force_proxy_date: bool,
     proxy_receive: bool,
     rules: Vec<Rule>,
     /// Local fallback for unmatched requests (Traefik has no catch-all
@@ -787,6 +790,9 @@ pub struct Conv {
     listeners: BTreeMap<String, Listener>,
     backends: BTreeMap<String, Backend>,
     maps: BTreeMap<String, MapIr>,
+    /// Map declarations the source format asks `EQProxy` to keep even when no
+    /// generated rule references them yet (nginx `map` declarations).
+    keep_maps: std::collections::BTreeSet<String>,
     notes: Vec<Note>,
     /// Caddy placeholder occurrences, one row per occurrence in the report.
     pub(crate) placeholders: Vec<PlaceholderNote>,
@@ -1511,7 +1517,9 @@ pub fn convert_with_options_and_degraded(
         .flat_map(|listener| listener.rules.iter())
         .filter_map(|rule| rule.map.as_ref().map(|map| map.name.clone()))
         .collect();
-    conv.maps.retain(|name, _| used_maps.contains(name));
+    let keep_maps = conv.keep_maps.clone();
+    conv.maps
+        .retain(|name, _| used_maps.contains(name) || keep_maps.contains(name));
     let toml = emit_toml(&conv);
     if source == Source::Caddy
         && let Some(name) = caddy::raw_placeholder_in(&toml)

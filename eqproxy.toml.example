@@ -237,6 +237,20 @@ max_stream_duration = "0s"
 #real_ip_header = "X-Forwarded-For"
 #real_ip_recursive = true
 
+# Origin Date policy (ADR-0062, http mode): default false relays the origin
+# Date unchanged, including when it is absent; true forces one current proxy
+# Date on proxied and cached responses without changing the cache entry's
+# age or TTL. A HIT keeps its stored entry and Age; the emitted Date changes.
+#force_proxy_date = true
+
+# Fields for the proxy-generated HTTP/1.1 `100 Continue` interim (S-05). Empty
+# by default: the interim remains the bare `HTTP/1.1 100 Continue`. Values
+# support $remote_addr, $host and $scheme; framing/connection fields are
+# rejected. Only the proxy-generated HTTP/1.1 interim gets these fields;
+# upstream 1xx responses and HTTP/2 status-only / HTTP/3 skipped interims are
+# unchanged.
+#continue_headers = [{ name = "x-request-id", value = "req-123" }]
+
 # Custom answer for the "no server available" class (C9).
 #[listener.web.local_response]
 #status = 503
@@ -259,8 +273,13 @@ max_stream_duration = "0s"
 #intercept = false                          # true = also a backend response
 #
 ## HAProxy `errorfile` files are complete HTTP responses: format = "raw"
-## parses the status line, Content-Type and body at load, and refuses a
-## Content-Length that disagrees with the file.
+## parses the status line, Content-Type, body and syntactically valid response
+## headers at load, preserving repeated fields in order. It refuses a
+## Content-Length that disagrees with the body and rejects Transfer-Encoding
+## (the page is served identity). On emission Content-Length is recalculated
+## from the body and proxy-owned, hop-by-hop and Connection-nominated fields
+## are filtered; other fields such as X-Request-Id, Cache-Control and
+## Retry-After are kept.
 #[[listener.web.error_pages]]
 #codes = [502]
 #file = "errors/502.http"
@@ -304,6 +323,16 @@ max_stream_duration = "0s"
 #response_headers = [{ name = "x-marker", value = "v06" }]  # on the way back to the client
 # HSTS is one such entry:
 #response_headers = [{ name = "strict-transport-security", value = "max-age=31536000" }]
+## `$map` is available only in `response_headers` of a rule with a `map`
+## condition: it renders that rule's map result. With the map's default
+## `volatile = false`, the route-condition lookup is reused for the whole
+## request (the ordinary per-request value). With `volatile = true`, the
+## response header re-evaluates the map against the request facts after
+## rewrites and header actions, so a `host_rewrite` is observable here.
+#map = { name = "tiers", key = "host" }
+#[listener.web.rules.rewrite]
+#host_rewrite = "internal.example"
+#response_headers = [{ name = "x-map", value = "$map" }]
 # Rate limit (B-N8/B-I7/B-E16): token bucket per client IP on this rule
 # (any action). Over the limit: explicit 429 + counter (rate_limited),
 # never a silent drop. In-memory: no network in the hot path (Q6).
@@ -382,9 +411,15 @@ max_stream_duration = "0s"
 ## the last good data keeps serving.
 ## File format: `key value` per line (whitespace-separated; the value
 ## may contain spaces; a bare key maps to ""), `#` comments at line
-## start only, duplicate keys rejected. Keys match literally.
+## start only, duplicate keys rejected. With `hostnames = true`, keys
+## match ASCII case-insensitively as hostnames. Order: literal key,
+## `.example.com` (apex and subdomains), longest `*.example.com`,
+## longest `example.*`, then `default`. Without `hostnames`, keys match
+## literally and case-sensitively.
 #[maps.tiers]
 #file = "tiers.map"         # relative to this config file
+#hostnames = true           # nginx-style hostname/wildcard key matching
+#volatile = false           # true = re-evaluate on every use in a request (default: cache the first use per request)
 #default = "free"           # value for keys without an entry (like nginx `map` default)
 #reload_interval = "5s"     # "0s" = load once (static)
 ## …or inline, static entries:

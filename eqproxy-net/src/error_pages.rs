@@ -19,6 +19,8 @@
 
 use std::sync::Arc;
 
+use http::header::{HeaderName, HeaderValue};
+
 /// One resolved error page.
 #[derive(Debug, Clone)]
 pub struct ErrorPage {
@@ -31,6 +33,10 @@ pub struct ErrorPage {
     pub status: Option<u16>,
     /// `Content-Type` of the payload.
     pub content_type: String,
+    /// Extra response fields from a `format = "raw"` file, in file order.
+    /// Repeated fields are preserved; [`Self::extra_response_headers`] filters
+    /// proxy-owned, hop-by-hop and `Connection`-nominated fields at emission.
+    pub headers: Vec<(String, String)>,
     /// Payload bytes, already loaded and bounded.
     pub body: Arc<[u8]>,
     /// Redirect target instead of a body (`HAProxy` `errorloc`). When present,
@@ -38,6 +44,60 @@ pub struct ErrorPage {
     pub location: Option<String>,
     /// Replace matching upstream responses too.
     pub intercept: bool,
+}
+
+/// Fields the error-page emitter owns. `Content-Type` comes from the parsed
+/// page, `Content-Length` is recomputed from the emitted body,
+/// `Transfer-Encoding` is framing and never emitted by this identity page, and
+/// `Server`/`Date` are the proxy's response fields.
+const OUTPUT_OWNED_RESPONSE_FIELDS: &[&str] = &[
+    "content-type",
+    "content-length",
+    "transfer-encoding",
+    "server",
+    "date",
+];
+
+impl ErrorPage {
+    /// Extra response fields that survive emission, in file order.
+    ///
+    /// The fixed hop-by-hop list is the crate-wide one in
+    /// [`crate::http1::is_hop_by_hop_name`], plus the framing fields and the
+    /// proxy-owned `Server`/`Date` values above. Every field named by any
+    /// `Connection` field is also removed (ASCII case-insensitive,
+    /// comma-separated, OWS-trimmed), regardless of whether the nomination
+    /// appears before or after the named field. Repeated end-to-end fields
+    /// remain separate lines in their original order.
+    #[must_use]
+    pub(crate) fn extra_response_headers(&self) -> Vec<(&str, &str)> {
+        let mut nominated = Vec::new();
+        for (name, value) in &self.headers {
+            if !name.eq_ignore_ascii_case("connection") {
+                continue;
+            }
+            for token in value.split(',') {
+                let token = token.trim();
+                if !token.is_empty() {
+                    nominated.push(token.to_ascii_lowercase());
+                }
+            }
+        }
+        self.headers
+            .iter()
+            .filter_map(|(name, value)| {
+                let lower = name.to_ascii_lowercase();
+                if OUTPUT_OWNED_RESPONSE_FIELDS.contains(&lower.as_str())
+                    || crate::http1::is_hop_by_hop_name(&lower)
+                    || nominated.iter().any(|token| token == &lower)
+                    || HeaderName::from_bytes(name.as_bytes()).is_err()
+                    || HeaderValue::from_bytes(value.as_bytes()).is_err()
+                {
+                    return None;
+                }
+                Some((name.as_str(), value.as_str()))
+            })
+            .collect()
+    }
 }
 
 /// Resolved pages of one listener. Empty = the built-in minimal errors.
@@ -91,6 +151,7 @@ mod tests {
             codes: codes.to_vec(),
             status,
             content_type: "text/html".to_owned(),
+            headers: Vec::new(),
             body: Arc::from(b"down\n".as_slice()),
             location: None,
             intercept,
@@ -111,5 +172,57 @@ mod tests {
         assert_eq!(pages.len(), 1);
         assert!(!pages.is_empty());
         assert!(ErrorPages::default().is_empty());
+    }
+
+    #[test]
+    fn emission_filters_owned_and_nominated_fields_and_keeps_repeats() {
+        let page = ErrorPage {
+            codes: vec![502],
+            status: None,
+            content_type: "text/plain".to_owned(),
+            headers: vec![
+                ("X-Nominated-Early".to_owned(), "drop".to_owned()),
+                (
+                    "Connection".to_owned(),
+                    "X-Nominated-Early, X-Other".to_owned(),
+                ),
+                ("X-Other".to_owned(), "drop".to_owned()),
+                ("X-Keep".to_owned(), "one".to_owned()),
+                ("X-Trace".to_owned(), "a".to_owned()),
+                ("X-Trace".to_owned(), "b".to_owned()),
+                ("X-Nominated-Late".to_owned(), "drop".to_owned()),
+                ("Connection".to_owned(), "X-Nominated-Late".to_owned()),
+                ("Content-Type".to_owned(), "text/html".to_owned()),
+                ("Content-Length".to_owned(), "3".to_owned()),
+                ("Transfer-Encoding".to_owned(), "chunked".to_owned()),
+                ("Server".to_owned(), "origin".to_owned()),
+                (
+                    "Date".to_owned(),
+                    "Mon, 01 Jan 2001 00:00:00 GMT".to_owned(),
+                ),
+                ("Keep-Alive".to_owned(), "timeout=5".to_owned()),
+                ("Proxy-Connection".to_owned(), "keep-alive".to_owned()),
+                ("Proxy-Authenticate".to_owned(), "Basic".to_owned()),
+                ("Proxy-Authorization".to_owned(), "Basic abc".to_owned()),
+                ("TE".to_owned(), "trailers".to_owned()),
+                ("Trailer".to_owned(), "X-Trailer".to_owned()),
+                ("Upgrade".to_owned(), "h2c".to_owned()),
+                ("Cache-Control".to_owned(), "no-store".to_owned()),
+                ("Retry-After".to_owned(), "30".to_owned()),
+            ],
+            body: Arc::from(b"out".as_slice()),
+            location: None,
+            intercept: false,
+        };
+        assert_eq!(
+            page.extra_response_headers(),
+            vec![
+                ("X-Keep", "one"),
+                ("X-Trace", "a"),
+                ("X-Trace", "b"),
+                ("Cache-Control", "no-store"),
+                ("Retry-After", "30"),
+            ]
+        );
     }
 }

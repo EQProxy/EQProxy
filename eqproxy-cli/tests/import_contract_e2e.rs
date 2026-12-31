@@ -374,6 +374,47 @@ fn start_origin(label: &'static str) -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
     (addr, seen)
 }
 
+/// A real origin that closes `/fail` without a response and answers `/ok`
+/// without a Date header. The imported `HAProxy` policy must turn the first
+/// into the raw error page (headers included) and give the second a current
+/// proxy Date.
+fn start_fail_or_ok_origin() -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind origin");
+    let addr = listener.local_addr().expect("origin address");
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { break };
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 2048];
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+            while let Ok(n) = stream.read(&mut chunk) {
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&chunk[..n]);
+                if buf.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let request = String::from_utf8_lossy(&buf);
+            let body = if request.starts_with("GET /fail ") {
+                // Close without any bytes: the proxy has to serve its raw 502.
+                continue;
+            } else if request.starts_with("GET /ok ") {
+                "ok"
+            } else {
+                "other"
+            };
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    addr
+}
+
 /// Starts the candidate binary on the imported config and returns the first
 /// announced listener address; a detached drain keeps stderr from blocking.
 fn spawn_proxy(config: &Path) -> (Child, String) {
@@ -486,6 +527,155 @@ fn caddy_wildcard_and_response_header_reach_the_real_binary() {
         requests[0], "GET /hello?x=1 HTTP/1.1",
         "wildcard reverse_proxy changed the request target"
     );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn v0107_corpus_import_reaches_real_traffic_and_keeps_100_boundary() {
+    let dir = workspace("v0107-corpus");
+
+    // 1. nginx map with hostnames/volatile is a native map, not a review.
+    let nginx_input = fs::read_to_string(fixture(
+        "eqproxy-config/tests/fixtures/v0107-import/nginx-map-hostnames.conf",
+    ))
+    .expect("read nginx fixture");
+    let nginx_path = write(&dir, "nginx.conf", &nginx_input);
+    let nginx_toml = dir.join("nginx.toml");
+    let nginx_report = dir.join("nginx.report.md");
+    let output = import(
+        &nginx_path,
+        &nginx_toml.display().to_string(),
+        &nginx_report.display().to_string(),
+        &["--from", "nginx"],
+    );
+    assert_eq!(
+        code(&output),
+        0,
+        "stdout: {}\nstderr: {}",
+        stdout(&output),
+        stderr(&output)
+    );
+    let imported = fs::read_to_string(&nginx_toml).expect("nginx TOML written");
+    assert!(
+        imported.contains("[maps.backend_name]")
+            && imported.contains("hostnames = true")
+            && imported.contains("volatile = true")
+            && imported.contains("default = \"api\""),
+        "{imported}"
+    );
+    let report = fs::read_to_string(&nginx_report).expect("nginx report written");
+    assert!(
+        report.contains("map $http_host $backend_name")
+            && !report.contains("map no traducido")
+            && report.contains("[maps.backend_name]"),
+        "{report}"
+    );
+    let valid = validate(&nginx_toml.display().to_string());
+    assert_eq!(code(&valid), 0, "{}", stderr(&valid));
+
+    // 2. HAProxy raw error page + current-Date policy, imported and exercised
+    // against a real origin through the freshly built candidate binary.
+    let origin = start_fail_or_ok_origin();
+    let haproxy_input = fs::read_to_string(fixture(
+        "eqproxy-config/tests/fixtures/v0107-import/haproxy-errorfile-date.cfg",
+    ))
+    .expect("read HAProxy fixture")
+    .replace("127.0.0.1:19000", &origin.to_string());
+    let haproxy_path = write(&dir, "haproxy.cfg", &haproxy_input);
+    fs::create_dir_all(dir.join("errors")).expect("create errors dir");
+    let raw_page = fs::read_to_string(fixture(
+        "eqproxy-config/tests/fixtures/v0107-import/errors/502.http",
+    ))
+    .expect("read raw error page fixture");
+    fs::write(dir.join("errors/502.http"), raw_page.replace('\n', "\r\n"))
+        .expect("materialize the CRLF raw error page");
+    let haproxy_toml = dir.join("haproxy.toml");
+    let haproxy_report = dir.join("haproxy.report.md");
+    let output = import(
+        &haproxy_path,
+        &haproxy_toml.display().to_string(),
+        &haproxy_report.display().to_string(),
+        &["--from", "haproxy"],
+    );
+    assert_eq!(
+        code(&output),
+        0,
+        "stdout: {}\nstderr: {}",
+        stdout(&output),
+        stderr(&output)
+    );
+    let imported = fs::read_to_string(&haproxy_toml).expect("HAProxy TOML written");
+    assert!(
+        imported.contains("force_proxy_date = true")
+            && imported.contains("codes = [502]")
+            && imported.contains("file = \"errors/502.http\"")
+            && imported.contains("format = \"raw\""),
+        "{imported}"
+    );
+    let report = fs::read_to_string(&haproxy_report).expect("HAProxy report written");
+    assert!(
+        report.contains("force_proxy_date = true")
+            && report.contains("format = \"raw\"")
+            && !report.contains("no copia el fichero"),
+        "{report}"
+    );
+    let valid = validate(&haproxy_toml.display().to_string());
+    assert_eq!(code(&valid), 0, "{}", stderr(&valid));
+    let (mut proxy, address) = spawn_proxy(&haproxy_toml);
+    let ok = http_response(&address, "probe.test", "/ok");
+    let failed = http_response(&address, "probe.test", "/fail");
+    let _ = proxy.kill();
+    let _ = proxy.wait();
+    assert!(
+        ok.starts_with("HTTP/1.1 200") && ok.to_ascii_lowercase().contains("date:"),
+        "the imported force_proxy_date policy must emit the current proxy Date: {ok}"
+    );
+    let lower = failed.to_ascii_lowercase();
+    assert!(failed.starts_with("HTTP/1.1 502"), "{failed}");
+    assert!(
+        lower.contains("x-page: preserved")
+            && lower.contains("cache-control: no-store")
+            && failed.ends_with("busy"),
+        "the raw page's end-to-end headers and body must survive: {failed}"
+    );
+    assert!(
+        !lower.contains("page-owned") && !failed.contains("Sun, 06 Nov 1994"),
+        "the emitter owns Server/Date: {failed}"
+    );
+
+    // 3. Generic response headers stay final-response actions. HAProxy's real
+    // `http-response` does not transform its 100 Continue; no importer source
+    // syntax exposes that interim, so none may become `continue_headers`.
+    let boundary_input = fs::read_to_string(fixture(
+        "eqproxy-config/tests/fixtures/v0107-import/haproxy-response-header-boundary.cfg",
+    ))
+    .expect("read boundary fixture");
+    let boundary_path = write(&dir, "haproxy-boundary.cfg", &boundary_input);
+    let boundary_toml = dir.join("haproxy-boundary.toml");
+    let boundary_report = dir.join("haproxy-boundary.report.md");
+    let output = import(
+        &boundary_path,
+        &boundary_toml.display().to_string(),
+        &boundary_report.display().to_string(),
+        &["--from", "haproxy"],
+    );
+    assert_eq!(
+        code(&output),
+        0,
+        "stdout: {}\nstderr: {}",
+        stdout(&output),
+        stderr(&output)
+    );
+    let imported = fs::read_to_string(&boundary_toml).expect("boundary TOML written");
+    assert!(!imported.contains("continue_headers"), "{imported}");
+    let report = fs::read_to_string(&boundary_report).expect("boundary report written");
+    assert!(
+        report.contains("http-response set-header X-Final yes")
+            && report.contains("response_headers"),
+        "{report}"
+    );
+
     let _ = fs::remove_dir_all(&dir);
 }
 

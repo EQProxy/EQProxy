@@ -263,3 +263,14 @@ This is a decision, not debt: the published evidence cites the matrix as a
 `local-only`), and no published claim depends on a reader having that file.
 The same rule as `AGENTS.md`, `USER_PAIN_POINTS.md` and `scripts/` applies: the
 maintainer keeps it in the working tree, out of every commit and artifact.
+
+## v0.10.7 exact-semantics matrix (worktree)
+
+For the v0.10.7 worktree, [v0107-semantics-matrix.md](v0107-semantics-matrix.md)
+records the four v0.10.7 semantics (`map`, `error_pages format="raw"`, `Date`
+and `100 Continue`) and the other active limits in `KNOWN_GAPS.md`. Each row
+states the exact EQProxy behavior, the reference behavior, the equivalence
+boundary, how to observe the difference and the permanent test that protects
+it. The row→permanent-test map and the missing-evidence notes are in the same
+page. S-09 removed the four former `KNOWN_GAPS.md` entries; the residual
+protocol and scope limits remain recorded there and in the matrix.

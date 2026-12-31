@@ -1044,6 +1044,20 @@ pub struct MapConfig {
     pub file: Option<String>,
     /// Inline entries (static; mutually exclusive with `file`).
     pub entries: Option<BTreeMap<String, String>>,
+    /// Match string keys as hostnames: ASCII case-insensitive literal keys,
+    /// longest `*.suffix` and `suffix.*` masks, and the `.suffix` shorthand
+    /// for the apex plus subdomains. Evaluation order: literal key,
+    /// `.suffix` apex, longest `*.suffix`, longest `suffix.*`, then
+    /// `default`. Off by default: keys are literal and case-sensitive.
+    #[serde(default)]
+    pub hostnames: bool,
+    /// Re-evaluate the map on every use within a request instead of
+    /// remembering the first result for that request (nginx `map` `volatile`).
+    /// Off by default: the route condition and a later `$map` response header
+    /// share the first lookup. With `true`, each use reads the current map
+    /// snapshot and current request facts.
+    #[serde(default)]
+    pub volatile: bool,
     /// Value for keys without an entry (nginx `map` `default`).
     pub default: Option<String>,
     /// File re-read period (default `"5s"`; `"0s"` = load once).
@@ -1385,6 +1399,7 @@ fn default_dns_wait() -> Duration {
 
 /// A frontend: where to listen and which backend (or local redirect) serves
 /// requests that match no rule.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ListenerConfig {
@@ -1484,6 +1499,19 @@ pub struct ListenerConfig {
     /// Custom error pages (B-H15/B-E18/B-N14). `http` mode only.
     #[serde(default)]
     pub error_pages: Vec<ErrorPageConfig>,
+    /// Force a single current proxy `Date` on proxied and cached HTTP
+    /// responses instead of relaying the origin `Date` (ADR-0062). Default
+    /// `false`: the origin value, including its absence, is relayed as-is.
+    /// `http` mode only; the cache entry and its age/TTL are never rewritten.
+    #[serde(default)]
+    pub force_proxy_date: bool,
+    /// Fields added to the proxy-generated `100 Continue` interim for an
+    /// HTTP/1.1 request with `Expect: 100-continue` and a body (S-05). Empty
+    /// by default, preserving the bare interim. Values support the usual
+    /// `$remote_addr`, `$host` and `$scheme` templates; framing and
+    /// connection fields are rejected. `http` mode only.
+    #[serde(default)]
+    pub continue_headers: Vec<HeaderOpConfig>,
     /// Response compression (B-N6/H6): opt-in gzip/Brotli negotiated from the
     /// request's `Accept-Encoding`. `http` mode only.
     #[serde(default)]

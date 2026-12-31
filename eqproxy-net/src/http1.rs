@@ -1918,8 +1918,9 @@ async fn write_error<W: AsyncWrite + Unpin>(writer: &mut W, status: u16, reason:
 }
 
 /// Writes one resolved custom error page (ADR-0045): the page's status,
-/// content type and payload, then closes the connection like every other
-/// locally generated error. `include_body` is `false` for a `HEAD` request.
+/// content type, preserved raw headers and payload, then closes the
+/// connection like every other locally generated error. `include_body` is
+/// `false` for a `HEAD` request.
 async fn write_page<W: AsyncWrite + Unpin>(
     writer: &mut W,
     page: &crate::error_pages::ErrorPage,
@@ -1948,13 +1949,22 @@ async fn write_page<W: AsyncWrite + Unpin>(
         return;
     }
     let mut response = format!(
-        "HTTP/1.1 {} {}\r\n{SERVER_HEADER}\r\ndate: {date}\r\nconnection: close\r\ncontent-type: {}\r\ncontent-length: {}\r\n\r\n",
+        "HTTP/1.1 {} {}\r\n{SERVER_HEADER}\r\ndate: {date}\r\nconnection: close\r\ncontent-type: {}\r\n",
         status,
         phrase(status),
-        page.content_type,
-        page.body.len()
+        page.content_type
     )
     .into_bytes();
+    // Raw-page fields keep their order and repeats. The page method applies
+    // the documented emission filters (owned fields, hop-by-hop fields and
+    // every name nominated by `Connection`) before anything reaches the wire.
+    for (name, value) in page.extra_response_headers() {
+        response.extend_from_slice(name.as_bytes());
+        response.extend_from_slice(b": ");
+        response.extend_from_slice(value.as_bytes());
+        response.extend_from_slice(b"\r\n");
+    }
+    response.extend_from_slice(format!("content-length: {}\r\n\r\n", page.body.len()).as_bytes());
     if include_body {
         response.extend_from_slice(&page.body);
     }
@@ -2868,6 +2878,56 @@ fn render_header_lines(
         .collect()
 }
 
+/// Builds the proxy-generated `100 Continue` block. With no configured
+/// fields it is byte-for-byte the previous `CONTINUE` constant; configured
+/// fields are rendered with the existing header-value utilities. Only the
+/// proxy-generated interim uses this; upstream 1xx heads are forwarded as
+/// before.
+fn continue_head(cfg: &ResolvedListener, peer: SocketAddr, host: &str, scheme: &str) -> Vec<u8> {
+    if cfg.continue_headers.is_empty() {
+        return CONTINUE.to_vec();
+    }
+    let mut head = b"HTTP/1.1 100 Continue\r\n".to_vec();
+    for line in render_header_lines(&cfg.continue_headers, peer, host, scheme) {
+        head.extend_from_slice(line.as_bytes());
+        head.extend_from_slice(b"\r\n");
+    }
+    head.extend_from_slice(b"\r\n");
+    head
+}
+
+fn render_response_header_lines(
+    ops: &[(String, String)],
+    peer: SocketAddr,
+    host: &str,
+    scheme: &str,
+    map_value: Option<&str>,
+) -> Vec<String> {
+    let remote_addr = peer.ip().to_string();
+    ops.iter()
+        .filter_map(|(name, value)| {
+            eqproxy_core::rules::render_header_value_with_map(
+                value,
+                &remote_addr,
+                host,
+                scheme,
+                map_value,
+            )
+            .ok()
+            .map(|value| format!("{name}: {value}"))
+        })
+        .collect()
+}
+
+fn response_headers_use_map(headers: Option<&ResolvedHeaders>) -> bool {
+    headers.is_some_and(|actions| {
+        actions
+            .response
+            .iter()
+            .any(|(_, value)| value.contains("$map"))
+    })
+}
+
 /// Applies a matched rule's request header actions (B-N4/B-I4/B-E17) to
 /// the forwarded copy of the head: `del` drops every line with the name,
 /// `set` drops the client's and appends the new value, `add` keeps the
@@ -3046,6 +3106,34 @@ pub(crate) fn with_server_header(head: &[u8]) -> Vec<u8> {
         }
     }
     join_head_lines(&out, head.len() + SERVER_HEADER.len() + 2)
+}
+
+/// Replaces every `Date` field of an assembled head with one current proxy
+/// `Date`, right after the status line. Case-insensitive and duplicate-safe:
+/// an origin may have sent zero, one or several, and a cache HIT carries the
+/// stored origin value. The cache entry is not rewritten here.
+fn with_proxy_date(head: &[u8], date: &str) -> Vec<u8> {
+    let mut lines: Vec<&[u8]> = Vec::new();
+    let mut rest = head;
+    while let Some(pos) = rest.windows(2).position(|w| w == CRLF) {
+        lines.push(&rest[..pos]);
+        rest = &rest[pos + 2..];
+    }
+    lines.push(rest);
+    if lines.first().is_none_or(|line| line.is_empty()) {
+        return head.to_vec();
+    }
+    let proxy_line = format!("date: {date}");
+    let mut out: Vec<Vec<u8>> = Vec::with_capacity(lines.len() + 1);
+    out.push(lines[0].to_vec());
+    out.push(proxy_line.into_bytes());
+    for line in &lines[1..] {
+        let name_end = line.iter().position(|&b| b == b':').unwrap_or(line.len());
+        if !line[..name_end].eq_ignore_ascii_case(b"date") {
+            out.push(line.to_vec());
+        }
+    }
+    join_head_lines(&out, head.len() + date.len() + 10)
 }
 
 /// First value of a lower-cased request header, for the access log only.
@@ -3268,6 +3356,7 @@ async fn serve_cached<CW: AsyncWrite + Unpin>(
     entry: &cache::StoredEntry,
     access: &mut Option<crate::access::AccessRecord>,
     metrics: &Metrics,
+    map_value: Option<&str>,
     revalidated: bool,
 ) {
     let client_304 = request
@@ -3292,7 +3381,7 @@ async fn serve_cached<CW: AsyncWrite + Unpin>(
         cache::render_head(entry)
     };
     let extra = rule_headers.map_or_else(Default::default, |actions| {
-        render_header_lines(&actions.response, peer, host, scheme)
+        render_response_header_lines(&actions.response, peer, host, scheme, map_value)
     });
     if !extra.is_empty() {
         head = append_response_headers(&head, &extra);
@@ -3358,6 +3447,9 @@ async fn serve_cached<CW: AsyncWrite + Unpin>(
         if let Some(bytes) = bytes {
             record.bytes(bytes);
         }
+    }
+    if cfg.force_proxy_date {
+        head = with_proxy_date(&head, &crate::date::current_http_date());
     }
     head = with_server_header(&head);
     metrics
@@ -4241,6 +4333,7 @@ struct RequestPrepPhase<'a, 'ctx> {
     rule_headers: Option<&'a ResolvedHeaders>,
     rewrite: Option<&'a ResolvedRewrite>,
     scheme: &'a str,
+    map_value: Option<&'a str>,
     head_only: bool,
 }
 
@@ -4269,6 +4362,7 @@ impl RequestPrepPhase<'_, '_> {
         let rule_headers = self.rule_headers;
         let rewrite = self.rewrite;
         let scheme = self.scheme;
+        let map_value = self.map_value;
         let peer = effective_client_peer(cfg, h1.peer, &request.headers);
         let head_only = self.head_only;
         // WASM request filter (B-I5/B-E4, ADR-0031): proxied requests only,
@@ -4398,7 +4492,13 @@ impl RequestPrepPhase<'_, '_> {
             let close = !aligned || request.wants_close;
             let mut extra_headers = cors_response_lines(cors, true);
             extra_headers.extend(rule_headers.map_or_else(Default::default, |actions| {
-                render_header_lines(&actions.response, peer, &request.host, scheme)
+                render_response_header_lines(
+                    &actions.response,
+                    peer,
+                    &request.host,
+                    scheme,
+                    map_value,
+                )
             }));
             if let Some(record) = access.as_mut() {
                 record.status(204);
@@ -4470,6 +4570,7 @@ struct CachePhase<'a, 'ctx> {
     backend: &'a Arc<ResolvedBackend>,
     scheme: &'a str,
     peer: SocketAddr,
+    map_value: Option<&'a str>,
 }
 
 impl CachePhase<'_, '_> {
@@ -4497,6 +4598,7 @@ impl CachePhase<'_, '_> {
         let backend = self.backend;
         let scheme = self.scheme;
         let peer = self.peer;
+        let map_value = self.map_value;
 
         let planned = match cfg.cache.as_ref() {
             Some(cache) => {
@@ -4539,6 +4641,7 @@ impl CachePhase<'_, '_> {
                 entry,
                 access,
                 metrics,
+                map_value,
                 false,
             )
             .await;
@@ -5036,9 +5139,26 @@ async fn serve_http_inner<CR, CW>(
             peer: peer.ip(),
             maps: cfg.maps.as_ref(),
         };
+        // One map cache belongs to this exchange only. The route condition
+        // populates it; a later `$map` response header consumes it (or
+        // re-evaluates a volatile map). A keep-alive connection builds a new
+        // cache for every request below.
+        let mut map_cache = eqproxy_core::maps::MapCache::new();
         // The rule name is kept so the exchange can be attributed to it when
-        // the opt-in detail registry is on (CE4).
-        let (decision, route_name) = cfg.decide_routed(&facts);
+        // the opt-in detail registry is on (CE4). The matched route index lets
+        // the response path reach the rule's map condition for `$map`.
+        let (decision, route_name, matched_route) =
+            cfg.decide_routed_with_cache(&facts, &mut map_cache);
+        let matched_map = matched_route
+            .and_then(|index| cfg.route_map_condition(index))
+            .map(|(name, key)| (name.to_owned(), key.clone()));
+        let map_value_before = if response_headers_use_map(decision.headers()) {
+            matched_map
+                .as_ref()
+                .and_then(|(name, key)| map_cache.resolve(&facts, name, key))
+        } else {
+            None
+        };
         let route_overrides = match &decision {
             RouteDecision::Proxy { overrides, .. } => *overrides,
             RouteDecision::Redirect { .. } | RouteDecision::Direct { .. } => {
@@ -5105,7 +5225,13 @@ async fn serve_http_inner<CR, CW>(
                     .await;
                 let close = !aligned || request.wants_close;
                 let mut extra_headers = headers.map_or_else(Default::default, |actions| {
-                    render_header_lines(&actions.response, peer, &request.host, scheme)
+                    render_response_header_lines(
+                        &actions.response,
+                        peer,
+                        &request.host,
+                        scheme,
+                        map_value_before.as_deref(),
+                    )
                 });
                 if let Some(cors) = headers.and_then(|actions| actions.cors.as_ref()) {
                     extra_headers.extend(cors_response_lines(cors, false));
@@ -5152,7 +5278,13 @@ async fn serve_http_inner<CR, CW>(
                     .await;
                 let close = !aligned || request.wants_close;
                 let mut extra_headers = headers.map_or_else(Default::default, |actions| {
-                    render_header_lines(&actions.response, peer, &request.host, scheme)
+                    render_response_header_lines(
+                        &actions.response,
+                        peer,
+                        &request.host,
+                        scheme,
+                        map_value_before.as_deref(),
+                    )
                 });
                 if let Some(cors) = headers.and_then(|actions| actions.cors.as_ref()) {
                     extra_headers.extend(cors_response_lines(cors, false));
@@ -5190,6 +5322,7 @@ async fn serve_http_inner<CR, CW>(
             rule_headers,
             rewrite,
             scheme,
+            map_value: map_value_before.as_deref(),
             head_only,
         }
         .run(&mut client_write, &mut from_client, &mut access)
@@ -5208,6 +5341,27 @@ async fn serve_http_inner<CR, CW>(
             }
             RequestPrep::Stop => return,
         };
+
+        // The response-header `$map` is the second real consumption point.
+        // It sees the forwarded request (after rule rewrites, header actions
+        // and the plugin). A volatile map re-evaluates here; an ordinary map
+        // reuses the result of its first use from this exchange's cache.
+        let mut map_value_after = None;
+        if response_headers_use_map(rule_headers)
+            && let Some((name, key)) = &matched_map
+            && let Ok(forwarded) = parse_request_head(&forwarded_head, h1.head_limits)
+        {
+            let forwarded_path = eqproxy_core::rules::path_of(&forwarded.target);
+            let forwarded_facts = eqproxy_core::rules::RequestFacts {
+                method: &forwarded.method,
+                host: &forwarded.host,
+                path: forwarded_path,
+                headers: &forwarded.headers,
+                peer: facts.peer,
+                maps: facts.maps,
+            };
+            map_value_after = map_cache.resolve(&forwarded_facts, name, key);
+        }
 
         // --- Response-cache phase: plan the lookup, resolve a concurrent
         // fetch, serve a hit, and add the conditional headers a stale entry
@@ -5228,6 +5382,7 @@ async fn serve_http_inner<CR, CW>(
                 backend,
                 scheme,
                 peer,
+                map_value: map_value_after.as_deref(),
             }
             .run(
                 &mut client_write,
@@ -5400,12 +5555,14 @@ async fn serve_http_inner<CR, CW>(
             // not waiting for anything.
             let sent_continue =
                 request.expect_continue && !matches!(request.framing, BodyFraming::None);
-            if sent_continue
-                && write_with_timeout(&mut client_write, CONTINUE, cfg.idle_timeout)
+            if sent_continue {
+                let interim = continue_head(cfg, peer, &request.host, scheme);
+                if write_with_timeout(&mut client_write, &interim, cfg.idle_timeout)
                     .await
                     .is_err()
-            {
-                return;
+                {
+                    return;
+                }
             }
 
             // Request body forwarding, teeing the bytes for the mirror copy when
@@ -5673,6 +5830,7 @@ async fn serve_http_inner<CR, CW>(
                     &entry,
                     &mut access,
                     &metrics,
+                    map_value_after.as_deref(),
                     true,
                 )
                 .await;
@@ -5735,7 +5893,13 @@ async fn serve_http_inner<CR, CW>(
             // Response header actions (B-N4/B-I4/B-E17) on the proxied
             // response the client sees.
             let mut response_lines = rule_headers.map_or_else(Default::default, |actions| {
-                render_header_lines(&actions.response, peer, &request.host, scheme)
+                render_response_header_lines(
+                    &actions.response,
+                    peer,
+                    &request.host,
+                    scheme,
+                    map_value_after.as_deref(),
+                )
             });
             // Sticky cookie (B-H8): re-issued only when the request had none
             // or it did not pin to the server that served.
@@ -5779,6 +5943,10 @@ async fn serve_http_inner<CR, CW>(
             // Product banner, after every header source (origin, rule actions,
             // sticky cookie, CORS): exactly one `Server: EQProxy`, never the
             // origin's value and never a version.
+            if cfg.force_proxy_date {
+                response_head_bytes =
+                    with_proxy_date(&response_head_bytes, &crate::date::current_http_date());
+            }
             response_head_bytes = with_server_header(&response_head_bytes);
             // M-01: an HTTP/1.0 client cannot read chunked framing. The head is
             // rewritten whenever it advertises Transfer-Encoding, including a
@@ -6017,6 +6185,37 @@ mod tests {
     }
 
     #[test]
+    fn continue_head_renders_configured_fields_and_keeps_default_bytes() {
+        let listener = ResolvedListener::new(
+            "web",
+            "127.0.0.1:0".parse().expect("listen"),
+            "api",
+            "127.0.0.1:9000".parse::<SocketAddr>().expect("server"),
+            crate::proxy::ProxyMode::Http,
+            16,
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+        )
+        .with_continue_headers(vec![(
+            "X-Request-Id".to_owned(),
+            "req-$host-$scheme-$remote_addr".to_owned(),
+        )]);
+        let peer: SocketAddr = "10.0.0.9:1234".parse().expect("peer");
+        assert_eq!(
+            String::from_utf8(continue_head(&listener, peer, "ex.com:8443", "https"))
+                .expect("ascii interim"),
+            "HTTP/1.1 100 Continue\r\nX-Request-Id: req-ex.com:8443-https-10.0.0.9\r\n\r\n"
+        );
+        let bare = listener.with_continue_headers(Vec::new());
+        assert_eq!(
+            continue_head(&bare, peer, "ex.com", "http"),
+            CONTINUE.to_vec()
+        );
+    }
+
+    #[test]
     fn server_header_replaces_the_origin_value_without_a_version() {
         let head = b"HTTP/1.1 200 OK\r\nServer: nginx/1.24.0\r\ncontent-type: text/plain";
         let stamped = with_server_header(head);
@@ -6033,6 +6232,35 @@ mod tests {
         assert_eq!(
             added,
             b"HTTP/1.1 204 No Content\r\nServer: EQProxy".to_vec()
+        );
+    }
+
+    #[test]
+    fn proxy_date_replaces_missing_and_repeated_origin_dates() {
+        let date = "Wed, 30 Dec 2026 12:00:00 GMT";
+        let origin = b"HTTP/1.1 200 OK\r\ndate: Sun, 06 Nov 1994 08:49:37 GMT\r\nDate: Mon, 07 Nov 1994 08:49:37 GMT\r\nx-marker: v";
+        let forced = with_server_header(&with_proxy_date(origin, date));
+        let text = String::from_utf8(forced).expect("ascii head");
+        assert_eq!(text.to_ascii_lowercase().matches("date:").count(), 1);
+        assert!(
+            text.contains("date: Wed, 30 Dec 2026 12:00:00 GMT"),
+            "{text:?}"
+        );
+        assert!(!text.contains("06 Nov 1994") && !text.contains("07 Nov 1994"));
+        assert!(
+            text.starts_with(
+                "HTTP/1.1 200 OK\r\nServer: EQProxy\r\ndate: Wed, 30 Dec 2026 12:00:00 GMT"
+            ),
+            "{text:?}"
+        );
+        assert!(text.contains("x-marker: v"), "{text:?}");
+
+        let missing = with_server_header(&with_proxy_date(b"HTTP/1.1 204 No Content", date));
+        let text = String::from_utf8(missing).expect("ascii head");
+        assert_eq!(text.to_ascii_lowercase().matches("date:").count(), 1);
+        assert!(
+            text.contains("date: Wed, 30 Dec 2026 12:00:00 GMT"),
+            "{text:?}"
         );
     }
 

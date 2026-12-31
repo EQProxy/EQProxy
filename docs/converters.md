@@ -292,13 +292,21 @@ reclama paridad total).
 
 ## Ficheros y páginas de error
 
-El importador **no copia** certificados, claves, CAs ni páginas de error:
+El importador **no copia** certificados, claves, CAs ni páginas de error.
+Conserva las rutas, igual que hace con el material TLS, y la comprobación de
+existencia y formato ocurre al cargar la configuración:
 
-- `error_page` de nginx con fichero y `errorfile` de HAProxy se clasifican como
-  **rechazados** y no se emiten, porque el TOML no puede referenciar un fichero
-  que el conversor no ha colocado. El informe conserva los códigos y la ruta:
-  copie el fichero junto al TOML y declare `[[listener.*.error_pages]]` a mano.
-  El TOML generado valida; la página no se pierde en silencio.
+- `errorfile` de HAProxy es una respuesta HTTP completa. Desde v0.10.7 se
+  convierte en `[[listener.*.error_pages]]` con `format = "raw"`, sus `codes`
+  y la ruta original; el formato raw conserva desde S-03 los campos
+  end-to-end de la página (salvo los que posee el emisor, ADR-0045). El
+  informe ya no lo clasifica como rechazado ni pide transcribirlo a mano.
+- `error_page` de nginx apunta a una URI que nginx resuelve contra `root` o
+  `alias`; el importer no resuelve ese fichero seguro y sigue marcándolo como
+  revisión con los códigos y la ruta. Las páginas raw de Envoy con
+  `headers_to_add` sobre un cuerpo inline también siguen revisadas: el esquema
+  no permite añadir cabeceras arbitrarias a un `body` inline, solo a un
+  fichero `format = "raw"`.
 - Las rutas de certificado se conservan tal cual. `config validate` comprueba
   que existan en la máquina donde se ejecutará el TOML; el importador no puede
   garantizar esa existencia por ti.

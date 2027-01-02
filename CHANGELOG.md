@@ -3,6 +3,72 @@
 Language: **English**. Format follows "Keep a Changelog" (Added / Changed /
 Fixed); versions are `vMAJOR.MINOR.PATCH` git tags.
 
+## [v0.10.7] — 2027-01-02
+
+**v0.10.7 is prepared for its local release commit; remote preflight, tag run
+and publication are NOT EXECUTED.** The versioned candidate passes the local
+gates recorded in [docs/release-0.10.7.md](docs/release-0.10.7.md). The
+preflight, tag, release assets and container publication remain pending their
+authorizations.
+
+### Added
+
+- **Exact `map` semantics (S-01, S-02).** `hostnames` accepts exact names,
+  suffix matching and wildcard patterns; `default` covers the fallback case.
+  `volatile` recomputes the value on each use instead of caching it for the
+  request. Evaluation order and the volatile difference are documented and
+  covered by real-binary E2E tests.
+- **Configurable `100 Continue` fields (S-05).** HTTP/1.1 can emit configured
+  header fields in the proxy-generated interim. H2 remains status-only, H3
+  omits the interim, and gRPC, upgrade and CONNECT tunnels never carry the
+  configured fields; the regression matrix links each behavior to a real
+  wire test.
+- **Published semantics matrix and ADRs.** ADR-0062 records the `Date` and
+  cache policy, ADR-0063 records the `100 Continue` contract and the
+  importer limitation, and `docs/v0107-semantics-matrix.md` lists what EQProxy
+  does, what the reference proxies do and how the difference is detected.
+
+### Changed
+
+- **`error_pages format="raw"` (S-03).** End-to-end headers from the raw page
+  are preserved, `Content-Length` is recalculated, and hop-by-hop and
+  proxy-owned fields are filtered through an explicit list. HAProxy
+  `errorfile` imports as a raw error page.
+- **Origin `Date` policy (S-04).** The origin's valid `Date` remains relayed by
+  default; cache freshness follows the value actually relayed. The optional
+  policy can force a proxy-generated `Date`, as recorded in ADR-0062.
+- **Importers (S-08).** Supported source formats convert the equivalent
+  constructs and no longer emit the four former review findings. No importer
+  invents `100 Continue` fields: the supported sources have no equivalent
+  directive for configuring the generated interim.
+- **Documentation closure (S-06, S-07, S-09).** `KNOWN_GAPS.md` removes the
+  four closed entries, keeps the source-justified importer limitation and
+  links the permanent tests. The semantic matrices are updated with H2, H3,
+  gRPC, upgrade and CONNECT evidence.
+
+### Fixed
+
+- **`map` hostname and volatile gaps.** Hostname matching no longer behaves as
+  pure equality, and volatile values can change within a request.
+- **Lost raw error-page headers.** Raw pages no longer collapse to status,
+  `Content-Type` and body.
+- **Ambiguous `Date` and cache behavior.** The relay/default policy and cache
+  effect are explicit rather than implicit.
+- **Missing `100 Continue` fields.** Operators can configure fields for the
+  generated HTTP/1.1 interim; unsupported paths remain explicit and tested.
+
+### Verification
+
+- Workspace and crates at **0.10.7**; lockfiles and example aligned. The
+  versioned candidate passes the local format, Clippy, locked metadata,
+  unprivileged/root workspace suites, release build reporting
+  `eqproxy 0.10.7`, fuzz check, supply-chain, documentation, Veyra Proof and
+  Rust Audit gates; exact commands and evidence are in
+  [docs/release-0.10.7.md](docs/release-0.10.7.md).
+- Remote `workflow_dispatch` preflight, Docker Scout, the tag workflow,
+  GitHub Release, GHCR/Docker Hub publication and `sync-main` remain
+  **NOT EXECUTED**.
+
 ## [v0.10.6] — 2026-12-25
 
 **v0.10.6 is the first stable release carrying the prepared v0.10.5 content.**

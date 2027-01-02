@@ -62,9 +62,11 @@ from `2ba60d6` and `v0.10.0` from `bdf88bb`.
   configured `continue_headers` are delivered only in EQProxy's own HTTP/1.1
   `100 Continue`. HTTP/2 informational responses remain status-only, HTTP/3
   skips them, and gRPC/protocol-switch/tunnel paths do not use that emitter.
-  H2 and H3 now have dedicated real-binary E2E wire coverage in
-  `e2e_continue_headers.rs`; dedicated gRPC/tunnel field-delivery evidence
-  remains missing. The
+  H2, H3, gRPC, upgrade and CONNECT now have dedicated real-binary E2E wire
+  coverage in `e2e_continue_headers.rs`. The only remaining importer gap is
+  source-justified: none of the supported source formats exposes a directive
+  for fields of the generated `100 Continue`, so no importer may infer them
+  from generic response headers. The
   permanent test targets are
   [e2e_rules.rs](eqproxy-net/tests/e2e_rules.rs),
   [e2e_map_volatile.rs](eqproxy-cli/tests/e2e_map_volatile.rs),

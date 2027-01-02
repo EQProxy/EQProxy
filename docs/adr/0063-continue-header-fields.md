@@ -96,9 +96,10 @@ this option.
   writer renders the configured lines with the existing header utilities.
 - `KNOWN_GAPS.md` records the residual protocol limits and links here; S-09
   removed the former active gap entry. The fields remain HTTP/1.1-only for
-  delivery. H2 status-only and H3 skip behavior now have dedicated real
-  E2E wire tests in `eqproxy-cli/tests/e2e_continue_headers.rs`; the gRPC
-  and tunnel evidence gaps remain explicit in
+  delivery. H2 status-only, H3 skip, gRPC relay and upgrade/CONNECT tunnel
+  behavior now have dedicated real-binary E2E wire tests in
+  `eqproxy-cli/tests/e2e_continue_headers.rs`. No protocol field-delivery
+  evidence gap remains; the source-format absence is documented in
   [the v0.10.7 matrix](../v0107-semantics-matrix.md).
 - The permanent E2E regression uses a real binary, a real TCP origin and a
   client that sends the head first, reads the full interim, then sends the
